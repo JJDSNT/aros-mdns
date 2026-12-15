@@ -15,3 +15,7 @@ The initial task is to recover and organize existing work before implementing ne
 Consumers include AROS Matter, MIDIHub, MCP, Agents and AROSTCP. Generic discovery belongs here; application-specific discovery policy belongs with each consumer.
 
 Status: repository bootstrap; historical implementation and qualification records have not yet been imported.
+
+## AROSTCP integration
+
+This repository is the canonical engineering and roadmap location for AROSTCP enhancements required by mDNS/DNS-SD, including those originally identified by Matter or MIDIHub. Consumer projects should reference the corresponding work here rather than maintain parallel stack evolution roadmaps. General AROSTCP work unrelated to discovery is outside this consolidation. Native stack changes remain intended for AROS upstream.
