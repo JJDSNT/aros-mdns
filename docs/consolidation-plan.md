@@ -24,9 +24,10 @@ Recover and, where feasible, reproduce existing tests on qualified SDK pairs. Re
 - Historical research and qualification evidence.
 - RFC traceability/gap matrix and consolidated implementation roadmap.
 - Current-state tracker with remaining blockers and next steps.
+- Separate consolidated AROSTCP roadmap, including non-discovery work.
 
 Use existing project conventions where possible. Preserve original artifacts until verified; never delete source material merely because it has been consolidated here.
 
 ## AROSTCP roadmap ownership
 
-During C0–C3, recover all discovery-related AROSTCP evolution items previously recorded in Matter and MIDIHub. Consolidate them into a single stack workstream here, with provenance, dependencies, RFC rationale, implementation status, upstream PR references and acceptance evidence. Distinguish stack changes from daemon/library changes and application requirements. Consumers should reference this workstream instead of duplicating it. Propose cross-repository cleanup for owner review after verifying the consolidated roadmap; do not delete historical records or modify consumer repositories during consolidation without separate approval.
+Recover and consolidate existing AROSTCP evolution records, including work tracked in Matter, MIDIHub and other relevant workspaces, whether or not related to discovery. Maintain a dedicated AROSTCP roadmap separate from the mDNS/DNS-SD roadmap, with provenance, RFC rationale where applicable, dependencies, status, upstream PRs and acceptance evidence. Distinguish generic stack improvements, discovery dependencies and application-specific requirements. Inventory existing work before deciding how to reference or preserve it. Propose consumer cross-references for owner review; do not delete historical records or modify other repositories without separate approval. Consolidation does not authorize new implementation milestones.

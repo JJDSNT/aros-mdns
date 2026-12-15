@@ -16,6 +16,6 @@ Consumers include AROS Matter, MIDIHub, MCP, Agents and AROSTCP. Generic discove
 
 Status: repository bootstrap; historical implementation and qualification records have not yet been imported.
 
-## AROSTCP integration
+## AROSTCP evolution
 
-This repository is the canonical engineering and roadmap location for AROSTCP enhancements required by mDNS/DNS-SD, including those originally identified by Matter or MIDIHub. Consumer projects should reference the corresponding work here rather than maintain parallel stack evolution roadmaps. General AROSTCP work unrelated to discovery is outside this consolidation. Native stack changes remain intended for AROS upstream.
+By owner decision, this repository also serves as the central engineering workspace for AROSTCP evolution, including improvements unrelated to mDNS/DNS-SD. This is an organizational choice to avoid a separate AROSTCP repository, not a technical dependency or expansion of the mDNS protocol scope. Maintain distinct mDNS/DNS-SD and AROSTCP workstreams. AROS upstream remains the canonical integrated stack.
