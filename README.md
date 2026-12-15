@@ -6,7 +6,7 @@ This repository consolidates the existing AROS mDNS/DNS-SD engineering work, its
 
 ## Project origins
 
-The project originated from Bonami, which provided the starting point for the AROS mDNS/DNS-SD work. That work evolved toward the native `dnssd.library` and `mdnsd` infrastructure and the migration of consumers away from Bonami. This repository preserves that lineage and consolidates its subsequent development. The exact historical revisions, attribution, licensing and migration milestones will be recovered during consolidation.
+The project originated as a port of [Bonami](https://github.com/amigazen/Bonami), the mDNS/DNS-SD implementation for Amiga developed by [amigazen](https://github.com/amigazen). That work evolved toward the native `dnssd.library` and `mdnsd` infrastructure and the migration of consumers away from Bonami. This repository preserves that lineage and consolidates its subsequent development. The exact historical revisions, attribution, licensing and migration milestones will be recovered during consolidation.
 
 ## Consolidation
 
