@@ -29,4 +29,4 @@ Two independent engineering workstreams share this repository for organizational
 | mDNS/DNS-SD | dnssd.library, mdnsd, discovery, resolution and protocol compliance | [mDNS roadmap](docs/mdns/roadmap.md) |
 | AROSTCP | General TCP/IP stack evolution, fixes, performance, standards and interoperability, whether related to discovery or not | [AROSTCP roadmap](docs/arostcp/roadmap.md) |
 
-Keep research, patches, tests and evidence identifiable by workstream. Cross-link shared dependencies instead of duplicating records. Migration from Matter is incremental during Matter Express development, not a prerequisite or separate blocking milestone.
+Keep research, patches, tests and evidence identifiable by workstream. Cross-link shared dependencies instead of duplicating records. Migration is incremental across all relevant AROS repositories (including Matter and MIDIHub), whenever ongoing work encounters mDNS/DNS-SD or AROSTCP material. It is not restricted to Matter Express and is not a prerequisite or separate blocking milestone for any consumer project.

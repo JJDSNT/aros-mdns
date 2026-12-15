@@ -34,4 +34,4 @@ Recover and consolidate existing AROSTCP evolution records, including work track
 
 ## Execution order clarification
 
-C0–C4 describe consolidation activities, not prerequisites for Matter Express. Recover and classify material opportunistically as Matter development encounters it, preserving pending implementation work as well as documentation. Maintain separate workstream roadmaps in docs/mdns/roadmap.md and docs/arostcp/roadmap.md. Do not block Matter milestones on completion of the historical inventory.
+C0–C4 describe consolidation activities, not prerequisites for any consumer project. Recover and classify material opportunistically during ongoing work in all relevant repositories, including Matter and MIDIHub, preserving pending implementation work as well as documentation. Maintain separate workstream roadmaps in docs/mdns/roadmap.md and docs/arostcp/roadmap.md. Do not block any project milestone on completion of the historical inventory.
