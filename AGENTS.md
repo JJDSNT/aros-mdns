@@ -15,3 +15,5 @@ Centralize AROSTCP research, requirements, roadmaps, patches, upstream PR tracki
 ## Workstream separation and incremental migration
 
 Classify recovered material as mDNS/DNS-SD, AROSTCP or consumer-specific. Maintain separate roadmaps under docs/mdns/ and docs/arostcp/ and corresponding clearly identified evidence and patch areas as material is recovered. Cross-link shared dependencies. During ongoing work in any relevant repository, including Matter, MIDIHub and others, migrate relevant mDNS/DNS-SD and AROSTCP material incrementally when encountered. Do not require completion of C0–C4 before any consumer project milestone. Preserve source provenance, pending patches and working consumer dependencies. Consumer-specific material remains in its consumer repository.
+
+Before returning to Matter Express, follow docs/initial-consolidation-pass.md for a quick owner-directed recovery pass. Checkpoint readily recoverable material and defer exhaustive reconciliation; continue incremental migration across all projects thereafter.
