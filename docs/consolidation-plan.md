@@ -31,3 +31,7 @@ Use existing project conventions where possible. Preserve original artifacts unt
 ## AROSTCP roadmap ownership
 
 Recover and consolidate existing AROSTCP evolution records, including work tracked in Matter, MIDIHub and other relevant workspaces, whether or not related to discovery. Maintain a dedicated AROSTCP roadmap separate from the mDNS/DNS-SD roadmap, with provenance, RFC rationale where applicable, dependencies, status, upstream PRs and acceptance evidence. Distinguish generic stack improvements, discovery dependencies and application-specific requirements. Inventory existing work before deciding how to reference or preserve it. Propose consumer cross-references for owner review; do not delete historical records or modify other repositories without separate approval. Consolidation does not authorize new implementation milestones.
+
+## Execution order clarification
+
+C0–C4 describe consolidation activities, not prerequisites for Matter Express. Recover and classify material opportunistically as Matter development encounters it, preserving pending implementation work as well as documentation. Maintain separate workstream roadmaps in docs/mdns/roadmap.md and docs/arostcp/roadmap.md. Do not block Matter milestones on completion of the historical inventory.

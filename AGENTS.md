@@ -11,3 +11,7 @@ Maintain AI_context/current_state.md with exact revisions, evidence, unresolved 
 ## Ownership of AROSTCP evolution
 
 Centralize AROSTCP research, requirements, roadmaps, patches, upstream PR tracking and qualification evidence here, regardless of whether the work originated in mDNS, Matter, MIDIHub or elsewhere. Keep the AROSTCP workstream distinct from mDNS/DNS-SD. Recover and reconcile existing records without assuming a discovery dependency. Preserve history and do not edit other repositories or submit upstream changes without separate authorization. This ownership decision does not authorize new implementation or change existing priorities.
+
+## Workstream separation and incremental migration
+
+Classify recovered material as mDNS/DNS-SD, AROSTCP or consumer-specific. Maintain separate roadmaps under docs/mdns/ and docs/arostcp/ and corresponding clearly identified evidence and patch areas as material is recovered. Cross-link shared dependencies. During Matter Express work, migrate relevant material incrementally when encountered; do not require completion of C0–C4 before ME0 or other Matter milestones. Preserve source provenance, pending patches and working consumer dependencies. Consumer-specific material remains in its consumer repository.
