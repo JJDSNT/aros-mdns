@@ -17,3 +17,11 @@ Centralize AROSTCP research, requirements, roadmaps, patches, upstream PR tracki
 Classify recovered material as mDNS/DNS-SD, AROSTCP or consumer-specific. Maintain separate roadmaps under docs/mdns/ and docs/arostcp/ and corresponding clearly identified evidence and patch areas as material is recovered. Cross-link shared dependencies. During ongoing work in any relevant repository, including Matter, MIDIHub and others, migrate relevant mDNS/DNS-SD and AROSTCP material incrementally when encountered. Do not require completion of C0–C4 before any consumer project milestone. Preserve source provenance, pending patches and working consumer dependencies. Consumer-specific material remains in its consumer repository.
 
 Before returning to Matter Express, follow docs/initial-consolidation-pass.md for a quick owner-directed recovery pass. Checkpoint readily recoverable material and defer exhaustive reconciliation; continue incremental migration across all projects thereafter.
+
+## Endianness independence (required)
+
+Follow the [shared endianness policy](https://github.com/JJDSNT/aros-sdk/blob/main/POLICY.md#7-endianness-independence). Design portable code for both little-endian and big-endian targets; never implicitly depend on host byte order. Use explicit format/protocol conversions at binary boundaries, preserving existing native ABI semantics. Do not infer big-endian runtime qualification from cross-compilation or host tests.
+
+Retrospective audit: schedule an explicit open work item in the existing tracker or backlog at the next relevant development cycle. Apply the requirement immediately to new or modified code.
+
+Audit focus: DNS wire codec and RDATA, DNS-SD records and the AROSTCP network byte-order paths; record findings separately in docs/mdns/roadmap.md and docs/arostcp/roadmap.md, retaining upstream ownership. Record exact revisions, configurations, findings, corrective actions, byte-vector/interoperability tests and actual LE/BE qualification or blockers. Preserve approved priorities and Express scope.
