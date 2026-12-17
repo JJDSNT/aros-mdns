@@ -6,7 +6,7 @@ Status: awaiting incremental recovery of existing roadmaps, patches, upstream PR
 
 ## Matter-derived socket and interface compatibility gaps (2026-12-17)
 
-Owner interest: cover the generic AROSTCP gaps discovered during the Matter Express port. This is an incremental recovery/planning item; it does not authorize production changes, upstream PRs, a new execution priority, or a blocker for Matter Express. Reconcile with historical AROSTCP work before implementation.
+**Owner decision (2026-12-17): prioritize this roadmap within the AROSTCP workstream**, ahead of discretionary SANA-II observability work, using the native AROS architecture and the stack's BSD lineage as the design baseline. This supersedes the earlier planning-only priority statement. Keep the Matter Express and mDNS workstreams independent; do not interrupt active deliveries, reopen accepted milestones, or make Matter Express conditional on completing this roadmap. Reconcile historical work and current upstream before implementation. This priority decision is not authorization to submit upstream PRs or introduce an incompatible ABI.
 
 Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b823e45f4f89904bc8`; [bring-up notes](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/docs/express-bringup.md), [ME1 socket probes and IPv6 interface enumeration](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/docs/express-me1.md). The port's task-owned socket context and native ioctl snapshot are already exercised on hosted AROS; these are consumer adaptations, not qualification of the proposed generic API. Pin and inspect current upstream AROSTCP and SDK before changes, and reproduce each deficiency independently.
 
@@ -19,9 +19,31 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 | AT-M05 | Routing sysctl interface dump: recorded as absent; evaluate BSD routing sysctl compatibility as a distinct feature rather than a prerequisite for getifaddrs. Prefer existing native inventory when sufficient. | Identify intended public MIB/message layout and actual consumers, test size negotiation, variable-length records, aliases, address flags/scopes, and snapshot changes; decide whether a new routing sysctl is justified or an existing equivalent satisfies the requirement. Coordinate with AT-M01/M02; do not duplicate enumeration. |
 
 
-**Proposed architectural preference:** establish one canonical interface/address inventory in AROSTCP, with correct per-address masks, flags, scope and identity. Implement public getifaddrs/freeifaddrs, index/name lookup and any justified routing sysctl view as consumers/adapters of that shared inventory, not as independent enumeration engines. Keep the native stack's ownership and lifetime contracts; audit existing infrastructure first and reuse it rather than introducing an unnecessary replacement. Confirm the design before implementation.
+### Architecture and reference hierarchy
 
-Execution: audit/reproduce first; proposed order AT-M01 → AT-M02, AT-M03 coordinated with them; AT-M04 independent; AT-M05 needs a separate scope decision. Keep public ABI additive, maintain native socket task ownership, handle lengths/byte order explicitly, and follow the shared endianness policy. Initially qualify on hosted x86_64 with CUnit and an independent SDK-compatible consumer; record other architecture qualification or blockers separately. Validate Matter's relevant adapter tests against the resulting API before considering removal of local workarounds. No inference of runtime qualification from cross-compilation.
+Use [the verified AROSTCP genealogy](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/AI_context/research/2026-12-12-arostcp-genealogy.md): 4.3BSD Net/2 → AmiTCP/IP → AROSTCP (2009 import `25a943599a`), with KAME-derived IPv6 and subsequent FreeBSD-inspired mechanisms. Net/2 is the historical IPv4/socket baseline, not 4.4BSD-Lite2; KAME is the IPv6 baseline. Compare the ancestor, AmiTCP/2009 import and current AROSTCP to locate inherited and later divergences. Inspect FreeBSD first for modern BSD socket/management contracts, NetBSD/OpenBSD where useful, and existing AROS/AmiTCP/Roadshow-compatible SDK and ABI contracts before selecting a design. Linux is an interoperability reference, not the implementation template. Record source revisions, rationale, licensing/provenance of any reused code.
+
+| ID | Contract classification | Reference / interpretation |
+|---|---|---|
+| AT-M01 | BSD/native inventory correctness | KAME/BSD IPv6 interface address and ioctl semantics; accurate metadata for each address, not a demonstrated violation of an IPv6 wire-protocol RFC. |
+| AT-M02 | BSD-origin public API extension (not a POSIX requirement) | BSD `getifaddrs/freeifaddrs` contract, e.g. [OpenBSD getifaddrs(3)](https://man.openbsd.org/getifaddrs.3); establish the target BSD semantics and AROS-compatible header, vectors/wrappers and allocation ownership explicitly. |
+| AT-M03 | RFC/POSIX public interface-name/index contract; BSD-specific implementation mechanism | [RFC 3493 §4](https://www.rfc-editor.org/rfc/rfc3493.html#section-4) specifies public mappings, not `SIOCGIFNAME` or `NET_RT_IFLIST` as required mechanisms. Audit existing public `if_indextoname/if_nametoindex` and native equivalents first; add an ioctl only if justified by actual compatibility needs. RFC 3493 is informational; do not claim wire-protocol nonconformance. |
+| AT-M04 | BSD/POSIX API behavior | Compare `sendmsg/recvmsg` with the advertised AROS ABI, BSD implementations and POSIX function contracts; verify vector mutation and caller expectations before classifying the exact defect. Preserve receive-side metadata updates, byte counts, error and partial-I/O semantics. Do not silently break callers relying on an existing native contract. |
+| AT-M05 | BSD-specific management API extension | `sysctl` routing MIB/interface dump is not a POSIX or mandatory RFC mechanism. Evaluate actual consumers, existing AROS management APIs, ABI and cost; do not implement it just to imitate BSD or just to enable AT-M02. |
+
+Preserve the AROS-specific design: task-owned `bsdsocket.library` bases and errno, Exec signals and `WaitSelect`, native resource lifetime and descriptor semantics, SANA-II driver abstraction. Provide additive BSD/POSIX-compatible surfaces where useful, not a Unix emulation layer or rewrite. Where compatibility conflicts with a documented native contract, record alternatives and seek design approval. Separate RFC protocol obligations, public API semantics, optional management features and intentional architectural differences.
+
+**Architectural direction:** establish one canonical interface/address inventory in AROSTCP, with correct per-address masks, flags, scope and identity. Implement public getifaddrs/freeifaddrs, index/name lookup and any justified routing sysctl view as consumers/adapters of that shared inventory, not as independent enumeration engines. Keep the native stack's ownership and lifetime contracts; audit existing infrastructure first and reuse it rather than introducing an unnecessary replacement. Confirm the design before implementation.
+
+### Execution priority and gates
+
+1. **Audit and reproduce (first checkpoint):** pin upstream and SDK/image pair, recover existing PRs and compatibility work, and independently reproduce AT-M01–AT-M05 against the current contracts. Record reference BSD/KAME paths, exact revisions, expected/observed behavior, classification and proposed scope. Do not redo merged work.
+2. **High priority — interface inventory:** AT-M01 first, then AT-M02 and AT-M03 in a coordinated sequence. Reuse the canonical inventory and existing public/native helpers. Design review before freezing new header, vector, ABI or allocator conventions.
+3. **High priority, independent — AT-M04:** may proceed in parallel or before the interface sequence once reproduced. Prefer the existing native ABI plus a minimal compatible correction; avoid unbounded stack use, unnecessary copying or allocation in data paths, and measure any overhead rather than assume it is zero.
+4. **Conditional follow-up — AT-M05:** retain in the roadmap. Decide separately after inventory/API work and consumer audit whether a BSD routing sysctl view is justified; an existing equivalent may satisfy the need. No dependency from the other four items.
+5. **Qualification and handoff:** use current qualified SDK pairs, CUnit and independent BSD-compatible consumer tests; cover IPv4/IPv6, aliases, link-local zones, flags, dynamic removal, partial I/O, errors, allocation failure, old consumers and ABI/word-size/alignment/endianness. Initially hosted x86_64 (little-endian), then m68k (big-endian) where a qualified target exists. Keep wire byte order distinct from native ABI order, follow the shared endianness policy, and never infer runtime qualification from cross-compilation. Measure throughput/CPU/memory and hot-path overhead against pinned baseline, especially for m68k. Inventory queries should be on demand rather than per packet; do not add permanent polling. Validate Matter's adapter tests against the resulting API before deciding whether to remove local workarounds; do not change the consumer automatically. Record qualification blockers explicitly.
+
+The above is the priority order for this roadmap, not a claim that all five deficiencies remain present upstream or a commitment to implementing a particular ABI. Report status, design, evidence and coherent upstream PR boundaries to the owner; upstream publication requires separate authorization.
 
 Not a stack defect by itself: Matter's select/pipe wakeup and POSIX descriptor assumptions are handled by task-owned bsdsocket contexts and Exec signals through WaitSelect; preserve that architecture. WSL/LAN multicast delivery workaround is a bench issue, not evidence of a missing AROSTCP capability.
 
@@ -33,6 +55,8 @@ statistics and diagnostics. See [AT-S00–AT-S06](sana2-observability.md):
 stack-owned counters, per-type and global driver statistics, optional error
 events, coherent presentation and qualification. The primary gap is in the
 stack, not the SANA-II specification. Driver-specific limitations remain
-separate evidence/follow-ups. No B3 or AT-M dependency is assumed; preserve
-existing priorities and do not authorize implementation or upstream PRs by
-this planning entry.
+separate evidence/follow-ups. No B3 or AT-M dependency is assumed. Retain this roadmap as an independent
+follow-up; the owner has prioritized AT-M above discretionary observability
+work within AROSTCP. Do not defer an independently demonstrated critical
+stability/security fix merely because of this ordering. No SANA-II
+implementation or upstream PRs are authorized by this planning entry.
