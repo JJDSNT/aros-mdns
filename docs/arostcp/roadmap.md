@@ -24,3 +24,15 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 Execution: audit/reproduce first; proposed order AT-M01 → AT-M02, AT-M03 coordinated with them; AT-M04 independent; AT-M05 needs a separate scope decision. Keep public ABI additive, maintain native socket task ownership, handle lengths/byte order explicitly, and follow the shared endianness policy. Initially qualify on hosted x86_64 with CUnit and an independent SDK-compatible consumer; record other architecture qualification or blockers separately. Validate Matter's relevant adapter tests against the resulting API before considering removal of local workarounds. No inference of runtime qualification from cross-compilation.
 
 Not a stack defect by itself: Matter's select/pipe wakeup and POSIX descriptor assumptions are handled by task-owned bsdsocket contexts and Exec signals through WaitSelect; preserve that architecture. WSL/LAN multicast delivery workaround is a bench issue, not evidence of a missing AROSTCP capability.
+
+
+## SANA-II interface observability (2026-12-17)
+
+Owner requested a dedicated roadmap for AROSTCP's use of existing SANA-II
+statistics and diagnostics. See [AT-S00–AT-S06](sana2-observability.md):
+stack-owned counters, per-type and global driver statistics, optional error
+events, coherent presentation and qualification. The primary gap is in the
+stack, not the SANA-II specification. Driver-specific limitations remain
+separate evidence/follow-ups. No B3 or AT-M dependency is assumed; preserve
+existing priorities and do not authorize implementation or upstream PRs by
+this planning entry.
