@@ -78,3 +78,11 @@ follow-up; the owner has prioritized AT-M above discretionary observability
 work within AROSTCP. Do not defer an independently demonstrated critical
 stability/security fix merely because of this ordering. No SANA-II
 implementation or upstream PRs are authorized by this planning entry.
+
+Existing diagnostic infrastructure is an architectural reference: see
+[netdiag / AROSTCP.diag and observation contracts](sana2-observability.md#existing-arostcp-diagnostics-netdiag--arostcpdiag).
+Preserve its direct-read stall diagnosis, reuse existing counters for internal
+regressions, and distinguish it from the AT-M05 structured BSD interface dump
+and driver-owned SANA-II statistics. No dependency between these mechanisms,
+no mandatory netdiag expansion or duplicate counter database. AT-M remains
+prioritized over discretionary AT-S work.
