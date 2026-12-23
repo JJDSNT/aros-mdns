@@ -15,8 +15,11 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | Order | Item | State |
 |---|---|---|
 | 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`. Upstream: AT-M04 open as [#2897](https://github.com/aros-development-team/AROS/pull/2897), the others not submitted |
-| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23). AT-M02 has a [design for review](at-m02-design.md), not approved: it would take AT-M05 first. The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
-| 3 | AT-M14, AT-M15 | stack, open: readers of the interface and address lists without a lock, found by static analysis |
+| 2a | AT-M01 | corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23) |
+| 2b | AT-M05, needs 2a's third commit | done on the fork 2026-12-23, not submitted, [state](#at-m05-and-at-m02-state-2026-12-23). Before AT-M02 since the owner's decision of 2026-12-23: AT-M02 is built on it |
+| 2c | AT-M02, needs 2b | done on the fork 2026-12-23, not submitted, [same state](#at-m05-and-at-m02-state-2026-12-23) |
+| 2d | AT-M03 with AT-M14, then AT-M06 | next. AT-M03 is partial: the name/index calls exist in `miami.library`, `SIOCGIFNAME` does not. AT-M06 depends on none of these |
+| 3 | AT-M15, AT-M17, AT-M18 | stack, open, by static analysis: address lists read without a lock; the order of addresses in a routing message; a NULL length in the sysctl |
 | 3 | AT-T03, AT-T05, AT-T08, AT-T09 | tests, open, low |
 | 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
 | 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
@@ -48,6 +51,19 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 | AT-M04 | Scatter/gather caller-vector preservation: the Matter wrapper copies `iovec` arrays because `sendmsg()` / `recvmsg()` advance them in-place; static comparison confirms this divergence is present in the 2009 AROSTCP import and absent at the public API boundary in Net/2. See [AT-M04 historical diagnosis](#at-m04-historical-diagnosis-and-design). Verify advertised native/POSIX compatibility contracts and reproduce before selecting a fix; audit adjacent vectored APIs without expanding scope automatically. | Caller vector bases/lengths preserved where required, correct byte counts and receive metadata, multiple/zero-length vectors, partial transfers, nonblocking errors, IPv4/IPv6 and existing regressions. |
 | AT-M05 | BSD routing sysctl interface dump (`NET_RT_IFLIST` or the documented compatible AROS contract): recorded as absent; implement as a planned compatibility feature, independently of the public getifaddrs API's choice of backend. Preserve native ioctl access. | Reconcile existing upstream functionality and define the BSD-compatible public MIB/message layout; test size negotiation, variable-length routing records, interface identity, aliases, address flags/scopes, snapshot changes, malformed requests and memory/error handling. Coordinate with AT-M01/M02; do not duplicate enumeration. |
 
+
+### AT-M05 and AT-M02: state, 2026-12-23
+
+Two items, two commits, each with its own test and acceptance. [Design, approved](at-m02-design.md),
+[contracts](address-inventory.md), [evidence](evidence/2026-12-23-at-m05-m02/README.md).
+
+| Item | Branch, commit | Accepted when | Result, hosted x86_64 |
+|---|---|---|---|
+| AT-M05 | `claude/at-m05-iflist`, `e08509ea48`, on AT-M01's `46c3d1e536` | the sysctl has what `SIOCGIFCONF` has, in its order, with flags, netmask, other end and zone; family and index filters; whole messages or `ENOMEM` for a buffer of any size; malformed names refused; FreeBSD's own reader understands it | `cunit-net-rtiflist` 5 of 5, 0 of 5 without the commit; FreeBSD stable/8's `getifaddrs()` gives the list ours gives |
+| AT-M02 | `claude/at-m02-getifaddrs`, `132ca22a64`, on the above | the list agrees with every request; no base needed, any task; memory is the program's; whole or an error; old and absent stacks answered; lives with a program's own pair | `cunit-net-getifaddrs` 2 of 2, 0 of 2 on the older stack; `getifa`, `getifa-fault`, link tests |
+
+Not done: run on m68k or any big-endian target (compiled for m68k only); the whole suite on SMP; a
+real Rust program (no toolchain here, the link was simulated in C); libwebsockets or Matter on it.
 
 ### AT-M01: state, 2026-12-23
 

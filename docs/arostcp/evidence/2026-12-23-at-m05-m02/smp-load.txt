@@ -1,0 +1,46 @@
+== SMP net_cpus=1 test_cpus=2
+cunit-net-getifaddrs:  Tests : 2 0 0 0
+    18115 lists, 10400 with some of the 40 addresses; 0 mixed or short, 0 failed
+cunit-net-ifalias:  Tests : 5 0 0 0
+cunit-net-iflist:  Tests : 5 0 0 0
+cunit-net-ifnames:  Tests : 3 0 0 0
+cunit-net-rtiflist:  Tests : 5 0 0 0
+getifaddrs 0 errno 0 list yes entries 8 sum 8fb03834
+stack signalled yes, its port gone; the list: entries 8 sum 8fb03834
+getifaddrs -1 errno 78 list NULL entries 0 sum 00000000
+== SMP net_cpus=1 test_cpus=2
+cunit-net-getifaddrs:  Tests : 2 0 0 0
+    13437 lists, 10400 with some of the 40 addresses; 0 mixed or short, 0 failed
+cunit-net-ifalias:  Tests : 5 0 0 0
+cunit-net-iflist:  Tests : 5 0 0 0
+cunit-net-ifnames:  Tests : 3 0 0 0
+cunit-net-rtiflist:  Tests : 5 0 0 0
+getifaddrs 0 errno 0 list yes entries 8 sum 8fb03834
+stack signalled yes, its port gone; the list: entries 8 sum 8fb03834
+getifaddrs -1 errno 78 list NULL entries 0 sum 00000000
+== SMP net_cpus=1 test_cpus=2
+cunit-net-getifaddrs:  Tests : 2 0 0 0
+    14199 lists, 10400 with some of the 40 addresses; 0 mixed or short, 0 failed
+cunit-net-ifalias:  Tests : 5 0 0 0
+cunit-net-iflist:  Tests : 5 0 0 0
+cunit-net-ifnames:  Tests : 3 0 0 0
+cunit-net-rtiflist:  Tests : 5 0 0 0
+getifaddrs 0 errno 0 list yes entries 8 sum 8fb03834
+stack signalled yes, its port gone; the list: entries 8 sum 8fb03834
+getifaddrs -1 errno 78 list NULL entries 0 sum 00000000
+== SMP net_cpus=1 test_cpus=0,2,3
+cunit-net-getifaddrs:  Tests : 2 0 0 0
+    11763 lists, 10212 with some of the 40 addresses; 0 mixed or short, 0 failed
+cunit-net-rtiflist:  Tests : 5 0 0 0
+== SMP net_cpus=1 test_cpus=2,3
+cunit-net-getifaddrs:  Tests : 2 0 0 0
+    12929 lists, 10309 with some of the 40 addresses; 0 mixed or short, 0 failed
+cunit-net-rtiflist:  Tests : 5 0 0 0
+
+# racelist load 40: AT-M05 on SMP, AT-M05 on one CPU, AT-M01's third commit on one CPU
+78863 rounds of three lists, at most 49 entries; 118308 added, 118308 deleted, 696 advertised, 634 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed
+184944 rounds of three lists, at most 51 entries; 282468 added, 282468 deleted, 696 advertised, 626 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed
+184610 rounds of three lists, at most 47 entries; 283032 added, 283032 deleted, 696 advertised, 630 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed

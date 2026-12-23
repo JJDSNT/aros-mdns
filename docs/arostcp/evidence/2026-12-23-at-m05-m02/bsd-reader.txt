@@ -1,0 +1,12 @@
+lo0 family 18 flags 9 mask - other - data yes: same
+lo0 family 2 flags 9 mask yes other - data -: same
+lo0 family 28 flags 9 mask yes other - data -: same
+eth0 family 18 flags 8843 mask - other - data yes: same
+eth0 family 2 flags 8843 mask yes other yes data -: same
+eth0 family 28 flags 8843 mask yes other - data -: same
+eth1 family 18 flags 8843 mask - other - data yes: same
+eth1 family 2 flags 8843 mask yes other yes data -: same
+eth1 family 28 flags 8843 mask yes other - data -: same
+sit0 family 18 flags 51 mask - other - data yes: same
+sit0 family 28 flags 51 mask yes other yes data -: same
+PASS: 11 entries, 0 different, same length

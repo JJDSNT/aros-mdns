@@ -1,0 +1,80 @@
+# the new stack, one CPU, with a tunnel
+Suite: RTIFLIST_Suite
+  Test: names that are refused ...passed
+  Test: the list is SIOCGIFCONF's ...
+    9 messages, 9 as SIOCGIFCONF, 0 wrong; read 1184 of 1184 and 472 of 472
+
+    49 messages, 49 as SIOCGIFCONF, 0 wrong; read 4704 of 4704 and 2392 of 2392
+
+    8 messages, 8 as SIOCGIFCONF, 0 wrong; read 1096 of 1096 and 424 of 424
+passed
+  Test: by family and by interface ...
+    interfaces 3, addresses 6: IPv4 2, IPv6 4
+passed
+  Test: buffers of every size ...
+    4616 bytes, 5077 asked for
+passed
+  Test: other ends ...
+    sit0: other end found; broadcast addresses 1
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      110         0       n/a       n/a
+     Tests        :        5         0         0         0
+Suite: GETIFADDRS_Suite
+  Test: the list is the requests' ...
+    9 entries, 9 as SIOCGIFCONF, 9 as the other requests
+
+    49 entries, 49 as SIOCGIFCONF, 49 as the other requests
+
+    8 entries, 8 as SIOCGIFCONF, 8 as the other requests
+passed
+  Test: several tasks, while addresses change ...
+    14519 lists, 10398 with some of the 40 addresses; 0 mixed or short, 0 failed
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       30         0       n/a       n/a
+     Tests        :        2         0         0         0
+getifaddrs 0 errno 0 list yes entries 8 sum cdfa384c
+stack signalled yes, its port gone; the list: entries 8 sum cdfa384c
+getifaddrs -1 errno 78 list NULL entries 0 sum 00000000
+
+# AT-M01's third commit only (no NET_RT_IFLIST): the control
+Suite: RTIFLIST_Suite
+  Test: names that are refused ...FAILED
+    1. testRTIFLIST_NAMES:cunit-net-rtiflist.c:147  - CU_ASSERT_EQUAL(iflist(AF_MAX + 1, 0, buf.b, &len),EINVAL)
+  Test: the list is SIOCGIFCONF's ...FAILED
+    1. compare:cunit-net-rtiflist.c:165  - CU_ASSERT_EQUAL_FATAL(iflist(0, 0, buf.b, &len),0)
+  Test: by family and by interface ...FAILED
+    1. count:cunit-net-rtiflist.c:235  - CU_ASSERT_EQUAL_FATAL(iflist(af, index, buf.b, &len),0)
+  Test: buffers of every size ...FAILED
+    1. testRTIFLIST_SIZES:cunit-net-rtiflist.c:284  - CU_ASSERT_EQUAL_FATAL(iflist(0, 0, buf.b, &whole),0)
+  Test: other ends ...FAILED
+    1. testRTIFLIST_OTHEREND:cunit-net-rtiflist.c:318  - CU_ASSERT_EQUAL_FATAL(iflist(AF_LINK, 0, buf.b, &len),0)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       17        11       n/a       n/a
+     Tests        :        5         5         0         0
+Suite: GETIFADDRS_Suite
+  Test: the list is the requests' ...FAILED
+    1. compare:cunit-net-getifaddrs.c:138  - CU_ASSERT_EQUAL_FATAL(getifaddrs(&list),0)
+  Test: several tasks, while addresses change ...
+    0 lists, 0 with some of the 40 addresses; 0 mixed or short, 11873 failed
+FAILED
+    1. testGETIFADDRS_TASKS:cunit-net-getifaddrs.c:253  - CU_ASSERT_EQUAL(failed,0)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :        8         3       n/a       n/a
+     Tests        :        2         2         0         0
+getifaddrs -1 errno 45 list NULL entries 0 sum 00000000
+
+# the central pair's own stack
+getifaddrs -1 errno 45 list NULL entries 0 sum 00000000
+
+# no stack started
+getifaddrs -1 errno 78 list NULL entries 0 sum 00000000

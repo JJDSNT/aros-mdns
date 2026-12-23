@@ -1,7 +1,9 @@
 #!/bin/sh
 # build-tests.sh AROS_TREE [TEST...] - CUnit and the tree's socket tests
 # (default: all), with the current hosted x86_64 pair, into .work/bin
-# (or BIN=DIR, which run-guest.sh and run-suite.sh take as well).
+# (or BIN=DIR, which run-guest.sh and run-suite.sh take as well). A test of
+# getifaddrs() needs a build's libnet.a and header, which the pair has not:
+# NETLIB=DIR with lib/libnet.a and include/ifaddrs.h.
 set -eu
 repo=$(CDPATH= cd -P -- "$(dirname -- "$0")/../.." && pwd)
 tree=$1; shift
@@ -25,7 +27,7 @@ if [ ! -f "$W/cunit/libcunit.a" ]; then
 fi
 cd "$tree/developer/debug/test/net/socket"
 [ $# -gt 0 ] || set -- $(ls cunit-net-*.c | sed 's/\.c$//')
-export W bin
+export W bin; export NETLIB=${NETLIB:-$W/at-m02}
 printf '%s\n' "$@" | xargs -P"$(nproc)" -I{} sh -c \
-	'$CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" "$W/cunit/libcunit.a" -lposixc > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
+	'grep -q "<ifaddrs.h>" "$1.c" && net="-I$NETLIB/include $NETLIB/lib/libnet.a"; $CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" "$W/cunit/libcunit.a" -lposixc ${net:-} > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
 echo "built $# tests"

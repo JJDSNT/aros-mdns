@@ -1,0 +1,8 @@
+PASS plain: 0 errno 0 list yes entries 8 mallocs 2 left 0
+PASS first malloc fails: -1 errno 12 list NULL entries 0 mallocs 1 left 0
+PASS second malloc fails: -1 errno 12 list NULL entries 0 mallocs 2 left 0
+PASS grows once: 0 errno 0 list yes entries 12 mallocs 3 left 0
+PASS grows 4 times: 0 errno 0 list yes entries 39 mallocs 6 left 0
+PASS grows every time: -1 errno 12 list NULL entries 0 mallocs 5 left 0
+PASS plain: 0 errno 0 list yes entries 132 mallocs 2 left 0
+PASS plain: 0 errno 0 list yes entries 8 mallocs 2 left 0

@@ -1,7 +1,8 @@
-# AT-M02: a public getifaddrs(). Design for review
+# AT-M02: a public getifaddrs(). Design
 
-2026-12-23, sources read at upstream `aae1127b75` with the AT-M01 commits. **Proposed; nothing here is
-implemented or approved.** Based on the [inventory's contracts](address-inventory.md).
+2026-12-23, sources read at upstream `aae1127b75` with the AT-M01 commits. **Approved by the
+owner 2026-12-23: option A, AT-M05 first, two separate items.** Implemented on the fork, [state](roadmap.md#at-m05-and-at-m02-state-2026-12-23);
+what the implementation settled is at the end. Based on the [inventory's contracts](address-inventory.md).
 
 ## What there is
 
@@ -20,13 +21,13 @@ implemented or approved.** Based on the [inventory's contracts](address-inventor
 
 | | How | For | Against |
 |---|---|---|---|
-| **A, recommended** | the stack answers `sysctl(NET_RT_IFLIST)` from its internal list; `getifaddrs()` in `libnet.a` asks for it and builds the BSD list, as FreeBSD's and KAME's do | no new library vector, no ABI of our own; one snapshot; size and `ENOMEM` are part of the contract; delivers AT-M05 with it; interface data for `ifa_data` | AT-M05's messages have to be right first; the program copies once more |
+| **A, chosen** | the stack answers `sysctl(NET_RT_IFLIST)` from its internal list; `getifaddrs()` in `libnet.a` asks for it and builds the BSD list, as FreeBSD's and KAME's do | no new library vector, no ABI of our own; one snapshot; size and `ENOMEM` are part of the contract; delivers AT-M05 with it; interface data for `ifa_data` | AT-M05's messages have to be right first; the program copies once more |
 | B | two new vectors that return the stack's list | least code | a new ABI for good; the memory is the stack's: lost if the program ends without freeing, dangling if the stack ends first |
 | C | `libnet.a` builds it from ioctls | works on older stacks | a second enumeration, one request per address, not one snapshot; what AT-M01 set out to end |
 
 With A, AT-M05 is no longer after AT-M02 but its first half. That changes the order in the roadmap.
 
-## Contract proposed
+## Contract
 
 ```c
 /* <ifaddrs.h>: BSD's layout, the one Rust's libc crate declares */
@@ -48,12 +49,12 @@ void freeifaddrs(struct ifaddrs *);
   the sysctl means it grew, and it is asked again, a limited number of times.
 - **Tasks:** it opens and closes `miami.library` itself in each call and needs no `SocketBase`, so any
   task may call it. `MiamiSysCtl()` returns its error, so nothing depends on whose `errno` a base has.
-- **No stack running:** -1. `errno` to be settled with a test; `ENOSYS` proposed.
+- **No stack running:** -1, `ENOSYS`. **A stack without the sysctl:** -1, `EOPNOTSUPP`.
 - **Entries:** as in the inventory. `ifa_data` is a `struct if_data` on `AF_LINK` entries, else NULL.
 - **Zone:** `sin6_scope_id` is the interface's index for link-local addresses, set in the internal
   list. The ioctls keep answering 0: changing them is not needed for this.
 - **Linking:** `-lnet`, in an object of its own. A program that defines the function itself (Rust's std,
-  libwebsockets' builtin) then keeps its own, without a duplicate symbol; to be shown by a link test.
+  libwebsockets' builtin) keeps its own; both functions are weak for that, see below.
 
 ## Order
 
@@ -76,8 +77,23 @@ Each is a PR of its own. Rust's std could use 2 later; that is upstream's and no
 - libwebsockets without its builtin, as a consumer, only with authorization for that repository.
 - Compiled for m68k; messages checked for alignment to `long`. No big-endian run is available.
 
-## To decide
+## Settled by the implementation
 
-1. A, and AT-M05 as its first half. **The owner's decision**, as it changes the roadmap's order.
-2. `libnet.a` as the home, rather than posixc: posixc does not depend on the network stack today.
-3. AF_LINK entries in the list (BSD and KAME: yes; recommended).
+- **BSD.** FreeBSD stable/8's own `getifaddrs.c`, the last to use `NET_RT_IFLIST`, compiled for AROS and
+  reading our sysctl, gives the same list field by field. Today's FreeBSD asks for `NET_RT_IFLISTL`,
+  which is not answered. OpenBSD's messages have a header length ours have not; not tried.
+- **SocketBase.** The function opens `miami.library` for each call and closes it; that opens the task's own
+  `bsdsocket.library` base, or counts up the one it has. The program's `errno` pointer and sockets are not
+  touched. Tasks with no base of their own call it at the same time.
+- **Older stacks** refuse the name with `EOPNOTSUPP`. No fallback on ioctls: it would be the second
+  enumeration again, and could lose addresses in silence.
+- **Changes meanwhile.** Sizes come with a tenth to spare; if more is added it asks again, 5 times in
+  all, then `ENOMEM`. That is FreeBSD's number too.
+- **Rust.** An object of its own in `libnet.a` is not enough: with `-lnet` before Rust's std the linker took
+  ours first and then found std's twice defined. Weak definitions solve it in either order. Its std
+  goes on with its own function, IPv4 only; to use this one is a change upstream, not planned here.
+- **Architectures.** Messages and addresses are aligned to a `long`; on 32-bit and 64-bit targets the
+  fields are the native structures', address bytes in network order as in every `sockaddr`. m68k:
+  compiled, sizes and the call's registers checked in the generated code, not run.
+- **ABI added:** the header and two functions in `libnet.a`. No library vector, no new structure in the stack's
+  interface; `NET_RT_IFLIST`, the messages and `MiamiSysCtl()` were in the SDK already.

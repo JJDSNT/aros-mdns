@@ -1,8 +1,7 @@
 # The address inventory: contracts for AT-M02 and AT-M05
 
 Written with AT-M01, 2026-12-23, from the sources at upstream `aae1127b75` with the three AT-M01
-commits. "Is" describes that code; "for AT-M02/AT-M05" is what those items have to respect, and
-**proposed** marks what is still to be decided in their design.
+commits; brought up to date the same day with AT-M05 and AT-M02 (fork, not submitted).
 
 ## One inventory
 
@@ -33,14 +32,12 @@ lists itself.** Then they cannot disagree with each other but by the moment they
   stop before its zero bytes and have no family. NULL for `AF_LINK`.
 - `ifa_dstaddr`/`ifa_broadaddr`, one field: the other end if `IFF_POINTOPOINT`, the broadcast address
   if `IFF_BROADCAST` (IPv4 only), else NULL. `ifa_flags` says which.
-- `ifa_data`: always NULL. **Proposed** for AT-M05: `if_msghdr` counters come from the `ifnet`, so
-  the internal entry needs them added there, in the same walk.
+- `ifa_data`: a copy of the interface's `if_data` with the `AF_LINK` entry, else NULL (since AT-M05).
 - Bytes are in network order inside addresses, native elsewhere, as in every `sockaddr`.
 - **Not in it:** the state of an IPv6 address (tentative, duplicated, deprecated) and its lifetimes;
   `SIOCGIFAFLAG_IN6` has the state. An address being probed is listed, as on BSD.
-- **To decide in AT-M02:** a link-local address has `sin6_scope_id` 0 (the stack does not set it, nor
-  embeds the zone in the address). Callers of a public `getifaddrs()` expect the interface's index
-  there. Setting it in the internal list gives it to AT-M05 too.
+- **Zone:** a link-local address, or other end, has its interface's index in `sin6_scope_id` (since AT-M05).
+  The inventory itself and the ioctls have 0 there, as before.
 
 ## Locks
 
@@ -109,9 +106,9 @@ Neither defect is in the way of AT-M02 or AT-M05, which use `getifaddrs()`. A po
 - `freeifaddrs()` frees the block; NULL is allowed. Entries must not be freed one by one.
 - No memory: -1, `ENOMEM`, `*pif` NULL. Never a shorter list.
 - The block is the **stack's** (`bsd_malloc()`).
-- **To decide in AT-M02:** who frees a public list. Proposed: the link library allocates in the
-  program's own C library and copies, so that the list outlives `CloseLibrary()` and is freed with the
-  program. The internal two-argument function and its header stay private.
+- The **public** list is the program's: `libnet.a` builds it with the program's `malloc()`, so it outlives
+  the stack and goes with the program. The internal function and its header stay private.
+- `if_getaddrs()` is the internal one for a caller that holds the API lock already, as the sysctl does.
 
 ## Truncation
 
@@ -119,8 +116,8 @@ Neither defect is in the way of AT-M02 or AT-M05, which use `getifaddrs()`. A po
 |---|---|
 | internal `getifaddrs()` | cannot happen |
 | `SIOCGIFCONF`, `SIOCGLIFADDR` | success; `ifc_len` is the length of the whole entries that fit. Nothing says that some are missing: the caller asks again with more until at least one largest entry's room is left over (`sizeof(struct ifreq) + sizeof(struct sockaddr_storage)`), as `ifconfig` does |
-| AT-M02, proposed | complete, or -1 with `errno`; never short |
-| AT-M05, proposed, as BSD | with no buffer, the size needed plus some spare; with a buffer too small, `ENOMEM`; only whole messages. Size and messages from the same snapshot in one call |
+| public `getifaddrs()` (AT-M02) | complete, or -1 with `errno`; never short |
+| `NET_RT_IFLIST` (AT-M05), as BSD | with no buffer, the size needed plus some spare; with a buffer too small, `ENOMEM`; only whole messages. Size and messages from the same snapshot in one call |
 
 The ioctls stay as they are on BSD: programs depend on it. That silence, taken for completeness, is
 what lost addresses in the old private `getifaddrs()`.
@@ -129,6 +126,6 @@ what lost addresses in the old private `getifaddrs()`.
 
 - **AT-M01:** this inventory, complete and correct, inside the stack; the requests that answer for one address.
 - **AT-M02:** public header and ABI, who owns the memory, the zone of link-local addresses.
-- **AT-M05:** the routing sysctl's messages, made from the same list. The routing socket's code is in
-  the admin module, so the function has to be put in the core's table (`net/netcore.def`) then.
+- **AT-M05:** the routing sysctl's messages, made from the same list, in the core (`sysctl_iflist()`,
+  `api/getifaddrs.c`): listing addresses does not load the admin module.
 - **AT-M03:** `SIOCGIFNAME`, from `ifnet_addrs[]` or this list. **AT-M06:** the same requests through `ioctl()`.

@@ -12,6 +12,7 @@
 #           S2_OFFLINE: down/up defects show with 1 only;
 #           GENERAL="LINES" appended to the stack's general.config;
 #           INTERFACES="LINES" appended to its interfaces (with GUEST_NET);
+#           NO_STACK=1  the stack is not started;
 #           SMP_LAYER=DIR SMP_BOOT=FILE  a hosted SMP guest (a layer over the
 #           pair and its AROSBootstrap, of aros-hostedSMP, read only);
 #           RUNON=FILE NET_CPUS=LIST TEST_CPUS=LIST  its RunOn command: the
@@ -43,8 +44,11 @@ if [ "${GUEST_NET:-0}" != 0 ]; then
 fi
 {
 	printf 'FailAt 21\nStack 262144\n'
-	[ -z "${NET_CPUS:-}" ] || printf 'C:RunOn CPUS=%s ' "$NET_CPUS"
-	printf 'Execute SYS:%s/S/startnet\nWait %s\nCD SYS:out\n' "$N" "${SETTLE:-3}"
+	if [ -z "${NO_STACK:-}" ]; then
+		[ -z "${NET_CPUS:-}" ] || printf 'C:RunOn CPUS=%s ' "$NET_CPUS"
+		printf 'Execute SYS:%s/S/startnet\nWait %s\n' "$N" "${SETTLE:-3}"
+	fi
+	printf 'CD SYS:out\n'
 	for p in "$@"; do
 		a=; case $p in *:*) a=" ${p#*:}"; p=${p%%:*};; esac
 		cp "$bin/$p" "$run/inputs/C/"

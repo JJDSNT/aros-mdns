@@ -29,6 +29,18 @@ test does.
 - **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; no 32-bit
   little-endian and no big-endian run; only `tap.device` for PR 5.
 
+## AT-M05 and AT-M02: two PRs, proposed
+
+**Not authorized**; the owner's word is needed for each. Both wait for AT-M01's PR C.
+
+| Order | PR | Branch, commit | Test | Needs |
+|---|---|---|---|---|
+| D | AROSTCP answers the `NET_RT_IFLIST` sysctl (AT-M05) | `claude/at-m05-iflist`, `e08509ea48` | `cunit-net-rtiflist` | C |
+| E | `getifaddrs()` in net.lib (AT-M02) | `claude/at-m02-getifaddrs`, `132ca22a64` | `cunit-net-getifaddrs` | D |
+
+- Both apply to the AT-M01 sum without conflict; with `claude/arostcp-send-iovec` they meet in the tests' `mmakefile.src`.
+- E should say in its text that Rust's std has its own function and keeps it.
+
 ## AT-M01: three PRs, proposed
 
 **On hold, by the owner, 2026-12-23**; not authorized. Each is one commit on upstream `aae1127b75`, builds and passes its own test alone, and fails the

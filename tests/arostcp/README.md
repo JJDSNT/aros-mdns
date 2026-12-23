@@ -94,3 +94,15 @@ GUEST_NET=1 tests/arostcp/run-guest.sh send6 280 $S/fault fault-send:6
 
 A new build with other patches changes `sys/mbuf.h` in BUILD: build once without patches at
 the end, so that BUILD holds the plain stack.
+
+## The public getifaddrs() (AT-M02)
+
+`build-tests.sh` links a test that includes `<ifaddrs.h>` with `NETLIB=DIR` (default `.work/at-m02`):
+`include/ifaddrs.h` and `lib/libnet.a` of a build, as the central pair has neither.
+
+- `getifa [stop]`: the list and `errno` on whatever stack there is; `stop` ends the stack with the list in
+  hand. `NO_STACK=1 run-guest.sh` starts none.
+- `getifa-fault`: the function with its `malloc()` failing and the list growing under it.
+- `getifa-bsd`: FreeBSD stable/8's own function on this stack's sysctl, beside ours. Its source is
+  fetched, not kept here.
+- `racelist load` counts exactly lo0, eth0 and eth1: `GUEST_NET=2`, no tunnel, else every list "misses" something.

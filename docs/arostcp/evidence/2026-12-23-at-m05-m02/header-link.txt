@@ -1,0 +1,15 @@
+# <ifaddrs.h> alone, and with <sys/types.h>, <sys/socket.h>, <net/if.h>, from C and C++
+x86_64 c alone: ok, errors 0
+x86_64 c with-the-others: ok, errors 0
+x86_64 c++ alone: ok, errors 0
+x86_64 c++ with-the-others: ok, errors 0
+m68k c alone: ok, errors 0
+m68k c with-the-others: ok, errors 0
+m68k c++ alone: ok, errors 0
+m68k c++ with-the-others: ok, errors 0
+
+# link order: a program with its own getifaddrs()/freeifaddrs() (as Rust's std; simulated in C, no Rust toolchain here)
+libstdx.a libnet.a: links yes, getifaddrs is its own
+libnet.a libstdx.a: links yes, getifaddrs is its own
+std.o libnet.a: links yes, getifaddrs is its own
+before the functions were weak: 'libnet.a libstdx.a' failed, multiple definition of getifaddrs and freeifaddrs
