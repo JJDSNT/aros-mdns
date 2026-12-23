@@ -1,0 +1,83 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+index 1fad16c3ff..195bb3ad54 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+@@ -412,6 +412,7 @@ AROS_LH2(int, MiamiSetSocksConn,
+     AROS_LIBFUNC_EXIT
+ }
+ 
++void race_point_if(const char *who, struct ifnet *held); /* TEST ONLY */
+ AROS_LH1(int, MiamiIsOnline,
+          AROS_LHA(char *, name, A0),
+          struct MiamiBase *, MiamiBase, 35, Miami
+@@ -430,6 +431,7 @@ AROS_LH1(int, MiamiIsOnline,
+     api_lock();
+     if(name && strcmp(name, "mi0")) {
+         ifp = ifunit(name);
++        race_point_if("MiamiIsOnline", ifp);
+         if(ifp)
+             online = (ifp->if_flags & IFF_UP) ? TRUE : FALSE;
+     } else {
+@@ -466,6 +468,7 @@ AROS_LH2(void, MiamiOnOffline,
+         return;
+     api_lock();
+     ifp = ifunit(name);
++    race_point_if("MiamiOnOffline", ifp);
+     if(ifp)
+         ifupdown(ifp, online);
+     api_unlock();
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 21e1814718..ee3471b8f0 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -831,6 +831,7 @@ caddr_t data;
+  * Here we do the same as SIOCSIFFLAGS processing code from net/if.c
+  */
+ 
++#include <net/racepoint.h>
+ void ifupdown(struct ifnet *ifp, int up)
+ {
+     struct ifreq ifr;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h
+new file mode 100644
+index 0000000000..7f6f9e1bce
+--- /dev/null
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h
+@@ -0,0 +1,37 @@
++/* TEST ONLY (aros-mdns tests/arostcp/fault): see lookrace.c */
++#ifndef NET_RACEPOINT_H
++#define NET_RACEPOINT_H
++#include <aros/debug.h>
++#include <sys/time.h>
++#include <sys/synch.h>
++
++void race_point_if(const char *who, struct ifnet *held)
++{
++    struct timeval t0, t;
++    struct MsgPort *port;
++    struct ifnet *ifp;
++
++    if(held == NULL || strcmp(held->if_name, "sit") != 0)
++        return;
++    Forbid();
++    port = FindPort("AROSTCP.racepoint");
++    Permit();
++    if(port == NULL)
++        return;
++    GetUpTime(&t0);
++    do {
++        spl_t s = splimp();     /* for this look alone */
++
++        for(ifp = ifnet; ifp && ifp != held; ifp = ifp->if_next)
++            ;
++        splx(s);
++        GetUpTime(&t);
++        if(ifp == NULL) {
++            bug("[RACE] %s: the interface was REMOVED while it was in use, after %ld s\n", who,
++                (long)(t.tv_sec - t0.tv_sec));
++            return;
++        }
++    } while(t.tv_sec - t0.tv_sec < 6);
++    bug("[RACE] %s: the interface stayed for the 6 s\n", who);
++}
++#endif

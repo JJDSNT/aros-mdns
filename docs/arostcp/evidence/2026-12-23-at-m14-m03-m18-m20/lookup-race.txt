@@ -1,0 +1,24 @@
+## u-m14-race-322392 (u one CPU, s SMP; ref: without AT-M14)
+isonline: add 0, the reader is held, remove 0 after 4560 ms, index now 0
+onoffline: add 0, the reader is held, remove 0 after 4960 ms, index now 0
+*** 'C:lookrace' returned with unfreed signal 0x10000
+[RACE] MiamiIsOnline: the interface stayed for the 6 s
+[RACE] MiamiOnOffline: the interface stayed for the 6 s
+## s-m14-race-322392 (u one CPU, s SMP; ref: without AT-M14)
+isonline: add 0, the reader is held, remove 0 after 4580 ms, index now 0
+onoffline: add 0, the reader is held, remove 0 after 4960 ms, index now 0
+*** 'C:lookrace' returned with unfreed signal 0x10000
+[RACE] MiamiIsOnline: the interface stayed for the 6 s
+[RACE] MiamiOnOffline: the interface stayed for the 6 s
+## u-m14-race-ref-322392 (u one CPU, s SMP; ref: without AT-M14)
+isonline: add 0, the reader is held, remove 0 after 40 ms, index now 0
+onoffline: add 0, the reader is held, remove 0 after 60 ms, index now 0
+*** 'C:lookrace' returned with unfreed signal 0x10000
+[RACE] MiamiIsOnline: the interface was REMOVED while it was in use, after 1 s
+[RACE] MiamiOnOffline: the interface was REMOVED while it was in use, after 1 s
+## s-m14-race-ref-322392 (u one CPU, s SMP; ref: without AT-M14)
+isonline: add 0, the reader is held, remove 0 after 40 ms, index now 0
+onoffline: add 0, the reader is held, remove 0 after 40 ms, index now 0
+*** 'C:lookrace' returned with unfreed signal 0x10000
+[RACE] MiamiIsOnline: the interface was REMOVED while it was in use, after 1 s
+[RACE] MiamiOnOffline: the interface was REMOVED while it was in use, after 1 s

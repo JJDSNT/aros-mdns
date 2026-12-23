@@ -1,0 +1,27 @@
+## upstream stack, m18c-set
+set: the call DID NOT RETURN, result -99
+set: the stack DOES NOT ANSWER any more
+[KRN] Trap signal 11, SysBase 0000000042139900, KernelBase 000000004213afb8
+Error: 0x80000002 - Hardware bus fault/address error
+## upstream stack, m18c-read
+read: the call DID NOT RETURN, result -99
+read: the stack DOES NOT ANSWER any more
+[KRN] Trap signal 11, SysBase 0000000042c73900, KernelBase 0000000042c74fb8
+Error: 0x80000002 - Hardware bus fault/address error
+## upstream stack, m18c-both
+both: the call DID NOT RETURN, result -99
+both: the stack DOES NOT ANSWER any more
+[KRN] Trap signal 11, SysBase 00000000414fd900, KernelBase 00000000414fefb8
+Error: 0x80000002 - Hardware bus fault/address error
+## with AT-M18, m18n
+set: the call returned, result 0
+set: the stack answers
+set: read again 0, val -1
+## with AT-M18, m18n2
+read: the call returned, result 12
+read: the stack answers
+read: read again 0, val -1
+## with AT-M18, m18n3
+both: the call returned, result 0
+both: the stack answers
+both: read again 0, val -1

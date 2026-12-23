@@ -1,0 +1,112 @@
+## u-m20-351257 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 0 on sit9 (index 5) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...passed
+  Test: a name several tasks look up ...
+    10693 lookups; the name was another in 0 of 1528280000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    10489 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         0       n/a       n/a
+     Tests        :        6         0         0         0
+## s-m20-351257 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 0 on sit9 (index 5) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...passed
+  Test: a name several tasks look up ...
+    17211 lookups; the name was another in 0 of 1012420000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    1900 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         0       n/a       n/a
+     Tests        :        6         0         0         0
+## u-m14-a-351257 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 0 on sit9 (index 5) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...FAILED
+    1. testIFGONE_ONOFF:cunit-net-ifgone.c:237  - CU_ASSERT_EQUAL(MiamiIsOnline("sit8") != 0,set[i])
+  Test: a name several tasks look up ...
+    16147 lookups; the name was another in 0 of 1595000000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    11498 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+## s-m14-a-351257 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 0 on sit9 (index 5) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...FAILED
+    1. testIFGONE_ONOFF:cunit-net-ifgone.c:237  - CU_ASSERT_EQUAL(MiamiIsOnline("sit8") != 0,set[i])
+  Test: a name several tasks look up ...
+    16072 lookups; the name was another in 0 of 1018600000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    1990 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+## u-m01-3-inventory-315775 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 60 on sit9 (index 5) after sit8 was removed; sit9's own 40
+FAILED
+    1. testIFGONE_HOOK:cunit-net-ifgone.c:190  - CU_ASSERT_EQUAL(wrong,0)
+  Test: a removed interface's name and index ...FAILED
+    1. testIFGONE_NAMES:cunit-net-ifgone.c:222  - CU_ASSERT_EQUAL(if_nametoindex("lo0x"),0)
+  Test: a name several tasks look up ...
+    86377 lookups; the name was another in 0 of 1668200000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    10664 lookups over 16 reloads
+passed
+  Test: no name ...[KRN] Trap signal 11, SysBase 00000000425e4900, KernelBase 00000000425e5fb8
+Error: 0x80000002 - Hardware bus fault/address error
+## s-m01-3-inventory-315775 (m20: M14 and M20; m14-a: M14 alone; m01-3-inventory: neither)
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 2), 0 on sit9 (index 5) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...FAILED
+    1. testIFGONE_NAMES:cunit-net-ifgone.c:222  - CU_ASSERT_EQUAL(if_nametoindex("lo0x"),0)
+  Test: a name several tasks look up ...
+    91729 lookups; the name was another in 327757 of 828240000 looks, at the end "lo0"
+FAILED
+    1. testIFGONE_SHARED:cunit-net-ifgone.c:301  - CU_ASSERT_EQUAL(changed,0)
+  Test: lookups while interfaces come and go ...
+    2555 lookups over 16 reloads
+passed
+  Test: no name ...[KRN] Trap signal 11, SysBase 00000000422f68f0, KernelBase 00000000422f8748
+Error: 0x80000002 - Hardware bus fault/address error
+## upstream, MiamiOnOffline()
+sit0: online 1 at first; after MiamiOnOffline(0) 1; after MiamiOnOffline(1) 0; after MiamiOnOffline(0) 1

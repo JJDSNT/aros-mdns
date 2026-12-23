@@ -38,6 +38,22 @@ test does.
 | D | AROSTCP answers the `NET_RT_IFLIST` sysctl (AT-M05) | `claude/at-m05-iflist`, `e08509ea48` | `cunit-net-rtiflist` | C |
 | E | `getifaddrs()` in net.lib (AT-M02) | `claude/at-m02-getifaddrs`, `132ca22a64` | `cunit-net-getifaddrs` | D |
 
+## AT-M18, AT-M14, AT-M20 and AT-M03: four PRs, proposed
+
+**Not authorized**; the owner's word is needed for each.
+
+| Order | PR | Branch, commit | Test | Needs |
+|---|---|---|---|---|
+| F | `MiamiSysCtl()` without a length (AT-M18) | `claude/at-m18-sysctl-length`, `b18c14b389` | `cunit-net-sysctl` | nothing; could go first |
+| G | An interface is looked up and used under the API's lock (AT-M14) | `claude/at-m14-iflookup`, `27e354fd3b` | `cunit-net-ifgone` | C |
+| H | `MiamiOnOffline()` did the opposite (AT-M20) | `claude/at-m20-onoffline`, `46d7c5a131` | `cunit-net-ifgone` | G, for its test |
+| I | Names and indices (AT-M03), three commits | `claude/at-m03-ifname` | `cunit-net-ifname` | E |
+
+- D and F meet: the second to be submitted takes `9af93c8ae8` with it.
+- H changes what a program that had worked around the inversion sees. The PR text should say so.
+
+## Notes on D and E
+
 - Both apply to the AT-M01 sum without conflict; with `claude/arostcp-send-iovec` they meet in the tests' `mmakefile.src`.
 - E should say in its text that Rust's std has its own function and keeps it.
 

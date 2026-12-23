@@ -4,7 +4,7 @@
 # reconfigure the stack or step the clock are together in the last one.
 here=$(cd "$(dirname "$0")" && pwd); W=$here/../../.work
 name=$1; stack=$2; n=${3:-5}; t=${4:-500}
-special='cunit-net-(mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|addrsig)'
+special='cunit-net-(mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|addrsig|ifgone)'
 all=$(cd "${BIN:-$W/bin}" && ls cunit-net-* | grep -v '\.log$')
 rest=($(echo "$all" | grep -vxE "$special"))
 for ((i = 0; i < n; i++)); do

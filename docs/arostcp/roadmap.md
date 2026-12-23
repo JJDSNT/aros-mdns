@@ -18,8 +18,11 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | 2a | AT-M01 | corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23) |
 | 2b | AT-M05, needs 2a's third commit | done on the fork 2026-12-23, not submitted, [state](#at-m05-and-at-m02-state-2026-12-23). Before AT-M02 since the owner's decision of 2026-12-23: AT-M02 is built on it |
 | 2c | AT-M02, needs 2b | done on the fork 2026-12-23, not submitted, [same state](#at-m05-and-at-m02-state-2026-12-23) |
-| 2d | AT-M03 with AT-M14, then AT-M06 | next. AT-M03 is partial: the name/index calls exist in `miami.library`, `SIOCGIFNAME` does not. AT-M06 depends on none of these |
-| 3 | AT-M15, AT-M17, AT-M18 | stack, open, by static analysis: address lists read without a lock; the order of addresses in a routing message; a NULL length in the sysctl |
+| 2d | AT-M14, AT-M03 | done on the fork 2026-12-23, not submitted, [state](#at-m14-at-m03-at-m18-and-at-m20-state-2026-12-23) |
+| 2d | AT-M18, brought forward; AT-M20, found with AT-M14 | done on the fork 2026-12-23, not submitted, same state |
+| 2e | AT-M06 | next; depends on none of these |
+| 3 | AT-M15, AT-M17 | stack, open, by static analysis: interfaces and address lists read without a lock; the order of addresses in a routing message |
+| 3 | AT-M19 | headers, open, reproduced: `<net/if.h>` does not compile alone |
 | 3 | AT-T03, AT-T05, AT-T08, AT-T09 | tests, open, low |
 | 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
 | 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
@@ -52,7 +55,30 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 | AT-M05 | BSD routing sysctl interface dump (`NET_RT_IFLIST` or the documented compatible AROS contract): recorded as absent; implement as a planned compatibility feature, independently of the public getifaddrs API's choice of backend. Preserve native ioctl access. | Reconcile existing upstream functionality and define the BSD-compatible public MIB/message layout; test size negotiation, variable-length routing records, interface identity, aliases, address flags/scopes, snapshot changes, malformed requests and memory/error handling. Coordinate with AT-M01/M02; do not duplicate enumeration. |
 
 
+### AT-M14, AT-M03, AT-M18 and AT-M20: state, 2026-12-23
+
+Four items, each with its own branch, test and acceptance. [Evidence](evidence/2026-12-23-at-m14-m03-m18-m20/README.md).
+
+| Item | Branch, commit | Contract | Accepted when | Result, hosted x86_64 |
+|---|---|---|---|---|
+| AT-M18 | `claude/at-m18-sysctl-length`, `b18c14b389`, on upstream | what serves a name always has a length, 0 if the caller gave none | set without a length works; a buffer without one is `ENOMEM` and untouched, as FreeBSD | yes; the control stops the stack |
+| AT-M14 | `claude/at-m14-iflookup`, `27e354fd3b`, on AT-M01's `46c3d1e536` | [who may use an interface found by name](address-inventory.md#an-interface-found-by-name) | a reload cannot free an interface in use; nothing kept names another interface; the caller's name is only read | yes, with a control for each; one CPU and SMP |
+| AT-M03 | `claude/at-m03-ifname`, `b744af5b25`, `34aab8346a` and one for net.lib, on AT-M02 | RFC 3493's four calls in `libnet.a`; `SIOCGIFNAME` | every way agrees; `ENXIO` for invalid and removed; at most `IFNAMSIZ` written; errno kept on success | yes; one CPU and SMP |
+| AT-M20 | `claude/at-m20-onoffline`, `46d7c5a131`, on AT-M14 | TRUE is online | as named, repeated calls too | yes |
+
+- **Why AT-M18 came forward.** It was thought medium; reproduced, one correct BSD call stops the
+  network of the whole machine. One line, needs nothing, beside AT-M05's work.
+- **AT-M03 adds no enumeration and no vector.** The four calls format `getifaddrs()`'s list, as the BSDs'
+  do. `SIOCGIFNAME` was in `<sys/ioctl.h>` already. `<clib/miami_protos.h>` got RFC 3493's types, the
+  same registers. `if_index` of `struct if_nameindex` stays `unsigned long`, not RFC 3493's
+  `unsigned int`: `miami.library` gives that structure to programs.
+- **Together:** `claude/arostcp-m03-m14-m18-m20`, `9af93c8ae8`, with [one commit more](evidence/2026-12-23-at-m14-m03-m18-m20/README.md) for AT-M05 and AT-M18.
+- **Not done:** m68k and big-endian runs, the whole suite on SMP, a real Rust program.
+
 ### AT-M05 and AT-M02: state, 2026-12-23
+
+**Accepted by the owner as working in the environment tested, 2026-12-23** (hosted x86_64).
+Qualification still owed: m68k, big-endian, a real Rust program, the whole suite on SMP.
 
 Two items, two commits, each with its own test and acceptance. [Design, approved](at-m02-design.md),
 [contracts](address-inventory.md), [evidence](evidence/2026-12-23-at-m05-m02/README.md).

@@ -1,0 +1,64 @@
+=== /home/jaime/aros-mdns/.work/runs/u-sum20b-498527
+Suite: RTIFLIST_Suite
+  Test: names that are refused ...passed
+  Test: the list is SIOCGIFCONF's ...
+    4 messages, 4 as SIOCGIFCONF, 0 wrong; read 456 of 456 and 200 of 200
+
+    44 messages, 44 as SIOCGIFCONF, 0 wrong; read 3976 of 3976 and 2120 of 2120
+
+    3 messages, 3 as SIOCGIFCONF, 0 wrong; read 368 of 368 and 152 of 152
+passed
+  Test: by family and by interface ...
+    interfaces 1, addresses 3: IPv4 1, IPv6 2
+passed
+  Test: buffers of every size ...
+    3888 bytes, 4276 asked for
+passed
+  Test: other ends ...
+    no point-to-point interface: its other end is not tested
+
+    -: other end not found; broadcast addresses 0
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       87         0       n/a       n/a
+     Tests        :        5         0         0         0
+cunit-net-sysctl      Tests        :       13         0         0         0
+cunit-net-ifgone      Tests        :        6         0         0         0
+cunit-net-ifname      Tests        :        2         0         0         0
+cunit-net-getifaddrs      Tests        :        2         0         0         0
+cunit-net-ifnames      Tests        :        3         0         0         0
+cunit-net-pfil      Tests        :        4         0         0         0
+=== /home/jaime/aros-mdns/.work/runs/s-sum20b-498527
+Suite: RTIFLIST_Suite
+  Test: names that are refused ...passed
+  Test: the list is SIOCGIFCONF's ...
+    4 messages, 4 as SIOCGIFCONF, 0 wrong; read 456 of 456 and 200 of 200
+
+    44 messages, 44 as SIOCGIFCONF, 0 wrong; read 3976 of 3976 and 2120 of 2120
+
+    3 messages, 3 as SIOCGIFCONF, 0 wrong; read 368 of 368 and 152 of 152
+passed
+  Test: by family and by interface ...
+    interfaces 1, addresses 3: IPv4 1, IPv6 2
+passed
+  Test: buffers of every size ...
+    3888 bytes, 4276 asked for
+passed
+  Test: other ends ...
+    no point-to-point interface: its other end is not tested
+
+    -: other end not found; broadcast addresses 0
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       87         0       n/a       n/a
+     Tests        :        5         0         0         0
+cunit-net-sysctl      Tests        :       13         0         0         0
+cunit-net-ifgone      Tests        :        6         0         0         0
+cunit-net-ifname      Tests        :        2         0         0         0
+cunit-net-getifaddrs      Tests        :        2         0         0         0
+cunit-net-ifnames      Tests        :        3         0         0         0
+cunit-net-pfil      Tests        :        4         0         0         0

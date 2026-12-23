@@ -106,3 +106,13 @@ the end, so that BUILD holds the plain stack.
 - `getifa-bsd`: FreeBSD stable/8's own function on this stack's sysctl, beside ours. Its source is
   fetched, not kept here.
 - `racelist load` counts exactly lo0, eth0 and eth1: `GUEST_NET=2`, no tunnel, else every list "misses" something.
+
+## Interfaces that go away, and the sysctl's length (AT-M14, AT-M03, AT-M18, AT-M20)
+
+- `lookrace`, on a stack built with `fault/race-lookup.patch`: a task held inside `MiamiIsOnline()` or
+  `MiamiOnOffline()` while a reload removes the interface; `[RACE]` on the serial log says whether it went.
+- `sysctlnull set|read|both`: `MiamiSysCtl()` without a length, then whether the stack still answers.
+- `onoff IFNAME`: what `MiamiOnOffline()` does with 0 and 1 (needs a tunnel, `INTERFACES` with `GUEST_NET=1`).
+- `ifnamegone`, linked with `NETLIB`'s `libnet.a`: a removed interface asked by name and by index.
+- `lookrace` and `ifnamegone` include `cunit-net-ifgone.c` of the tree: `-I` its directory and link CUnit.
+- For the current tests `NETLIB` also needs `include/net/if.h` and `include/clib/miami_protos.h` (AT-M03).

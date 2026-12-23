@@ -97,3 +97,27 @@ Each is a PR of its own. Rust's std could use 2 later; that is upstream's and no
   compiled, sizes and the call's registers checked in the generated code, not run.
 - **ABI added:** the header and two functions in `libnet.a`. No library vector, no new structure in the stack's
   interface; `NET_RT_IFLIST`, the messages and `MiamiSysCtl()` were in the SDK already.
+
+## Weak symbols: decision and what it means for static linking
+
+**Decision, 2026-12-23:** the public functions of `libnet.a` that programs from elsewhere also bring are
+weak: `getifaddrs()`, `freeifaddrs()` and, with AT-M03, `if_nametoindex()`, `if_indextoname()`,
+`if_nameindex()`, `if_freenameindex()`.
+
+- **A program's own definition wins, in any order of objects and libraries.** Strong, ours would be a
+  duplicate and the link fail when `-lnet` comes first. Tried in both orders.
+- **It wins in silence.** The linker does not say which one is used: a Rust program goes on with its
+  std's list, IPv4 only. `nm` on the program tells: `W` is ours, `T` its own.
+- **What allocates and what frees must be of one provider.** A program that defines `getifaddrs()` and not
+  `freeifaddrs()` would free its own memory with ours. Ours is a plain `free()`, so it works for
+  one `malloc()`ed block and for nothing else. Define both or none.
+- **A library linked into the program gets the program's version too.** Its structure has to be BSD's
+  layout; Rust's and libwebsockets' are declared so. So `libnet.a`'s own calls do not go through the weak
+  name: they use `__net_getifaddrs()`. Tried with a program whose `getifaddrs()` gives nothing.
+- **Two weak ones:** the linker takes the first it finds. Nothing else here defines them weak.
+- **A weak definition is still fetched from the archive** when nothing before it defines the name.
+  Only a weak *reference* would not fetch it, and there is none.
+- **Nothing changes for shared libraries or the ABI.** It is settled when the program is linked;
+  a correction in `libnet.a` reaches a program when it is linked again.
+- **Not tried:** a real Rust link (simulated in C), LTO, linkers other than GNU ld.
+

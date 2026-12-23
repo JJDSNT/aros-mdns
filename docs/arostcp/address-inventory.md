@@ -14,7 +14,8 @@ their lookups; no enumeration uses them any more.
 | `getifaddrs()` in the stack (`api/getifaddrs.c`) | everything, one allocation | API lock and `splimp` |
 | `SIOCGIFCONF` | every address, no flags or netmask | API lock and `splimp` (`splimp` since AT-M01) |
 | `SIOCGLIFADDR` | the IPv6 addresses, in the same order | API lock and `splimp` (`splimp` since AT-M01) |
-| `if_nameindex()`, `if_indextoname()`, `if_nametoindex()` | from the `AF_LINK` entries of `getifaddrs()` | as `getifaddrs()`; see AT-M14 |
+| `if_nameindex()`, `if_indextoname()`, `if_nametoindex()` | from the `AF_LINK` entries of `getifaddrs()` | as `getifaddrs()` (`if_nametoindex()` since AT-M14) |
+| `SIOCGIFNAME` (AT-M03) | one name by index | API lock |
 | `ObtainInterfaceList()` | names only | `splnet`, the same lock |
 
 **For AT-M02 and AT-M05: both format the result of the internal `getifaddrs()`. Neither walks the
@@ -79,7 +80,8 @@ Audit of every use at `aae1127b75`; **by reading, none of these was reproduced**
 |---|---|---|
 | `bpf_ioctl(SIOCGIFADDR)` (`api/rs_bpf.c`) | none: neither API lock nor `spl` | **defect**, AT-M15 |
 | `QueryInterfaceTagList()`, address tags (`api/amiga_netstat.c`) | none, `ifunit()` included | **defect**, AT-M15 |
-| `if_nametoindex()`, `MiamiIsOnline()`, `MiamiOnOffline()`, `MiamiPFAddHook()`: `ifunit()` or the `ifnet` list | none; only the interfaces, not addresses | **defect**, AT-M14 |
+| `if_nametoindex()`, `MiamiIsOnline()`, `MiamiOnOffline()`, `MiamiPFAddHook()`: `ifunit()` or the `ifnet` list | API lock, since AT-M14 | was a **defect**, reproduced and corrected on the fork |
+| `bpf_setif()`, `pkt_bpf_write()`, the panel (`kern/amiga_gui.c`), `run_dhcp()`: the `ifnet` list or a kept interface | none found | **suspect**, added to AT-M15 |
 | `SIOCGIFHWADDR` (`net/if.c`) | API lock, no `spl` | sound: stops at the first entry, the `AF_LINK` one, freed only with the interface |
 | `ifa_ifwith*()`, `ifaof_ifpforaddr()`, `route.c`, `rtsock.c` | the caller's `spl`: `splnet` of the socket layer, `route_usrreq()`, `rtrequest()`, or the stack's task | sound by the callers read |
 | `findid()`, `if_down()`, `if_detach()`, ARP requests | `splimp` | sound |
@@ -87,6 +89,23 @@ Audit of every use at `aae1127b75`; **by reading, none of these was reproduced**
 
 Neither defect is in the way of AT-M02 or AT-M05, which use `getifaddrs()`. A pointer returned by
 `ifa_ifwith*()` is only good while the caller keeps `spl`.
+
+### An interface found by name
+
+Contract since AT-M14. **A function without a lock of its own is not without protection: the
+protection is its caller's, and is stated.**
+
+- **Who owns what.** `ifnet` and every `struct ifnet` belong to whoever holds the fence exclusively:
+  only then are they added, removed or freed. Everyone else borrows them.
+- **`ifunit()` takes no lock and asks for one:** its caller is inside an API call (fence shared), or is
+  the stack's side with the fence, and stays so while it uses the pointer. `spl` alone is not enough.
+- **Nothing is kept beyond that but the index.** Not the pointer: the memory is used again.
+- **A hook of a program is never called, and the hooks' lock never taken, with the lookup's lock
+  held.** `MiamiPFAddHook()` copies the index and leaves first. If the interface goes in between, the
+  hook is there and never called.
+- **The caller's name is only read.** Other tasks may be using the string.
+- **Exceptions known:** the readers under AT-M15. `aifunit()` still writes into its name, which is the
+  request's own structure.
 
 ## Life of an address
 
@@ -96,7 +115,8 @@ Neither defect is in the way of AT-M02 or AT-M05, which use `getifaddrs()`. A po
 - The result is a snapshot, correct at one moment, with nothing pointing back into the stack. It
   may be old when it is read. `SBTC_SIG_ADDRESS_CHANGE_MASK` and `RTM_NEWADDR`/`RTM_DELADDR` tell of
   changes: subscribe first, then list.
-- An index is never used again after its interface is gone.
+- An index is never used again after its interface is gone. It has 16 bits: after 65,535 interfaces
+  in one run of the stack it would start over. Read, not tried.
 
 ## Size and memory
 
@@ -128,4 +148,4 @@ what lost addresses in the old private `getifaddrs()`.
 - **AT-M02:** public header and ABI, who owns the memory, the zone of link-local addresses.
 - **AT-M05:** the routing sysctl's messages, made from the same list, in the core (`sysctl_iflist()`,
   `api/getifaddrs.c`): listing addresses does not load the admin module.
-- **AT-M03:** `SIOCGIFNAME`, from `ifnet_addrs[]` or this list. **AT-M06:** the same requests through `ioctl()`.
+- **AT-M03:** `SIOCGIFNAME`, from `ifnet`; RFC 3493's calls in `libnet.a`, from the public list. **AT-M06:** the same requests through `ioctl()`.

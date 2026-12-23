@@ -1,0 +1,62 @@
+## u-m03-b-348504 (m05-a: without AT-M03; ...653: three interfaces)
+Suite: IFNAME_Suite
+  Test: names and indices there and back ...
+    1 interfaces
+passed
+  Test: what no interface has ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       68         0       n/a       n/a
+     Tests        :        2         0         0         0
+## s-m03-b-348504 (m05-a: without AT-M03; ...653: three interfaces)
+Suite: IFNAME_Suite
+  Test: names and indices there and back ...
+    1 interfaces
+passed
+  Test: what no interface has ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       68         0       n/a       n/a
+     Tests        :        2         0         0         0
+## u-m03-b-348653 (m05-a: without AT-M03; ...653: three interfaces)
+Suite: IFNAME_Suite
+  Test: names and indices there and back ...
+    3 interfaces
+passed
+  Test: what no interface has ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       92         0       n/a       n/a
+     Tests        :        2         0         0         0
+## s-m03-b-348653 (m05-a: without AT-M03; ...653: three interfaces)
+Suite: IFNAME_Suite
+  Test: names and indices there and back ...
+    3 interfaces
+passed
+  Test: what no interface has ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       92         0       n/a       n/a
+     Tests        :        2         0         0         0
+## u-m05-a-347613 (m05-a: without AT-M03; ...653: three interfaces)
+Suite: IFNAME_Suite
+  Test: names and indices there and back ...
+    1 interfaces
+FAILED
+    1. testIFNAME_ROUND:cunit-net-ifname.c:72  - memchr(ifr.ifr_name, 0, IFNAMSIZ) != NULL && strcmp(ifr.ifr_name, p->if_name) == 0
+  Test: what no interface has ...FAILED
+    1. testIFNAME_NONE:cunit-net-ifname.c:117  - CU_ASSERT_EQUAL(Errno(),ENXIO)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       78         9       n/a       n/a
+     Tests        :        2         2         0         0
+## removed interface
+there: SIOCGIFNAME(2) 0 "sit8" errno 0; if_indextoname sit8 errno 0; if_nametoindex 2 errno 0
+removed: SIOCGIFNAME(2) -1 "" errno 6; if_indextoname NULL errno 6; if_nametoindex 0 errno 6
+## a program with its own getifaddrs()
+own getifaddrs 0 0000000040356fb5; lo0 index 1, name of it lo0
