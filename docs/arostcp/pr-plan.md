@@ -17,7 +17,7 @@ not yet merged; no drafts; version bump, documentation, and the targets tested a
 | 3 | Tests: wait for an address being probed | `d7f228efc3` | PR 1 (same lines; not its function) |
 | 4 | AT-M09 and AT-M07, one PR, two commits | `e79cba0ceb`, `3a19293b0e` | PR 2 (same send path, qualified on top of it) |
 | 5 | AT-M08 and AT-M10: interface down and up | `45f9defe00` | PR 1 (`ST_SKIP`) and PR 3 (`st_ready_wait()`), used by its test |
-| AT-M01 | an IPv6 alias's own prefix | `8f72665697`, on `claude/arostcp-at-m01` | nothing; not submitted, not authorized |
+| A, B, C | AT-M01, [three PRs](#at-m01-three-prs-proposed) | see there | nothing; **not submitted, not authorized** |
 
 Order: 1 and 2 together, as neither needs the other; then 3 and 4, each when its own is merged;
 then 5. Only PR 5 depends on the test infrastructure among the functional ones, and only its
@@ -28,3 +28,21 @@ test does.
   `bsdsocket.library` revision (upstream has 5.61; #2897 takes 5.62) in PRs 4, 5 and AT-M01's, squash nothing else in.
 - **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; no 32-bit
   little-endian and no big-endian run; only `tap.device` for PR 5.
+
+## AT-M01: three PRs, proposed
+
+Not authorized. Each is one commit on upstream `aae1127b75`, builds and passes its own test alone, and fails the
+other two's as upstream does ([matrix](evidence/2026-12-23-at-m01/matrix.txt)): independent in function, not only in building.
+
+| Order | PR | Branch, commit | Test | Why this order |
+|---|---|---|---|---|
+| A | `SIOCGIFCONF` stays within the caller's buffer (AT-M13, AT-M16) | `claude/at-m01-2-ifconf`, `b090a1e7db` | `cunit-net-ifconf` | memory corruption: first, and alone |
+| B | An IPv6 alias's prefix and destination are its own | `claude/at-m01-1-prefix6`, `df4c2bd350` | `cunit-net-ifalias6` | small; `ifconfig` and `ip` show wrong prefixes |
+| C | The stack's list of interfaces and addresses is complete | `claude/at-m01-3-inventory`, `46c3d1e536` | `cunit-net-ifnames` | the largest; base of AT-M02 and AT-M05 |
+
+- They can be open at the same time. All three add a line to the tests' `mmakefile.src`; those that
+  come after a merge are rebased for it. In the sum, A and C met there and nowhere else.
+- **Before each:** rebase, the `bsdsocket.library` revision after #2897's 5.62 (A 5.63, and so on, in
+  the order they merge), the suite and the control again, no Claude attribution.
+- **The race test stays here.** It needs a patch in the stack; the PR text gives its result.
+- **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; nothing big-endian.

@@ -15,8 +15,9 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | Order | Item | State |
 |---|---|---|
 | 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`. Upstream: AT-M04 open as [#2897](https://github.com/aros-development-team/AROS/pull/2897), the others not submitted |
-| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 started 2026-12-23, [state and dependencies](#at-m01-state-2026-12-23). The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
-| 3 | AT-T03, AT-T05, AT-T08 | tests, open, low |
+| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23). The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
+| 3 | AT-M14, AT-M15 | stack, open: readers of the interface and address lists without a lock, found by static analysis |
+| 3 | AT-T03, AT-T05, AT-T08, AT-T09 | tests, open, low |
 | 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
 | 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
 | 5 | AT-E01 | endianness audit of the network byte-order paths, required by AGENTS.md: open, not started |
@@ -50,32 +51,30 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 
 ### AT-M01: state, 2026-12-23
 
-On the fork's `claude/arostcp-at-m01`, `8f72665697`, from upstream `aae1127b75`.
+Three commits, each on a branch of its own from upstream `aae1127b75`, none needing another nor PRs 1
+to 5; together on the fork's `claude/arostcp-at-m01`. [Evidence](evidence/2026-12-23-at-m01/README.md),
+[the inventory's contracts](address-inventory.md), [submission plan](pr-plan.md#at-m01-three-prs-proposed).
 
-- **Reproduced and corrected.** `SIOCGIFNETMASK_IN6` and `SIOCGIFDSTADDR_IN6` ignored the address
-  named and answered for the interface's first: four aliases of lo0 with /48, /64, /77 and /128 all
-  said /128. They answer for the address named; for the first when it is none of the interface's,
-  as IPv4 does here (KAME refuses it; `ifconfig` asks again with what the last request left).
-  `cunit-net-ifalias6`: 4 of 4 pass, 3 of 4 fail on upstream's stack
-  ([numbers](evidence/2026-12-23-at-m01/ifalias6.txt)), also with 40 aliases.
-- **Audited, no defect found:** `SIOCGIFAFLAG_IN6`, `SIOCGIFADDR_IN6`, and IPv4's mask, broadcast and
-  destination answer for the address named. `SIOCGLIFADDR` lists addresses only, and a buffer too
-  small is filled without a word, as `SIOCGIFCONF` does.
-- **Left for AT-M02, in the private `getifaddrs()`:** no masks and no flags for any address; fixed
-  buffers, 1024 bytes for `SIOCGIFCONF` and 32 IPv6 addresses, so the rest is lost in silence;
-  each IPv6 address probably twice (both requests list them; from the source, not run). Its three
-  callers read only `AF_LINK` entries. The inventory should be one walk inside the stack.
-- **Run:** hosted x86_64. The test also passes on SMP, stack and test on different CPUs. The
-  [suite](evidence/2026-12-23-at-m01/suite.txt) with upstream's tests has 4 program runs with a failure:
-  three are upstream's own ([why](evidence/2026-12-23-upstream-prs/README.md)); `nd6limits` right after
-  `mcastgone` fails 3 of 3 times on [both stacks](evidence/2026-12-23-at-m01/nd6limits.txt), another test
-  that PR 3 makes wait. m68k compiled, not run.
-- **Still to do here:** a test of the destination address of a point-to-point interface, corrected
-  and not run; the version and the control again before it is submitted.
-- **Depends on nothing** of PRs 1 to 5: its test uses lo0, so neither `ST_SKIP()` nor the waits for
-  an address. It shares the version lines of `version.h` with #2897, 4 and 5, so the revision is
-  bumped when it is submitted. AT-M12 changes address state over a reload, not these requests.
-- **AT-M02 depends on it** for the masks; AT-M03, AT-M05 and AT-M06 on the design of AT-M02.
+| Branch, commit | What was wrong | Now |
+|---|---|---|
+| `claude/at-m01-2-ifconf`, `b090a1e7db` | `SIOCGIFCONF` wrote past the caller's buffer (AT-M13) and read the lists while the stack could free an address (AT-M16) | whole entries only, and `spl` |
+| `claude/at-m01-1-prefix6`, `df4c2bd350` | `SIOCGIFNETMASK_IN6` and `SIOCGIFDSTADDR_IN6` answered for the first address, whichever was named; the second also on interfaces that are not point-to-point | the address named; `EINVAL` where there is no other end |
+| `claude/at-m01-3-inventory`, `46c3d1e536` | the stack's own list lost addresses and interfaces in silence, had IPv6 twice, no flags, no netmask; `SIOCGLIFADDR` in another order and without `spl` (AT-M16) | one complete list from `if_addrlist`, the same for all |
+
+- **The silent loss.** The private `getifaddrs()` asked `SIOCGIFCONF` with 1024 bytes and
+  `SIOCGLIFADDR` with 32 entries. Neither request says that something did not fit, and it did not ask
+  again. Visible outside: with 40 aliases on lo0, `eth0`, `eth1` and `sit0` had no index and no name.
+  That was AT-M01's to correct, as it is the inventory. AT-M02's part is what a program sees: the
+  header, who frees the memory, the zone of link-local addresses.
+- **Point-to-point, qualified** with a 6in4 tunnel: two addresses, each with its own other end and
+  prefix; the internal list and the ioctls say the same for IPv4 and IPv6
+  ([dump](evidence/2026-12-23-at-m01/inventory.txt)).
+- **For AT-M02 and AT-M05** the source is the internal `getifaddrs()`; neither adds another walk.
+- **Audit of the other readers of `if_addrlist`:** AT-M14 and AT-M15 registered, by static analysis, not corrected here.
+- **Shared lines only:** `mmakefile.src` (neighbouring test names) and, on submission, `version.h`.
+- **Qualified** on hosted x86_64: each commit alone and the sum, whole suite on one CPU, no failure that
+  upstream does not have; the new tests and the race test also on SMP.
+- **Not run:** the whole suite on SMP; m68k (compiled); any big-endian or 32-bit target.
 
 ### Findings from the WebSockets port (2026-12-23)
 

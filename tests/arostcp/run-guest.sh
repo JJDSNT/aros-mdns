@@ -11,6 +11,7 @@
 #           With 2 the device has two openers and sana_down() sends no
 #           S2_OFFLINE: down/up defects show with 1 only;
 #           GENERAL="LINES" appended to the stack's general.config;
+#           INTERFACES="LINES" appended to its interfaces (with GUEST_NET);
 #           SMP_LAYER=DIR SMP_BOOT=FILE  a hosted SMP guest (a layer over the
 #           pair and its AROSBootstrap, of aros-hostedSMP, read only);
 #           RUNON=FILE NET_CPUS=LIST TEST_CPUS=LIST  its RunOn command: the
@@ -36,6 +37,8 @@ if [ "${GUEST_NET:-0}" != 0 ]; then
 	{ cat "$image/$N/db/interfaces"
 	  echo 'eth0 DEV=DEVS:Networks/tap.device UNIT=0 IP=192.168.166.2 NETMASK=255.255.255.0 UP'
 	  [ "$GUEST_NET" != 2 ] || echo 'eth1 DEV=DEVS:Networks/tap.device UNIT=1 IP=192.168.167.2 NETMASK=255.255.255.0 UP'
+	  printf '%s' "${INTERFACES:+$INTERFACES
+}"
 	} > "$run/inputs/$N/db/interfaces"
 fi
 {

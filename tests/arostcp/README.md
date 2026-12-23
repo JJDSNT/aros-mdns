@@ -19,6 +19,9 @@ They are not the same test: with two units of one driver open, taking an interfa
 put the device offline, and AT-M08 does not show. `run-suite.sh` runs both. `SETTLE=1`
 starts the tests while addresses are still being probed. `SMP_LAYER`, `SMP_BOOT`, `RUNON`,
 `NET_CPUS` and `TEST_CPUS` run a hosted SMP guest (see the head of `run-guest.sh`).
+`INTERFACES="LINES"` adds interfaces to a guest with `GUEST_NET`. A point-to-point one, without a peer:
+`sit0 TUNNEL TDST=192.168.166.1 IP6=2001:db8:99::2 PREFIXLEN=64 GW6=2001:db8:99::1 UP`. It brings a
+default IPv6 route, which `cunit-net-addr6` does not allow for (AT-T09).
 
 ## Result and acceptance
 
@@ -49,6 +52,11 @@ Writing tests, in the AROS tree (`socktest.h` and the AROSTCP `Readme.md`, Test)
 `ifbounce.c` is the minimal reproduction of AT-M08; `acd-state.c` shows an address's state
 against what `sendto()` returns. Both are plain programs of the SDK's compiler.
 
+`ifdump.c` prints every address with its flags, netmask and other end as the ioctls give them; on a
+stack built with `fault/inventory-dump.patch` the stack prints its own list to the log in the same
+form, to compare. `routeleft.c` shows which route answers for a prefix before and after its address
+is deleted; it needs the include paths of `build-tests.sh`.
+
 ## Fault injection (`fault/`)
 
 Reusable for AT-P02 and AT-P03. **The patches are for test builds only**: never commit them
@@ -65,6 +73,10 @@ normally, and on a stack without the patch the programs print SKIP.
 - `autosize-count.patch`, `autosize-count.py`: how often the send buffer's growth was looked at, its
   condition met (growth tried) and the buffer grown (AT-T03, AT-P03). It changes no policy. Its
   table of 64 connections fills up, so only the first of the program's two runs is read.
+- `race-point.patch`, `race-point-nospl.patch`, `race-point-upstream.patch`: hold a reader of the address
+  lists on one address and say whether the stack freed it meanwhile (AT-M16). `racelist
+  conf|lif|names|del` uses them; the second is the negative control (AT-M01 without `spl` in the
+  readers), the third for upstream's stack. `racelist load SECONDS` needs no patch.
 - `ablation-amitcp-ifup.patch`: the control with the test `SIOCSIFFLAGS` had before
   `23816a56a4`. For `d02e9b6ff6` only.
 

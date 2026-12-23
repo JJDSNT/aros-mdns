@@ -1,0 +1,103 @@
+# Listing addresses while the stack ends one of them (racelist.c), 2026-12-23
+# Hosted x86_64. A router advertisement makes an address valid for 3 s; the reader is held on it for
+# up to 6 s (fault/race-point*.patch: test builds only). "del": lo0's address, deleted by another program.
+# upstream: aae1127b75. no spl: AT-M01 with spl taken out of the three readers. AT-M01: as it is.
+# "Function": where the program died afterwards. Several lines of one reader: the prefix
+# makes two addresses, one of them temporary ("before 2"); with del, other lists taken in that time.
+== upstream,1-CPU
+conf:
+  1 [RACE] SIOCGIFCONF: the address was FREED while it was being read, after 2 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function ifconf (0x00000000438E1DF0) Offset 0x0000000000000124
+lif:
+  1 [RACE] SIOCGLIFADDR: the address was FREED while it was being read, after 0 s
+  1 [RACE] SIOCGLIFADDR: the address was FREED while it was being read, after 3 s
+  lif: address there before 2, listing returned 0, there 2 s after 0
+names:
+  1 [RACE] SIOCGIFCONF: the address was FREED while it was being read, after 3 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function ifconf (0x00000000431D7DB0) Offset 0x0000000000000124
+del:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  1 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  del: address there before 1, listing returned 0, there 2 s after 0
+== no-spl,1-CPU
+conf:
+  1 [RACE] SIOCGIFCONF: the address was FREED while it was being read, after 3 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function ifconf (0x000000004994F4B0) Offset 0x000000000000026A
+lif:
+  1 [RACE] SIOCGLIFADDR: the address was FREED while it was being read, after 2 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function in6_ifconf (0x0000000042BEB2F0) Offset 0x0000000000000040
+names:
+  1 [RACE] getifaddrs: the address was FREED while it was being read, after 3 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function getifaddrs (0x000000004309DE40) Offset 0x000000000000026C
+del:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  1 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  del: address there before 1, listing returned 0, there 2 s after 0
+== AT-M01,1-CPU
+conf:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  conf: address there before 2, listing returned 0, there 2 s after 0
+lif:
+  2 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  lif: address there before 2, listing returned 0, there 2 s after 0
+names:
+  2 [RACE] getifaddrs: the address stayed for the 6 s
+  names: address there before 2, listing returned 0, there 2 s after 0
+del:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  1 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  del: address there before 1, listing returned 0, there 2 s after 0
+== no-spl,SMP
+conf:
+  1 [RACE] SIOCGIFCONF: the address was FREED while it was being read, after 2 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function ifconf (0x0000000042279840) Offset 0x000000000000026A
+lif:
+  1 [RACE] SIOCGLIFADDR: the address was FREED while it was being read, after 2 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function in6_ifconf (0x0000000042B1C830) Offset 0x0000000000000040
+names:
+  1 [RACE] getifaddrs: the address was FREED while it was being read, after 2 s
+  Error: 0x80000002 - Hardware bus fault/address error
+  Function getifaddrs (0x000000004993FEF0) Offset 0x000000000000026C
+del:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  1 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  del: address there before 1, listing returned 0, there 2 s after 0
+== AT-M01,SMP
+conf:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  conf: address there before 2, listing returned 0, there 2 s after 0
+lif:
+  2 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  lif: address there before 2, listing returned 0, there 2 s after 0
+names:
+  2 [RACE] getifaddrs: the address stayed for the 6 s
+  names: address there before 2, listing returned 0, there 2 s after 0
+del:
+  2 [RACE] SIOCGIFCONF: the address stayed for the 6 s
+  1 [RACE] SIOCGLIFADDR: the address stayed for the 6 s
+  del: address there before 1, listing returned 0, there 2 s after 0
+
+# racelist load: 40 s, no patch, other tasks adding, deleting and advertising
+== AT-M01,1-CPU
+170166 rounds of three lists, at most 43 entries; 260316 added, 260316 deleted, 680 advertised, 624 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed
+== upstream,1-CPU
+65411 rounds of three lists, at most 51 entries; 261936 added, 261936 deleted, 680 advertised, 618 seen to expire, 0 refused
+0 bad entries, 51585 lists with something missing: FAILED
+== AT-M01,SMP
+28746 rounds of three lists, at most 53 entries; 43128 added, 43128 deleted, 664 advertised, 624 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed
+== AT-M01,SMP
+28973 rounds of three lists, at most 53 entries; 43464 added, 43464 deleted, 664 advertised, 624 seen to expire, 0 refused
+0 bad entries, 0 lists with something missing: passed
+== upstream,SMP
+10866 rounds of three lists, at most 38 entries; 43476 added, 43476 deleted, 666 advertised, 618 seen to expire, 0 refused
+0 bad entries, 8488 lists with something missing: FAILED
+(upstream's missing lists are if_nameindex() losing interfaces; no freed entry was seen there)

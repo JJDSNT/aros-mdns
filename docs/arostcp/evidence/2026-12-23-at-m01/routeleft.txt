@@ -1,0 +1,15 @@
+# routeleft, upstream's stack (ref), eth0
+## with the tunnel sit0
+before, RTM_GET fd00:4d54:51::2: errno 0, interface 0, flags 3, dst 00000000000000000000000000000000, gateway 20010db8009900000000000000000001, netmask 00000000000000000000000000000000
+add: 0
+with the address, RTM_GET fd00:4d54:51::2: errno 0, interface 0, flags 1, dst fd004d54005100000000000000000000, gateway 65746830000000000000, netmask ffffffffffffffff0000000000000000
+delete: 0
+deleted, RTM_GET fd00:4d54:51::2: errno 0, interface 0, flags 3, dst 00000000000000000000000000000000, gateway 20010db8009900000000000000000001, netmask 00000000000000000000000000000000
+deleted, RTM_GET 2001:db8:ffff::1: errno 0, interface 0, flags 3, dst 00000000000000000000000000000000, gateway 20010db8009900000000000000000001, netmask 00000000000000000000000000000000
+## without it
+before, RTM_GET fd00:4d54:51::2: no route (errno 3)
+add: 0
+with the address, RTM_GET fd00:4d54:51::2: errno 0, interface 0, flags 1, dst fd004d54005100000000000000000000, gateway 65746830000000000000, netmask ffffffffffffffff0000000000000000
+delete: 0
+deleted, RTM_GET fd00:4d54:51::2: no route (errno 3)
+deleted, RTM_GET 2001:db8:ffff::1: no route (errno 3)

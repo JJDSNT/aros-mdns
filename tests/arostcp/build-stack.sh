@@ -13,6 +13,8 @@ here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 undo() {
 	find "$tree/workbench/network" -name '*.rej' -delete
 	for p in $(git -C "$tree" diff --name-only); do git -C "$tree" checkout -q -- "$p"; done
+	# files a patch made: the tree was clean, untracked ones included
+	git -C "$tree" clean -fdq -- workbench/network
 }
 trap undo EXIT INT TERM
 for p in "$@"; do patch -d "$tree" -p1 -F3 -s --no-backup-if-mismatch < "$here/fault/$p"; done

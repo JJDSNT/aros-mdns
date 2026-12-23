@@ -1,0 +1,44 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
+index 5580c03528..a3f8e3031a 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
+@@ -31,6 +31,7 @@
+ //#include <emul/emulregs.h>
+ #include <exec/libraries.h>
+ 
++#include <aros/debug.h>
+ #include <conf.h>
+ #include <sys/cdefs.h>
+ #include <sys/types.h>
+@@ -97,6 +98,31 @@ AROS_LH0(struct if_nameindex *, if_nameindex,
+ 
+     if(getifaddrs(&ifaddrs, MiamiBase->_SocketBase) < 0)
+         return(NULL);
++    /* TEST: all of it, in the form of ifdump.c */
++    bug("[INVENTORY] begin\n");
++    for(ifa = ifaddrs; ifa != NULL; ifa = ifa->ifa_next) {
++        struct sockaddr *sa[3] = { ifa->ifa_addr, ifa->ifa_netmask, ifa->ifa_dstaddr };
++        int i, j;
++
++        bug("[INVENTORY] %s flags %04lx", ifa->ifa_name, (unsigned long)ifa->ifa_flags);
++        for(i = 0; i < 3; i++) {
++            int from = 4, to = 8;
++
++            bug(" | ");
++            if(sa[i] == NULL) {
++                bug("-");
++                continue;
++            }
++            bug("%ld.%ld ", (long)sa[i]->sa_family, (long)sa[i]->sa_len);
++            if(sa[i]->sa_family == AF_INET6)
++                from = 8, to = 24;
++            else if(sa[i]->sa_family == AF_LINK)
++                from = 2, to = 4;
++            for(j = from; j < to; j++)
++                bug("%02lx", (unsigned long)((unsigned char *)sa[i])[j]);
++        }
++        bug("\n");
++    }
+ 
+     /*
+      * First, find out how many interfaces there are, and how

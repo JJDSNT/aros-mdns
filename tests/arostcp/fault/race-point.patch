@@ -1,0 +1,106 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
+index ff471423ba..22a1ca86a9 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
+@@ -87,6 +87,7 @@ putaddr(char **to, const struct sockaddr *sa, const struct sockaddr *addr)
+     return copy;
+ }
+ 
++#include <net/racepoint.h>
+ int
+ getifaddrs(struct ifaddrs **pif, struct SocketBase *SocketBase)
+ {
+@@ -125,6 +126,7 @@ getifaddrs(struct ifaddrs **pif, struct SocketBase *SocketBase)
+         for(ifa = ifp->if_addrlist; ifa; ifa = ifa->ifa_next, ift++) {
+             const struct sockaddr *addr = ifa->ifa_addr, *other = otherend(ifp, ifa);
+ 
++            race_point("getifaddrs", ifa);
+             ift->ifa_next = --n != 0 ? ift + 1 : NULL;
+             ift->ifa_name = name;
+             ift->ifa_flags = ifp->if_flags;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 84aa23bafb..d6e0e0bcd6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -862,6 +862,7 @@ void ifupdown(struct ifnet *ifp, int up)
+  * in later ioctl's (above) to get
+  * other information.
+  */
++#include <net/racepoint.h>
+ int
+ ifconf(cmd, data)
+ int cmd;
+@@ -908,6 +909,7 @@ caddr_t data;
+             for(; ifa; ifa = ifa->ifa_next) {
+                 register struct sockaddr *sa = ifa->ifa_addr;
+ 
++                race_point("SIOCGIFCONF", ifa);
+                 if(space < (int)sizeof(ifr))
+                     goto full;
+ #ifdef COMPAT_43
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h
+new file mode 100644
+index 0000000000..75b1eea482
+--- /dev/null
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/racepoint.h
+@@ -0,0 +1,40 @@
++/* TEST ONLY (aros-mdns tests/arostcp/fault): see racelist.c */
++#ifndef NET_RACEPOINT_H
++#define NET_RACEPOINT_H
++#include <aros/debug.h>
++#include <sys/time.h>
++#include <sys/synch.h>
++
++static inline void race_point(const char *who, struct ifaddr *ifa)
++{
++    static const unsigned char pfx[8] = { 0x20, 0x01, 0x0d, 0xb8, 0x4d, 0x54, 0x00, 0xec };
++    struct timeval t0, t;
++    struct MsgPort *port;
++    struct ifnet *ifp;
++    struct ifaddr *p;
++
++    if(ifa->ifa_addr->sa_family != AF_INET6 || bcmp((char *)ifa->ifa_addr + 8, pfx, 8) != 0)
++        return;
++    Forbid();
++    port = FindPort("AROSTCP.racepoint");
++    Permit();
++    if(port == NULL)
++        return;
++    GetUpTime(&t0);
++    do {
++        spl_t s = splimp();     /* for this look alone: a reader without spl stays without */
++
++        for(ifp = ifnet_list, p = NULL; ifp && p != ifa; ifp = ifp->if_next)
++            for(p = ifp->if_addrlist; p && p != ifa; p = p->ifa_next)
++                ;
++        splx(s);
++        GetUpTime(&t);
++        if(p != ifa) {
++            bug("[RACE] %s: the address was FREED while it was being read, after %ld s\n", who,
++                (long)(t.tv_sec - t0.tv_sec));
++            return;
++        }
++    } while(t.tv_sec - t0.tv_sec < 6);
++    bug("[RACE] %s: the address stayed for the 6 s\n", who);
++}
++#endif
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+index 386b2498cb..a6f9b07872 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+@@ -874,6 +874,7 @@ in6_if_up(struct ifnet *ifp)
+  * Both read the interfaces' own lists, so their order is the same.
+  * ifc->ifc_len is set to the number of bytes written on return.
+  * ------------------------------------------------------------------ */
++#include <net/racepoint.h>
+ int
+ in6_ifconf(int cmd, caddr_t data)
+ {
+@@ -896,6 +897,7 @@ in6_ifconf(int cmd, caddr_t data)
+             if(space < (int)sizeof(*ifrp))
+                 goto full;
+             bzero(&ifr6, sizeof(ifr6));
++            race_point("SIOCGLIFADDR", ifa);
+             if_fullname(ifp, ifr6.ifr_name, sizeof(ifr6.ifr_name));
+             ifr6.ifr_ifru.ifru_addr = *IA6_SIN6(ifa);
+ 

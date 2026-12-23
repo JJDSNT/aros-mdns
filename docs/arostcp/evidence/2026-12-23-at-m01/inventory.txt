@@ -1,0 +1,47 @@
+# Internal getifaddrs(), printed by the stack (inventory-dump.patch): name, flags | address | netmask | other end
+## with AT-M01
+[INVENTORY] lo0 flags 0009 | 18.54 0100 | - | -
+[INVENTORY] lo0 flags 0009 | 2.16 7f000001 | 2.16 ff000000 | -
+[INVENTORY] lo0 flags 0009 | 28.28 00000000000000000000000000000001 | 28.28 ffffffffffffffffffffffffffffffff | -
+[INVENTORY] eth0 flags 8843 | 18.54 0200 | - | -
+[INVENTORY] eth0 flags 8843 | 2.16 c0a8a602 | 2.16 ffffff00 | 2.16 c0a8a6ff
+[INVENTORY] eth0 flags 8843 | 28.28 fe8000000000000084c620fffe964ac3 | 28.28 ffffffffffffffff0000000000000000 | -
+[INVENTORY] eth1 flags 8843 | 18.54 0300 | - | -
+[INVENTORY] eth1 flags 8843 | 2.16 c0a8a702 | 2.16 ffffff00 | 2.16 c0a8a7ff
+[INVENTORY] eth1 flags 8843 | 28.28 fe80000000000000b48b67fffeb18907 | 28.28 ffffffffffffffff0000000000000000 | -
+[INVENTORY] sit0 flags 0051 | 18.54 0400 | - | -
+[INVENTORY] sit0 flags 0051 | 28.28 20010db8009900000000000000000002 | 28.28 ffffffffffffffff0000000000000000 | 28.28 20010db8009900000000000000000001
+[INVENTORY] sit0 flags 0051 | 2.16 0a630002 | 2.16 ffffff00 | 2.16 0a630001
+[INVENTORY] sit0 flags 0051 | 2.16 0a630102 | 2.16 ffffff80 | 2.16 0a630101
+## upstream (each IPv6 address twice, no flags, no netmask, no other end)
+[INVENTORY] lo0 flags 0000 | 18.56 0100 | - | -
+[INVENTORY] lo0 flags 0000 | 2.16 7f000001 | - | -
+[INVENTORY] lo0 flags 0000 | 28.32 00000000000000000000000000000001 | - | -
+[INVENTORY] eth0 flags 0000 | 18.56 0200 | - | -
+[INVENTORY] eth0 flags 0000 | 2.16 c0a8a602 | - | -
+[INVENTORY] eth0 flags 0000 | 28.32 fe80000000000000787ccdfffe118a81 | - | -
+[INVENTORY] eth1 flags 0000 | 18.56 0300 | - | -
+[INVENTORY] eth1 flags 0000 | 2.16 c0a8a702 | - | -
+[INVENTORY] eth1 flags 0000 | 28.32 fe80000000000000b48648fffe085db9 | - | -
+[INVENTORY] sit0 flags 0000 | 18.56 0400 | - | -
+[INVENTORY] sit0 flags 0000 | 28.32 20010db8009900000000000000000002 | - | -
+[INVENTORY] sit0 flags 0000 | 2.16 0a630002 | - | -
+[INVENTORY] sit0 flags 0000 | 2.16 0a630102 | - | -
+[INVENTORY] lo0 flags 0000 | 28.28 00000000000000000000000000000001 | - | -
+[INVENTORY] eth0 flags 0000 | 28.28 fe80000000000000787ccdfffe118a81 | - | -
+[INVENTORY] eth1 flags 0000 | 28.28 fe80000000000000b48648fffe085db9 | - | -
+[INVENTORY] sit0 flags 0000 | 28.28 20010db8009900000000000000000002 | - | -
+## the same guest as the first, from the ioctls (ifdump)
+[INVENTORY] lo0 flags 0009 | 18.56 0100 | - | -
+[INVENTORY] lo0 flags 0009 | 2.16 7f000001 | 2.16 ff000000 | -
+[INVENTORY] lo0 flags 0009 | 28.28 00000000000000000000000000000001 | 28.28 ffffffffffffffffffffffffffffffff | -
+[INVENTORY] eth0 flags 8843 | 18.56 0200 | - | -
+[INVENTORY] eth0 flags 8843 | 2.16 c0a8a602 | 2.16 ffffff00 | 2.16 c0a8a6ff
+[INVENTORY] eth0 flags 8843 | 28.28 fe8000000000000084c620fffe964ac3 | 28.28 ffffffffffffffff0000000000000000 | -
+[INVENTORY] eth1 flags 8843 | 18.56 0300 | - | -
+[INVENTORY] eth1 flags 8843 | 2.16 c0a8a702 | 2.16 ffffff00 | 2.16 c0a8a7ff
+[INVENTORY] eth1 flags 8843 | 28.28 fe80000000000000b48b67fffeb18907 | 28.28 ffffffffffffffff0000000000000000 | -
+[INVENTORY] sit0 flags 0051 | 18.56 0400 | - | -
+[INVENTORY] sit0 flags 0051 | 28.28 20010db8009900000000000000000002 | 28.28 ffffffffffffffff0000000000000000 | 28.28 20010db8009900000000000000000001
+[INVENTORY] sit0 flags 0051 | 2.16 0a630002 | 2.16 ffffff00 | 2.16 0a630001
+[INVENTORY] sit0 flags 0051 | 2.16 0a630102 | 2.16 ffffff80 | 2.16 0a630101

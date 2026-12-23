@@ -1,0 +1,60 @@
+# Each stack with the three tests, sit0 present: tests run, failed
+== stack 1-prefix6
+  ifalias6: 6 run, 0 failed
+  ifconf: 2 run, 1 failed
+    610 sizes: 28 written past the end (543 bytes at most), 28 with too long a length,
+    188 with a length that is not the entries', 0 with other entries
+    1. testIFCONF_SIZES:cunit-net-ifconf.c:111  - CU_ASSERT_EQUAL(cut,0)
+  ifnames: 3 run, 2 failed
+    1. names:cunit-net-ifnames.c:98  - CU_ASSERT_EQUAL(listed,have)
+    SIOCGIFCONF 44, SIOCGLIFADDR 44, the same at the same place 1
+    1. testIFNAMES_LISTS:cunit-net-ifnames.c:152  - CU_ASSERT_EQUAL(same,n)
+== stack 2-ifconf
+  ifalias6: 6 run, 5 failed
+    1. testIFALIAS6_NAMED:cunit-net-ifalias6.c:180  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_DELETED:cunit-net-ifalias6.c:211  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_LIST:cunit-net-ifalias6.c:240  - CU_ASSERT_EQUAL(prefix(list[i].ifr_name, l),79 + l->s6_addr[15])
+    1. testIFALIAS6_NOPEER:cunit-net-ifalias6.c:308  - CU_ASSERT_EQUAL(peer("lo0", &a, &b),EINVAL)
+    1. testIFALIAS6_PEER:cunit-net-ifalias6.c:284  - CU_ASSERT_EQUAL(memcmp(&a, &b, sizeof(a)),0)
+  ifconf: 2 run, 0 failed
+    610 sizes: 0 written past the end (0 bytes at most), 0 with too long a length,
+    0 with a length that is not the entries', 0 with other entries
+  ifnames: 3 run, 2 failed
+    1. names:cunit-net-ifnames.c:98  - CU_ASSERT_EQUAL(listed,have)
+    SIOCGIFCONF 44, SIOCGLIFADDR 44, the same at the same place 1
+    1. testIFNAMES_LISTS:cunit-net-ifnames.c:152  - CU_ASSERT_EQUAL(same,n)
+== stack 3-inventory
+  ifalias6: 6 run, 5 failed
+    1. testIFALIAS6_NAMED:cunit-net-ifalias6.c:180  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_DELETED:cunit-net-ifalias6.c:211  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_LIST:cunit-net-ifalias6.c:240  - CU_ASSERT_EQUAL(prefix(list[i].ifr_name, l),79 + l->s6_addr[15])
+    1. testIFALIAS6_NOPEER:cunit-net-ifalias6.c:308  - CU_ASSERT_EQUAL(peer("lo0", &a, &b),EINVAL)
+    1. testIFALIAS6_PEER:cunit-net-ifalias6.c:284  - CU_ASSERT_EQUAL(memcmp(&a, &b, sizeof(a)),0)
+  ifconf: 2 run, 1 failed
+    610 sizes: 28 written past the end (543 bytes at most), 28 with too long a length,
+    188 with a length that is not the entries', 0 with other entries
+    1. testIFCONF_SIZES:cunit-net-ifconf.c:111  - CU_ASSERT_EQUAL(cut,0)
+  ifnames: 3 run, 0 failed
+    SIOCGIFCONF 44, SIOCGLIFADDR 44, the same at the same place 44
+== stack sum
+  ifalias6: 6 run, 0 failed
+  ifconf: 2 run, 0 failed
+    610 sizes: 0 written past the end (0 bytes at most), 0 with too long a length,
+    0 with a length that is not the entries', 0 with other entries
+  ifnames: 3 run, 0 failed
+    SIOCGIFCONF 44, SIOCGLIFADDR 44, the same at the same place 44
+== stack ref
+  ifalias6: 6 run, 5 failed
+    1. testIFALIAS6_NAMED:cunit-net-ifalias6.c:180  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_DELETED:cunit-net-ifalias6.c:211  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+    1. testIFALIAS6_LIST:cunit-net-ifalias6.c:240  - CU_ASSERT_EQUAL(prefix(list[i].ifr_name, l),79 + l->s6_addr[15])
+    1. testIFALIAS6_NOPEER:cunit-net-ifalias6.c:308  - CU_ASSERT_EQUAL(peer("lo0", &a, &b),EINVAL)
+    1. testIFALIAS6_PEER:cunit-net-ifalias6.c:284  - CU_ASSERT_EQUAL(memcmp(&a, &b, sizeof(a)),0)
+  ifconf: 2 run, 1 failed
+    610 sizes: 28 written past the end (543 bytes at most), 28 with too long a length,
+    188 with a length that is not the entries', 0 with other entries
+    1. testIFCONF_SIZES:cunit-net-ifconf.c:111  - CU_ASSERT_EQUAL(cut,0)
+  ifnames: 3 run, 2 failed
+    1. names:cunit-net-ifnames.c:98  - CU_ASSERT_EQUAL(listed,have)
+    SIOCGIFCONF 44, SIOCGLIFADDR 44, the same at the same place 1
+    1. testIFNAMES_LISTS:cunit-net-ifnames.c:152  - CU_ASSERT_EQUAL(same,n)
