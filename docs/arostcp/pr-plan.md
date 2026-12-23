@@ -31,7 +31,7 @@ test does.
 
 ## AT-M01: three PRs, proposed
 
-Not authorized. Each is one commit on upstream `aae1127b75`, builds and passes its own test alone, and fails the
+**On hold, by the owner, 2026-12-23**; not authorized. Each is one commit on upstream `aae1127b75`, builds and passes its own test alone, and fails the
 other two's as upstream does ([matrix](evidence/2026-12-23-at-m01/matrix.txt)): independent in function, not only in building.
 
 | Order | PR | Branch, commit | Test | Why this order |
@@ -42,7 +42,9 @@ other two's as upstream does ([matrix](evidence/2026-12-23-at-m01/matrix.txt)): 
 
 - They can be open at the same time. All three add a line to the tests' `mmakefile.src`; those that
   come after a merge are rebased for it. In the sum, A and C met there and nowhere else.
-- **Before each:** rebase, the `bsdsocket.library` revision after #2897's 5.62 (A 5.63, and so on, in
-  the order they merge), the suite and the control again, no Claude attribution.
+- **Before each:** rebase, the suite and the control again, no Claude attribution.
+- **Version, open question.** A new revision in each would make them conflict in `version.h`, with each
+  other and with #2897 (5.62). Recommended: leave it alone and say so in the PR; upstream took five
+  AROSTCP fixes after 5.61 that way (#2742, #2743, #2744, #2806, #2809). The owner has not decided.
 - **The race test stays here.** It needs a patch in the stack; the PR text gives its result.
 - **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; nothing big-endian.
