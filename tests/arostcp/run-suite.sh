@@ -5,7 +5,7 @@
 [ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 here=$(cd "$(dirname "$0")" && pwd); W=$here/../../.work
 name=$1; stack=$2; n=${3:-5}; t=${4:-500}
-special='cunit-net-(mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|addrsig|ifgone)'
+special='cunit-net-(mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|addrsig|ifgone|ndstate6)'
 all=$(cd "${BIN:-$W/bin}" && ls cunit-net-* | grep -v '\.log$')
 rest=($(echo "$all" | grep -vxE "$special"))
 for ((i = 0; i < n; i++)); do
@@ -16,4 +16,5 @@ GUEST_NET=2 "$here/run-guest.sh" "$name-x" "$t" "$stack" $(echo "$all" | grep -x
 # what takes an interface down, with one interface: its device goes offline
 GUEST_NET=1 "$here/run-guest.sh" "$name-one" "$t" "$stack" $(for p in ifupdown addr6 cmsg arpqueue; do echo "$all" | grep -x "cunit-net-$p"; done) &
 wait
+[ "$stack" = ref ] || export SKIPS=${SKIPS-$here/skips.txt}
 "$here/summary.sh" "$name" $([ "$stack" = ref ] && echo "$here/control.txt")

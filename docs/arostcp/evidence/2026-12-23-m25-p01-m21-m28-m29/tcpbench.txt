@@ -1,0 +1,920 @@
+######## tb-integ-1
+## manifest
+run_id=3d9c1a89-9205-4a43-b1af-54a14d051d57
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=fa4f2b271295e8f3
+also=
+host_command=
+date=2026-12-23T22:31:52Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.08 0.85 0.90
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=cddbe19454ff4c7f510f9d2b547bbd15774b42bbc14ad012504a41433aebeab9
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11050
+IPv4 MB/s 137.6
+IPv4 connections/s 5714
+IPv6 messages/s 10884
+IPv6 MB/s 134.7
+IPv6 connections/s 4445
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ-1
+## manifest
+run_id=c879e12f-fa37-4a0d-ac65-457f5e21978d
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=fa4f2b271295e8f3
+also=
+host_command=
+date=2026-12-23T22:32:11Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.15 0.87 0.91
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=5ce94a2def966be073c322ab042cdfd1480218ad947bd258f3fda0524a778604
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3014
+IPv4 MB/s 32.3
+IPv4 connections/s 1778
+IPv6 messages/s 3466
+IPv6 MB/s 30.3
+IPv6 connections/s 1509
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ3-1
+## manifest
+run_id=8b0675e9-6ab8-4751-bbd3-a6b7f964fe52
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=fa4f2b271295e8f3
+also=
+host_command=
+date=2026-12-23T22:33:04Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.38 0.97 0.94
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=5a1c562c207a0e0aef2d9b3e701bdd73181b7a9bf82f32de5652698ea8fe1096
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11072
+IPv4 MB/s 137.6
+IPv4 connections/s 5333
+IPv6 messages/s 10695
+IPv6 MB/s 134.0
+IPv6 connections/s 4211
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ3-1
+## manifest
+run_id=b6d6167a-db2d-4c71-a656-33f09c629ce2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=fa4f2b271295e8f3
+also=
+host_command=
+date=2026-12-23T22:33:23Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.27 0.97 0.94
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=8f181698f17c9882151dd5ec8a84720e0ce12fd768a9678942611c2264ae02c5
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3157
+IPv4 MB/s 31.3
+IPv4 connections/s 1739
+IPv6 messages/s 3359
+IPv6 MB/s 30.3
+IPv6 connections/s 1127
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ-2
+## manifest
+run_id=a0550df5-848e-41d3-a53a-5a2179e99f59
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=fa4f2b271295e8f3
+also=
+host_command=
+date=2026-12-23T22:34:16Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.56 1.09 0.98
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=1f32e27c508c95976e7854b7f50955404567df603c323180778e2b22810e92e6
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 10960
+IPv4 MB/s 130.6
+IPv4 connections/s 5335
+IPv6 messages/s 10256
+IPv6 MB/s 130.6
+IPv6 connections/s 4210
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ-2
+## manifest
+run_id=666866fe-7376-4cf9-baf4-98287ece69c4
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:34:38Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.39 1.08 0.98
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=70b2a39bbe20460ec2efb71bd72357bf8fe42ffa96a8f95fc8cf7dc3a4b746b6
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 2766
+IPv4 MB/s 32.5
+IPv4 connections/s 1951
+IPv6 messages/s 3740
+IPv6 MB/s 32.9
+IPv6 connections/s 1702
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ3-2
+## manifest
+run_id=0a676d50-200b-479e-9fad-d54bd20b74a9
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:35:29Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.35 1.13 1.01
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=ff6a8f670949acdfd55911541d1aba3458d50df8ed78da357e9bc0b4bcac850c
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11331
+IPv4 MB/s 141.8
+IPv4 connections/s 5000
+IPv6 messages/s 10738
+IPv6 MB/s 134.0
+IPv6 connections/s 4444
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ3-2
+## manifest
+run_id=efb0624c-76f9-440f-85e8-da9f0168761a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:35:50Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.25 1.12 1.00
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=4c5db85b48c6fc7432d429cc60992a3288885200e6c5a12b8cce3d1ea81ff921
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3147
+IPv4 MB/s 33.3
+IPv4 connections/s 1951
+IPv6 messages/s 3714
+IPv6 MB/s 32.6
+IPv6 connections/s 1818
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ-3
+## manifest
+run_id=dc9115fd-c217-4b03-9f52-2f583fccffaf
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:36:39Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.66 1.25 1.05
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=fa750ef313dac4d8acf6482e147799daec2725cc5bbeeb8b4e842a7b5a6a8983
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11688
+IPv4 MB/s 129.0
+IPv4 connections/s 5333
+IPv6 messages/s 11142
+IPv6 MB/s 144.2
+IPv6 connections/s 4444
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ-3
+## manifest
+run_id=1cabc6ca-2183-4808-83bf-cbbc65eb13fe
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:36:59Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.47 1.23 1.05
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=17679e0723fccb53937dd34ba66a93f735f6553461fce09d53f142b79265fb86
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 2715
+IPv4 MB/s 32.7
+IPv4 connections/s 2105
+IPv6 messages/s 3688
+IPv6 MB/s 32.1
+IPv6 connections/s 1702
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ3-3
+## manifest
+run_id=2e648014-4a65-47c2-9b56-4d3d1bb95d57
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:37:51Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.59 1.30 1.09
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=a376d960d1cb45faef6be4fc39ed0baed55668da52c1dbc314b1ebd03abd87e6
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11578
+IPv4 MB/s 133.7
+IPv4 connections/s 5714
+IPv6 messages/s 11412
+IPv6 MB/s 141.0
+IPv6 connections/s 4706
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ3-3
+## manifest
+run_id=47eeaf63-c2bb-4615-aa97-d6bebf776ea8
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:38:11Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.42 1.28 1.08
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=203c8288cd94e037a84b8b0cd5bd3ebc2d22e91eb4e8807e7858281a33513ca5
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3667
+IPv4 MB/s 32.6
+IPv4 connections/s 2162
+IPv6 messages/s 3673
+IPv6 MB/s 33.7
+IPv6 connections/s 1778
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ-4
+## manifest
+run_id=da018ec8-3871-4f85-9e55-54639d2ab8c5
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:38:59Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.65 1.35 1.12
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=73edfc744dfe53426fd3f49b524f71704a62cdb2b051e44d8c64402b21f3f00b
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11648
+IPv4 MB/s 143.0
+IPv4 connections/s 5333
+IPv6 messages/s 11204
+IPv6 MB/s 139.1
+IPv6 connections/s 4210
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ-4
+## manifest
+run_id=e3348a19-193a-451d-af84-e1c164c48ea5
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:39:19Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.46 1.33 1.12
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=4f89f3f29ef552040e74436610ae1b503d90e3df041f6e59641b3120b4dd1261
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3474
+IPv4 MB/s 33.2
+IPv4 connections/s 2105
+IPv6 messages/s 3638
+IPv6 MB/s 28.9
+IPv6 connections/s 1818
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ3-4
+## manifest
+run_id=e56f9087-8a43-47a3-82ee-0170687bd0af
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:40:08Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.60 1.38 1.14
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=92f531c0d7d47ecba71dff1177e0807e56aacde6dd710e43f6bab46bb469eef8
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11910
+IPv4 MB/s 138.0
+IPv4 connections/s 5714
+IPv6 messages/s 11204
+IPv6 MB/s 134.0
+IPv6 connections/s 4444
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ3-4
+## manifest
+run_id=0039d2be-67fe-4cd6-b677-3f561c93b014
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:40:29Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.43 1.35 1.14
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=2ca1176f7f5b5c436551f39dcbb0004d4c172df44560beb58b7225bd4df79457
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 2800
+IPv4 MB/s 32.7
+IPv4 connections/s 2105
+IPv6 messages/s 3673
+IPv6 MB/s 31.8
+IPv6 connections/s 1231
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ-5
+## manifest
+run_id=f9812acb-6716-4f8c-85f6-3058f0c9f70f
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:41:20Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.62 1.41 1.17
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=f83c6e21637778dc467e6497fffd51ca42d9219d0c26de9df09390edfa30f07f
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11364
+IPv4 MB/s 144.6
+IPv4 connections/s 5333
+IPv6 messages/s 11544
+IPv6 MB/s 129.0
+IPv6 connections/s 4210
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ-5
+## manifest
+run_id=8d6ad1ff-30ad-42bb-a41d-1cecb0a33e08
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:41:41Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.48 1.39 1.17
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=9bd3745713a52fe8580986b1674290384ba0e2e633ddeb5f9a7af688089fec2e
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3307
+IPv4 MB/s 32.6
+IPv4 connections/s 2162
+IPv6 messages/s 3628
+IPv6 MB/s 32.2
+IPv6 connections/s 1666
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tb-integ3-5
+## manifest
+run_id=7e5ed495-c06d-4db6-8ae2-acd85be0594a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:42:32Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.80 1.49 1.21
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=a35b76fa3673959f782f557c92a5e3aed58121cfdd006fc74c0cffb64b9c2e21
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 11611
+IPv4 MB/s 147.1
+IPv4 connections/s 5334
+IPv6 messages/s 11080
+IPv6 MB/s 135.4
+IPv6 connections/s 4706
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+
+######## tbs-integ3-5
+## manifest
+run_id=4628ac0a-b7d5-486c-bdb9-2ee9f8913c92
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:42:50Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.49 1.44 1.20
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=3653599d83aa47ca146e06f3c375a57c5d069c4d8c73fc7f0c355bfe9b015e2c
+## verdict
+PASS       tcpbench: messages 80000, megabytes 512, connections 800; returned 0
+RUN PASS
+## tcpbench
+
+WORK plan messages 80000
+
+WORK plan megabytes 512
+
+WORK plan connections 800
+IPv4 messages/s 3244
+IPv4 MB/s 32.4
+IPv4 connections/s 1951
+IPv6 messages/s 3587
+IPv6 MB/s 31.7
+IPv6 connections/s 1818
+
+WORK done messages 80000
+
+WORK done megabytes 512
+
+WORK done connections 800
+
+WORK end
+

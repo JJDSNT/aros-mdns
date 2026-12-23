@@ -23,19 +23,29 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | 2e | AT-M06 | done on the fork 2026-12-23, not submitted, [state](#at-m06-state-2026-12-23) |
 | 2f | [Integrated qualification](#integrated-qualification-plan) | Q1 done on hosted x86_64, one CPU and SMP, 2026-12-23: every failure left is in the inventory. **Open:** m68k, big-endian, a real Rust program |
 
-**Order proposed after the diagnosis of 2026-12-23, for the owner's decision.** Nothing of it is started.
+**Order decided by the owner, 2026-12-23.** Each correction on a branch of its own wherever it can be. On the fork only: no
+submission upstream is authorized.
 
-| | Item | Why there |
-|---|---|---|
-| 3a | AT-M25, the guard in `getifaddrs()` | small, tried, and AT-M02 cannot be submitted before it |
-| 3b | AT-P01, no template for each connection | largest consumer in every exhaustion measured; local; decides nothing about the pool |
-| 3c | AT-M28, reassembly that stops for all; AT-M29, options of an announcement | reachable from the network, small, independent |
-| 3d | AT-M22 with AT-M27, then AT-M23, AT-M24 | state by interface first; the rest stands on it |
-| 3e | AT-M21, next free number with a generation | rare, small, prototype ready |
-| 4 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open.** Before it: the same measures on m68k |
-| 5 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30; AT-T03, T05, T08, T09 | open, lower |
-| 6 | AT-E01, with AT-M26 | endianness audit, required by AGENTS.md: open, not started |
-| - | AT-P04 | investigation |
+| | Item | Decision or condition | State |
+|---|---|---|---|
+| 3a | AT-M25, the guard in `getifaddrs()` | approved; who owns the memory stays as it is. **Fully qualified only with a real Rust program** | **on the fork**, `claude/at-m25-getifaddrs-guard`, on AT-M02 |
+| 3b | AT-P01, no mbuf for a TCP template | approved: the header from the PCB, as FreeBSD came to do; TCP's semantics kept; performance, memory, IPv4, IPv6, SMP to be assessed | **done on the fork**, `claude/at-p01-tcp-header`, independent. [Result](pool-study.md#two-fronts). **Accepted by the owner 2026-12-23 for hosted x86_64, one CPU and SMP; m68k stays to be qualified** |
+| 3c | AT-M21, next free number with a generation | brought forward, right after AT-P01 | **done on the fork**, `claude/at-m21-ifindex`, on AT-M14 |
+| 3d | AT-M28, reassembly; AT-M29 with AT-M31, options of Neighbor Discovery | AT-M31 found on the way, same cause | **done on the fork**, `claude/at-m28-reassembly`, `claude/at-m29-ndoptions`, independent |
+| 3e | AT-M22 with AT-M27 | state by interface | next |
+| ? | AT-M32, a fragment that comes twice | **found 2026-12-23, place to be decided**: small, beside AT-M28 | not started |
+| 3f | AT-M23, AT-M24 | on AT-M22's state | not started |
+| 4 | Characterization on m68k | before the pool's architecture | not started; needs a guest |
+| 5 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open** | not started |
+| 6 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30, AT-M33; AT-T03, T05, T08, T09 | | open, lower |
+| 7 | AT-E01, with AT-M26 | endianness audit, required by AGENTS.md | open, not started |
+| - | AT-P04 | investigation | |
+
+**Whole qualification of the sum, 2026-12-23**, with the validated tools: `claude/arostcp-integration-2` `0a04ac8810` (the earlier sum with
+3a to 3d). One CPU: 546 of 546 tests run pass. SMP: 545, the one failure is `AUTOSIZE` (AT-T03, for AT-P03; no mbuf is short in it).
+12 checks skipped, known and judged. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md). AT-M28 and AT-M29 are with this
+qualified on hosted x86_64, one CPU and SMP. **Stay open:** m68k, big-endian, a real
+Rust program, reloads under load on SMP.
 
 **How AT-P01, P02 and P03 hang together.** P01's templates are what fills the mbufs; P02's fixed division is why nothing
 gives way; P03's buffers are what turned the pool into clusters. So no correction of one that settles a division of the
@@ -84,7 +94,7 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
   SMP 79, 3, 3. Integrated with the send path (`claude/arostcp-integration`, `8e18e78978`): one CPU 86, 3, 1 of 90; SMP 85, 3, 2. The four known
   failures are gone. What is left is `tcpinfo` and, on SMP, `timers`: the [pool](pool-study.md) and AT-T03, both on the reference
   as well. **No regression found.**
-- **Functional acceptance** was conditioned on this suite: it is for the owner to give.
+- **Functional acceptance given by the owner, 2026-12-23, for hosted x86_64, one CPU and SMP.** The other platforms stay to be qualified.
 
 ### Two questions of design, 2026-12-23
 

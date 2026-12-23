@@ -1,0 +1,165 @@
+######## rd2-ref
+## manifest
+run_id=3b895e32-3b04-4c3c-9906-553af3c76644
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T23:05:16Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.37 0.66 0.86
+stack_origin=the pair
+tests_origin=b3703bcdd287342829050c73c4b06469ca589a36
+tests_changes=0
+tests_scripts=abb14f67189c8f0d
+bootstrap_rc=0
+inputs_sha256=2aa97ad36090148a8055ea76ba5e69d90c9c84176a9237d909565aab3f19bdb1
+## verdict
+FAIL       cunit-net-redirect6: 10 tests run, 3 failed, returned 0
+RUN FAIL
+## cunit-net-redirect6
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: REDIRECT6_Suite
+  Test: from the first hop, it is taken ...passed
+  Test: from another router, it is not ...passed
+  Test: nor from the router redirected from ...passed
+  Test: nor with a code other than 0 ...passed
+  Test: nor with an option of length 0 ...passed
+  Test: nor with a global target not the destination ...passed
+  Test: nor over a host route set by hand ...passed
+  Test: with the packet redirected in it ...FAILED
+    1. testREDIRECT6_WITH_PACKET:cunit-net-redirect6.c:368  - via_str(dests[7], T1)
+  Test: an advertisement with long options ...FAILED
+    1. testREDIRECT6_RA_LONG:cunit-net-redirect6.c:400  - via(dests[8], n == 5 ? &r1 : &r2)
+  Test: a solicitation with long options ...
+    0 of 10 solicitations answered
+FAILED
+    1. testREDIRECT6_NS_LONG:cunit-net-redirect6.c:442  - CU_ASSERT_EQUAL(answers,10)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       42         4       n/a       n/a
+     Tests        :       10         3         0         0
+
+Elapsed Time: 17.560(s)
+
+
+    0 of 10 solicitations answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       42         4       n/a       n/a
+     Tests        :       10         3         0         0
+
+Elapsed Time: 17.600(s)
+
+
+######## rd2-m29-a
+## manifest
+run_id=267765a9-4f52-4eee-8fcc-d76bb7041f2a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m29-a
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T23:05:16Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.37 0.66 0.86
+stack_origin=1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
+stack_branch=claude/at-m29-ndoptions
+stack_patches=
+stack_scripts=abb14f67189c8f0d
+tests_origin=b3703bcdd287342829050c73c4b06469ca589a36
+tests_changes=0
+tests_scripts=abb14f67189c8f0d
+bootstrap_rc=0
+inputs_sha256=8db7e2519bad5f0fbbe5d455633bf63cb7ec470d56c1b57d7180d157b55366db
+## verdict
+PASS       cunit-net-redirect6: 10 tests run, 0 failed, returned 0
+RUN PASS
+## cunit-net-redirect6
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: REDIRECT6_Suite
+  Test: from the first hop, it is taken ...passed
+  Test: from another router, it is not ...passed
+  Test: nor from the router redirected from ...passed
+  Test: nor with a code other than 0 ...passed
+  Test: nor with an option of length 0 ...passed
+  Test: nor with a global target not the destination ...passed
+  Test: nor over a host route set by hand ...passed
+  Test: with the packet redirected in it ...passed
+  Test: an advertisement with long options ...passed
+  Test: a solicitation with long options ...
+    10 of 10 solicitations answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       42         0       n/a       n/a
+     Tests        :       10         0         0         0
+
+Elapsed Time: 7.540(s)
+
+
+    10 of 10 solicitations answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       42         0       n/a       n/a
+     Tests        :       10         0         0         0
+
+Elapsed Time: 7.540(s)
+
+
+######## wr-m29
+## manifest
+run_id=ce7f3097-eb7d-40cf-ab1d-edecdccb60b2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m29-a
+guest_net=1
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=ra-send.py aros0
+date=2026-12-23T23:03:00Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 0.76 0.92
+stack_origin=1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
+stack_branch=claude/at-m29-ndoptions
+stack_patches=
+stack_scripts=abb14f67189c8f0d
+tests_origin=1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
+tests_changes=0
+tests_scripts=abb14f67189c8f0d
+bootstrap_rc=0
+inputs_sha256=86d857c4a08a232c2bbfb716ea05310d288cd7692fb69b31599234f093f2d90a
+## verdict
+PASS       ifindex: one-announcement-taken 2; returned 0
+RUN PASS
+## ifindex
+
+WORK need eth0 1
+
+WORK plan one-announcement-taken 1+
+from the wire, 3 prefixes in one RA: addresses in 3
+from the wire, 20 prefixes in one RA: addresses in 13
+
+WORK done one-announcement-taken 2
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+

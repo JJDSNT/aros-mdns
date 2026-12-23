@@ -177,7 +177,7 @@ would be free of it, and are not worth it. A counter for each number would wrap 
 
 **Preferred for AT-M21 (the owner's preference too): B, with the generation for the filter hooks.** The rest needs nothing. Also looked at: a count of
 holders for each number, so that a held one is not given again. No comparison for each packet, but a program that forgets its
-hook keeps a number for good. Both prototypes are test patches; **nothing is implemented**.
+hook keeps a number for good. **Implemented** on the fork, `claude/at-m21-ifindex`, [evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md).
 
 **What no design here can give:** a program's zone (`sin6_scope_id`), `IPV6_MULTICAST_IF` or a number from
 `if_nametoindex()` is one integer without a generation. **Accepted limitation**, that of every system with this API; a

@@ -70,6 +70,10 @@ passed. A return code counts only if it carries the ID of this very run.
   has to be written down with the result.
 - **A control** (`ref`) is read with `control.txt`, the tests that have to fail there: EXPECTED if
   they did, NOTREPRODUCED if not (the control then shows nothing), FAIL for any other failure.
+- **A skip that is not in `skips.txt` spoils the suite**: a test that could run before does not now, and nobody has
+  judged it. Judge it, then list it with its reason; take the line away when the test can run. `SKIPS=` turns the list off.
+- **A test that makes no check is a skip**, and so is the old `CU_PASS("... skipping")`: `honest.c`, linked into every test by
+  `build-tests.sh`, prints the line; the tests' sources do not change ([AT-T10](../../docs/arostcp/defects.md#at-t10-a-skip-that-counts-as-a-pass)).
 - Both stacks must run the same test programs; `manifest.txt` has their checksums.
 
 Writing tests, in the AROS tree (`socktest.h` and the AROSTCP `Readme.md`, Test):
@@ -160,6 +164,9 @@ the end, so that BUILD holds the plain stack.
   64 fragments, and how long until it works again.
 - `ifindex wire`, `GUEST_NET=1 HOST="ra-send.py aros0"`: announcements from the host's end of the tap. `HOST` runs a command of this
   directory in the guest's network namespace; its output is `host.log`.
+- `ifindex reuse` and `wrap` on a stack with `fault/index-small.patch` (for AT-M21's branch and later): 8 numbers, the generation about to wrap.
+- `fragdup`: a fragment that comes twice, one that overlaps, an end beyond 65535 (AT-M32).
+- `tcpbench`: messages, megabytes and connections per second over the loopback (AT-P01). Two stacks in turn, several runs, nothing else running.
 - `ifindex wrap`, on a stack built with `fault/index-wrap.patch` (counter moved near 65535): what the last
   numbers and the first after them do.
 - `ifindex reuse`: a filter hook that outlives its interface, and a new interface with the same number. With

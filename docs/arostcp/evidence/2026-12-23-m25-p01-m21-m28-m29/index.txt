@@ -1,0 +1,218 @@
+######## iz-small-reuse
+## manifest
+run_id=449f35eb-02b5-40c0-b5b6-8f275c7a1d2d
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m21-small
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=ded28a9321764f03
+also=
+host_command=
+date=2026-12-23T22:28:02Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.51 0.59 0.86
+stack_origin=c88b5440fa9c0362e26a6f004bf146defbb62acf
+stack_branch=claude/at-m21-ifindex
+stack_patches=index-small.patch
+stack_scripts=ded28a9321764f03
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=9306f99dca16cf37051e41db265b62bda376595459317375e1707ce470e51d32
+## verdict
+PASS       ifindex: interfaces 8, number-given-again 1; returned 0
+RUN PASS
+## ifindex
+
+WORK plan interfaces 8
+
+WORK plan number-given-again 1+
+
+WORK need the hook on sit8 and traffic through it 1
+sit8 index 4, its hook called 5 times
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+sit9 index 8: sit8's old hook called 0 times
+sit9 index 4: sit8's old hook called 0 times
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+
+WORK done interfaces 8
+
+WORK done number-given-again 1
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## iz-small-wrap
+## manifest
+run_id=7a9bf6a5-ebde-49f5-acea-d63a2cf744b2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m21-small
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=ded28a9321764f03
+also=
+host_command=
+date=2026-12-23T22:28:02Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.51 0.59 0.86
+stack_origin=c88b5440fa9c0362e26a6f004bf146defbb62acf
+stack_branch=claude/at-m21-ifindex
+stack_patches=index-small.patch
+stack_scripts=ded28a9321764f03
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=ee12a4b911b281bfa117222818c3802b3ff5edd4dbdd0aed636c07b02198baf2
+## verdict
+PASS       ifindex: interfaces 6; returned 0
+RUN PASS
+## ifindex
+
+WORK plan interfaces 6
+sit8: if_nametoindex 4, SIOCGIFINDEX 4, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+sit8: if_nametoindex 5, SIOCGIFINDEX 5, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+sit8: if_nametoindex 6, SIOCGIFINDEX 6, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+sit8: if_nametoindex 7, SIOCGIFINDEX 7, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+sit8: if_nametoindex 8, SIOCGIFINDEX 8, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+sit8: if_nametoindex 4, SIOCGIFINDEX 4, MiamiIsOnline 1; the name of index 1 is lo0, of sit8's sit8; lo0's hook called for others 0
+
+WORK done interfaces 6
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## iz2-m14-a
+## manifest
+run_id=34cf15ce-3da1-448e-bac2-44605ab24da9
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m14-a
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=ded28a9321764f03
+also=
+host_command=
+date=2026-12-23T22:29:06Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.45 0.58 0.84
+stack_origin=UNKNOWN
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=a7c5741350cc358a55ea768561b85b0c1c92d500f9ab7c1f89bfa345fbb27330
+## verdict
+FAIL       cunit-net-ifgone: 6 tests run, 1 failed, returned 0
+RUN FAIL
+## cunit-net-ifgone
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 4), 0 on sit9 (index 7) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...FAILED
+    1. testIFGONE_ONOFF:cunit-net-ifgone.c:237  - CU_ASSERT_EQUAL(MiamiIsOnline("sit8") != 0,set[i])
+  Test: a name several tasks look up ...
+    10211 lookups; the name was another in 0 of 1710720000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    3317 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+
+Elapsed Time: 12.800(s)
+
+
+    sit8's hook: 20 calls on sit8 (index 19), 0 on sit9 (index 22) after sit8 was removed; sit9's own 20
+
+    4695 lookups; the name was another in 0 of 1748320000 looks, at the end "lo0"
+
+    15075 lookups over 16 reloads
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+
+Elapsed Time: 12.860(s)
+
+
+######## iz2-m21-a
+## manifest
+run_id=6936349e-7563-4738-849d-aa9c4905da79
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m21-a
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=ded28a9321764f03
+also=
+host_command=
+date=2026-12-23T22:29:06Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.45 0.58 0.84
+stack_origin=c88b5440fa9c0362e26a6f004bf146defbb62acf
+stack_branch=claude/at-m21-ifindex
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=f1c17ca7c38bc4ae0587d1733807068f55095ef8d166cca2aa5ab4d1a0e8f571
+## verdict
+FAIL       cunit-net-ifgone: 6 tests run, 1 failed, returned 0
+RUN FAIL
+## cunit-net-ifgone
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: IFGONE_Suite
+  Test: a removed interface's hook ...
+    sit8's hook: 20 calls on sit8 (index 4), 0 on sit9 (index 7) after sit8 was removed; sit9's own 20
+passed
+  Test: a removed interface's name and index ...passed
+  Test: online and offline ...FAILED
+    1. testIFGONE_ONOFF:cunit-net-ifgone.c:237  - CU_ASSERT_EQUAL(MiamiIsOnline("sit8") != 0,set[i])
+  Test: a name several tasks look up ...
+    7264 lookups; the name was another in 0 of 1704560000 looks, at the end "lo0"
+passed
+  Test: lookups while interfaces come and go ...
+    7713 lookups over 16 reloads
+passed
+  Test: no name ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+
+Elapsed Time: 12.760(s)
+
+
+    sit8's hook: 20 calls on sit8 (index 19), 0 on sit9 (index 22) after sit8 was removed; sit9's own 20
+
+    22156 lookups; the name was another in 0 of 1710800000 looks, at the end "lo0"
+
+    7419 lookups over 16 reloads
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       51         6       n/a       n/a
+     Tests        :        6         1         0         0
+
+Elapsed Time: 12.780(s)
+
+

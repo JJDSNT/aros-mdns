@@ -39,8 +39,14 @@ Local leftovers to clean by hand: `.work/runs/cnt-*` and `msmp-*` (SMP guests; c
 
 2026-12-23, evening: **qualification of the sum and diagnosis of the pool.** AT-M06 on the fork: `claude/at-m06-ioctl` `6ba58f9a97`; with the others `claude/arostcp-m03-to-m20` `04f3edfdc5`; everything, send path included, `claude/arostcp-integration` `8e18e78978`. No upstream PR was opened; all wait for the owner's authorization. Three kinds of result:
 
-- **Implemented, on the fork:** AT-M01 to AT-M06, AT-M08 to AT-M10, AT-M14, AT-M18, AT-M20, AT-M07's count. Whole suite on one CPU and SMP: no regression found. AT-M06's functional acceptance is the owner's to give.
+- **Implemented, on the fork:** AT-M01 to AT-M06, AT-M08 to AT-M10, AT-M14, AT-M18, AT-M20, AT-M07's count. Whole suite on one CPU and SMP: no regression found. AT-M06 has the owner's functional acceptance for hosted x86_64, one CPU and SMP.
 - **Known, open, assessed, not corrected:** the [pool](../docs/arostcp/pool-study.md) (stalls with 2.3 MB of clusters idle; cause shown with a control, on the reference too), [IPv6's limits](../docs/arostcp/ipv6-limits.md) (AT-M22, M23, M24, M27, M28, M29), AT-M21, M25, M26, M30.
 - **Decisions of the owner, open:** the pool's architecture; the template of each connection (AT-P01, two alternatives); the guard of AT-M25; the order proposed in the [roadmap](../docs/arostcp/roadmap.md#status-and-order-2026-12-23).
 
 **Qualification still open:** m68k (no guest here), big-endian, a real Rust program, reloads under load on SMP. Permanent rules for runs are in `AGENTS.md`; tools in `tests/arostcp/`, tested by `validcheck.sh`. Next, when decided: 3a to 3e of the roadmap; before AT-P02, the same measures on m68k.
+
+2026-12-23, night: **the five corrections decided by the owner are on the fork**, each on its branch: AT-M25 `claude/at-m25-getifaddrs-guard`, AT-P01 `claude/at-p01-tcp-header`, AT-M21 `claude/at-m21-ifindex`, AT-M28 `claude/at-m28-reassembly`, AT-M29 with AT-M31 `claude/at-m29-ndoptions`; all with what was there before in `claude/arostcp-integration-2` `0a04ac8810`. Whole suite: one CPU 546 of 546, SMP 545 (`AUTOSIZE`, AT-T03/AT-P03). AT-P01 accepted by the owner for hosted x86_64, one CPU and SMP. [Evidence](../docs/arostcp/evidence/2026-12-23-m25-p01-m21-m28-m29/README.md).
+
+- **Found on the way:** AT-M31 (corrected with AT-M29), AT-M32 (a fragment that comes twice; open, its place in the order to be decided), AT-M33 (hop limit and Reachable Time; open), AT-T10 (a skip counted as a pass; the tools now guard against the class).
+- **Still to be qualified:** m68k and big-endian, AT-M25 with a real Rust program, reloads under load on SMP. No upstream PR was opened.
+- **Next, in the order approved:** AT-M22 with AT-M27, AT-M23 with AT-M24, m68k's characterization, then AT-P02/P03, whose architecture is open.

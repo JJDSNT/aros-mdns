@@ -156,6 +156,21 @@ They complete each other and can be decided apart, in this order:
 **The first alone does not cure the second:** other things use small mbufs, and the reverse, no clusters while mbufs are idle,
 is left as it is. Its worth is less pressure, and on m68k 256 bytes for each connection.
 
+**The first front is done, 2026-12-23** (`claude/at-p01-tcp-header`, on the fork; [evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md)): alternative B, the header
+filled in from the PCB for each segment, as FreeBSD's `tcpip_fillheaders()`.
+
+| | Before | After |
+|---|---|---|
+| Header mbufs, 300 connections closed by one side / by both | 300 / 600 | 0 / 0 |
+| Free mbufs in the failing sequence, some 2350 in TIME_WAIT | 14 to 210; SMP 1 to 71 | **1772**, one CPU and SMP |
+| `tcpinfo` after `sendmem`, one CPU | fails 3 of 3 | passes 3 of 3 |
+| `timers`, SMP | fails 2 of 2 | passes 2 of 2 |
+| Messages, MB, connections per second | | no difference beyond the runs' own spread |
+
+TCP's semantics stay: ports come from the PCB, which nothing changes while connected; `connect()` and `accept()` lose one way to
+fail. **AT-P02 stays as it was:** the division is still fixed after exhaustion, and other loads of small mbufs, or of
+clusters, can still meet it. What is gone is the load that met it here. m68k: 256 bytes less for each connection, by the code, not measured.
+
 ## Options for AT-P02 and AT-P03: open
 
 | | Idea | For | Against, or not known |

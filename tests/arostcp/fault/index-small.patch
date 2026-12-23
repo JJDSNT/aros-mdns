@@ -1,0 +1,8 @@
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -165,1 +165,1 @@
+-#define IF_INDEXMAX 32767
++#define IF_INDEXMAX 8           /* TEST ONLY */
+@@ -217,1 +217,1 @@
+-    static u_int32_t gen = 0;
++    static u_int32_t gen = 0xfffffff8;  /* TEST ONLY: about to wrap */

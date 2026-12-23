@@ -194,4 +194,4 @@ If accepted, F is a change to one file of `libnet.a`, before AT-M02 (PR E) is su
 | its own `freeifaddrs()` only | gets our list; that function decides what becomes of it | refused every time, `ENOTSUP`, NULL, nothing allocated |
 
 `if_nameindex()` and `if_nametoindex()` work in all of them: they use the private function and `free()`. The guard brings no new owner and
-no new way to free. **For the owner to decide**; open besides: real Rust, LTO of `libnet.a`.
+no new way to free. **Approved by the owner, 2026-12-23**, and on the fork, `claude/at-m25-getifaddrs-guard`; `cunit-net-ifaddrspair` is a program with a mixed pair. Fully qualified only with real Rust; LTO of `libnet.a` is open too.

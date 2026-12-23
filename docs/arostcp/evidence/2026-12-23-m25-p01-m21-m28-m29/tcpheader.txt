@@ -1,0 +1,257 @@
+######## h2-ref
+## manifest
+run_id=a9ece7ac-dab2-4884-a1e8-47288bea141a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=2282cb39b700f620
+also=
+host_command=
+date=2026-12-23T22:25:27Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.73 0.70 0.94
+stack_origin=the pair
+tests_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+tests_changes=1
+tests_scripts=2282cb39b700f620
+bootstrap_rc=0
+inputs_sha256=77abfb7bd14a3ed4e2280e9c7d963dd8663ee78007eeb60c6a3e7004b8fc1038
+## verdict
+FAIL       cunit-net-tcpheader: 3 tests run, 1 failed, returned 0
+RUN FAIL
+## cunit-net-tcpheader
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPHEADER_Suite
+  Test: a connection holds no mbuf for its header ...
+    24 connections; header mbufs 0 before, 48 open, 48 closed
+FAILED
+    1. testTCPHEADER_MBUFS:cunit-net-tcpheader.c:69  - closed - before < PAIRS / 2
+  Test: keepalive probes are answered, IPv4 ...
+    8 probes, 0 connections dropped
+passed
+  Test: keepalive probes are answered, IPv6 ...
+    7 probes, 0 connections dropped
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         2       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.500(s)
+
+
+    24 connections; header mbufs 52 before, 100 open, 100 closed
+
+    8 probes, 0 connections dropped
+
+    8 probes, 0 connections dropped
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         2       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.520(s)
+
+
+######## h2-p01-a
+## manifest
+run_id=f9cb41d4-bd73-4550-8d5c-bda01fc6c52f
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/p01-a
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=2282cb39b700f620
+also=
+host_command=
+date=2026-12-23T22:25:27Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.73 0.70 0.94
+stack_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+stack_branch=claude/at-p01-tcp-header
+stack_patches=
+stack_scripts=2282cb39b700f620
+tests_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+tests_changes=1
+tests_scripts=2282cb39b700f620
+bootstrap_rc=0
+inputs_sha256=695f63b58359439e89f6c6dfcb4a1cd7ab60841c34b68a8612c58f50f82510db
+## verdict
+PASS       cunit-net-tcpheader: 3 tests run, 0 failed, returned 0
+RUN PASS
+## cunit-net-tcpheader
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPHEADER_Suite
+  Test: a connection holds no mbuf for its header ...
+    24 connections; header mbufs 0 before, 0 open, 0 closed
+passed
+  Test: keepalive probes are answered, IPv4 ...
+    7 probes, 0 connections dropped
+passed
+  Test: keepalive probes are answered, IPv6 ...
+    8 probes, 0 connections dropped
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         0       n/a       n/a
+     Tests        :        3         0         0         0
+
+Elapsed Time: 17.520(s)
+
+
+    24 connections; header mbufs 0 before, 0 open, 0 closed
+
+    8 probes, 0 connections dropped
+
+    8 probes, 0 connections dropped
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         0       n/a       n/a
+     Tests        :        3         0         0         0
+
+Elapsed Time: 17.500(s)
+
+
+######## h1smp-ref
+## manifest
+run_id=2ebc323e-bf79-47fb-9a28-58095c46f6eb
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=2282cb39b700f620
+also=
+host_command=
+date=2026-12-23T22:24:18Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.54 0.64 0.93
+stack_origin=the pair
+tests_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+tests_changes=0
+tests_scripts=2282cb39b700f620
+bootstrap_rc=0
+inputs_sha256=e1abb73d6c62c1261a977c70f34ddee0de2856ffce4bb24c58303083757a4e6c
+## verdict
+FAIL       cunit-net-tcpheader: 3 tests run, 1 failed, returned 0
+RUN FAIL
+## cunit-net-tcpheader
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPHEADER_Suite
+  Test: a connection holds no mbuf for its header ...
+    41 connections; header mbufs 0 before, 84 open, 78 closed
+FAILED
+    1. testTCPHEADER_MBUFS:cunit-net-tcpheader.c:70  - closed - before < PAIRS / 4
+  Test: keepalive probes are answered, IPv4 ...
+    8 probes, 0 connections dropped
+passed
+  Test: keepalive probes are answered, IPv6 ...
+    8 probes, 0 connections dropped
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         4       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.560(s)
+
+
+    41 connections; header mbufs 81 before, 165 open, 157 closed
+
+    8 probes, 0 connections dropped
+
+    8 probes, 0 connections dropped
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         4       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.540(s)
+
+
+######## h1smp-p01-a
+## manifest
+run_id=4295fe56-3ac2-4191-987e-cfe7dbb27ed5
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/p01-a
+guest_net=0
+smp=~/aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=0,2,3
+scripts=2282cb39b700f620
+also=
+host_command=
+date=2026-12-23T22:24:18Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.54 0.64 0.93
+stack_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+stack_branch=claude/at-p01-tcp-header
+stack_patches=
+stack_scripts=2282cb39b700f620
+tests_origin=d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+tests_changes=0
+tests_scripts=2282cb39b700f620
+bootstrap_rc=0
+inputs_sha256=45a49e078340502875a2eed6bb393389d0f010456a796bfd9580bd50d179cc06
+## verdict
+FAIL       cunit-net-tcpheader: 3 tests run, 1 failed, returned 0
+RUN FAIL
+## cunit-net-tcpheader
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPHEADER_Suite
+  Test: a connection holds no mbuf for its header ...
+    41 connections; header mbufs 0 before, 0 open, 0 closed
+FAILED
+    1. testTCPHEADER_MBUFS:cunit-net-tcpheader.c:68  - CU_ASSERT_EQUAL(moved,PAIRS)
+  Test: keepalive probes are answered, IPv4 ...
+    8 probes, 0 connections dropped
+passed
+  Test: keepalive probes are answered, IPv6 ...
+    8 probes, 0 connections dropped
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         2       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.540(s)
+
+
+    41 connections; header mbufs 0 before, 0 open, 0 closed
+
+    8 probes, 0 connections dropped
+
+    8 probes, 0 connections dropped
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       24         2       n/a       n/a
+     Tests        :        3         1         0         0
+
+Elapsed Time: 17.540(s)
+
+

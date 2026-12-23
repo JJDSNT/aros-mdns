@@ -1,0 +1,523 @@
+######## pq3-client-integ
+## manifest
+run_id=913a03be-b5d0-41dc-972b-3137c854c8e2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=8964befcb42d9856b2f5136de9e6fa0722f0419fea48d35a37b3e05d453816ed
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1385; clusters  160, free   99;  833 KB; denied 0; data 61 header 600 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  1746; clusters  160, free  160;  833 KB; denied 0; data 0 header 300 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  1746; clusters  160, free  160;  833 KB; denied 0; data 0 header 300 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  1744; clusters  160, free  160;  833 KB; denied 0; data 0 header 302 name 0 frag 0; PCBs 302: listen 0, established 0, TIME_WAIT 302, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  1742; clusters  160, free  160;  833 KB; denied 0; data 0 header 304 name 0 frag 0; PCBs 304: listen 0, established 0, TIME_WAIT 304, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  1740; clusters  160, free  160;  833 KB; denied 0; data 0 header 306 name 0 frag 0; PCBs 306: listen 0, established 0, TIME_WAIT 306, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  1738; clusters  160, free  160;  833 KB; denied 0; data 0 header 308 name 0 frag 0; PCBs 308: listen 0, established 0, TIME_WAIT 308, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  1736; clusters  160, free  160;  833 KB; denied 0; data 0 header 310 name 0 frag 0; PCBs 310: listen 0, established 0, TIME_WAIT 310, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2036; clusters  160, free  160;  833 KB; denied 0; data 0 header 10 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2034; clusters  160, free  160;  833 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-client-integ3
+## manifest
+run_id=ad1add76-f41f-4ac5-8137-46dabac97681
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=9f021a219f730e3329478d5791bfb5a0c8401897e3f81fe9d9ea9bdfa567aee7
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1926; clusters  160, free   40;  833 KB; denied 0; data 120 header 0 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 302: listen 0, established 0, TIME_WAIT 302, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 304: listen 0, established 0, TIME_WAIT 304, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 306: listen 0, established 0, TIME_WAIT 306, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 308: listen 0, established 0, TIME_WAIT 308, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 310: listen 0, established 0, TIME_WAIT 310, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2046; clusters  160, free  160;  833 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-server-integ
+## manifest
+run_id=79b9d961-5aca-4e57-9f0e-e459725abbdc
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=291fd6430275ad24b6a30e0cbe5f008c44a035e6aede57f9fb58cd62bc3e2793
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1424; clusters  192, free  170;  897 KB; denied 0; data 22 header 600 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  1746; clusters  192, free  192;  897 KB; denied 0; data 0 header 300 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  1746; clusters  192, free  192;  897 KB; denied 0; data 0 header 300 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  1744; clusters  192, free  192;  897 KB; denied 0; data 0 header 302 name 0 frag 0; PCBs 302: listen 0, established 0, TIME_WAIT 302, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  1742; clusters  192, free  192;  897 KB; denied 0; data 0 header 304 name 0 frag 0; PCBs 304: listen 0, established 0, TIME_WAIT 304, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  1740; clusters  192, free  192;  897 KB; denied 0; data 0 header 306 name 0 frag 0; PCBs 306: listen 0, established 0, TIME_WAIT 306, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  1738; clusters  192, free  192;  897 KB; denied 0; data 0 header 308 name 0 frag 0; PCBs 308: listen 0, established 0, TIME_WAIT 308, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  1736; clusters  192, free  192;  897 KB; denied 0; data 0 header 310 name 0 frag 0; PCBs 310: listen 0, established 0, TIME_WAIT 310, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2034; clusters  192, free  192;  897 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2034; clusters  192, free  192;  897 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-server-integ3
+## manifest
+run_id=dcc10ea0-44bf-4e78-980a-081f1f5ff6a5
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=eaf8d03ebfa22d4ad74a6da0a86e7594999c4cf94e255b2e75aa4c24d985a1d7
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1936; clusters  192, free   82;  897 KB; denied 0; data 110 header 0 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 302: listen 0, established 0, TIME_WAIT 302, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 304: listen 0, established 0, TIME_WAIT 304, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 306: listen 0, established 0, TIME_WAIT 306, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 308: listen 0, established 0, TIME_WAIT 308, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 310: listen 0, established 0, TIME_WAIT 310, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-both-integ
+## manifest
+run_id=94b1bcb9-177f-46f9-a5e8-c69303e8f97a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=d736b2b46eadd5e087b01b35e35e47d877b99f705fa9e93bf5e24012cbf57492
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1309; clusters  192, free   55;  897 KB; denied 0; data 137 header 600 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  1446; clusters  192, free  192;  897 KB; denied 0; data 0 header 600 name 0 frag 0; PCBs 600: listen 0, established 0, TIME_WAIT 600, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  1446; clusters  192, free  192;  897 KB; denied 0; data 0 header 600 name 0 frag 0; PCBs 600: listen 0, established 0, TIME_WAIT 600, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  1444; clusters  192, free  192;  897 KB; denied 0; data 0 header 602 name 0 frag 0; PCBs 602: listen 0, established 0, TIME_WAIT 602, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  1442; clusters  192, free  192;  897 KB; denied 0; data 0 header 604 name 0 frag 0; PCBs 604: listen 0, established 0, TIME_WAIT 604, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  1440; clusters  192, free  192;  897 KB; denied 0; data 0 header 606 name 0 frag 0; PCBs 606: listen 0, established 0, TIME_WAIT 606, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  1438; clusters  192, free  192;  897 KB; denied 0; data 0 header 608 name 0 frag 0; PCBs 608: listen 0, established 0, TIME_WAIT 608, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  1436; clusters  192, free  192;  897 KB; denied 0; data 0 header 610 name 0 frag 0; PCBs 610: listen 0, established 0, TIME_WAIT 610, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2034; clusters  192, free  192;  897 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2034; clusters  192, free  192;  897 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-both-integ3
+## manifest
+run_id=ccfb8cdd-9085-4260-a81f-06645c39e1d2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=
+host_command=
+date=2026-12-23T22:51:13Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.44 1.06 1.13
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=44eb89226e21945209b4c5c0302bc4c3c8c4f8454d8489ca372be644625a90e7
+## verdict
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+## poolstat
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan connect 300
+
+WORK plan carry 300
+
+WORK plan close 300
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+
+WORK done carry 300
+
+open     mbufs  2048, free  1947; clusters  192, free   93;  897 KB; denied 0; data 99 header 0 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 599: listen 0, established 0, TIME_WAIT 599, others 0
+
+WORK plan observe 8
+0 s      mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 599: listen 0, established 0, TIME_WAIT 599, others 0; connect ok, 1 MB whole
+10 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 601: listen 0, established 0, TIME_WAIT 601, others 0; connect ok, 1 MB whole
+20 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 603: listen 0, established 0, TIME_WAIT 603, others 0; connect ok, 1 MB whole
+30 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 605: listen 0, established 0, TIME_WAIT 605, others 0; connect ok, 1 MB whole
+40 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 607: listen 0, established 0, TIME_WAIT 607, others 0; connect ok, 1 MB whole
+50 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 609: listen 0, established 0, TIME_WAIT 609, others 0; connect ok, 1 MB whole
+60 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2048, free  2046; clusters  192, free  192;  897 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## pq3-exhaust-integ
+## manifest
+run_id=88d8625c-894f-4383-8ff0-b0f940383226
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=cunit-net-sendmem
+host_command=
+date=2026-12-23T22:52:40Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.54 1.24 1.19
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=83c2831ecd4036dfc77bff040b5afa80b5a08100ba44367485dc0224d181d592
+## verdict
+PASS       during: program 1, samples 7; returned 0
+PASS       after: observe 8; returned 0
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+RUN PASS
+## during
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2816, free  2171; clusters 1664, free 1469; 4046 KB; denied 0; data 323 header 320 name 0 frag 0; PCBs 320: listen 0, established 22, TIME_WAIT 0, others 298
+0.2 s    mbufs  2816, free     7; clusters 1664, free   19; 4046 KB; denied 0; data 2208 header 534 name 0 frag 0; PCBs 480: listen 0, established 138, TIME_WAIT 160, others 182
+0.4 s    mbufs  2816, free  2244; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 574 name 0 frag 0; PCBs 581: listen 1, established 260, TIME_WAIT 320, others 0
+0.6 s    mbufs  2816, free  1954; clusters 1664, free 1562; 4046 KB; denied 0; data 220 header 640 name 0 frag 0; PCBs 640: listen 0, established 17, TIME_WAIT 320, others 303
+0.8 s    mbufs  2816, free  1785; clusters 1664, free 1460; 4046 KB; denied 0; data 217 header 812 name 0 frag 0; PCBs 800: listen 0, established 142, TIME_WAIT 480, others 178
+1.0 s    mbufs  2816, free  2174; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 640 name 0 frag 0; PCBs 640: listen 0, established 0, TIME_WAIT 640, others 0
+after    mbufs  2816, free  2172; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+WORK done samples 7
+
+WORK done program 1
+
+WORK child cunit-net-sendmem 0
+
+WORK end
+*** 'C:during' returned with unfreed signal 0x10000
+## after
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan observe 8
+0 s      mbufs  2816, free  2172; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0; connect ok, 1 MB whole
+10 s     mbufs  2816, free  2170; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 644 name 0 frag 0; PCBs 644: listen 0, established 0, TIME_WAIT 644, others 0; connect ok, 1 MB whole
+20 s     mbufs  2816, free  2168; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 646 name 0 frag 0; PCBs 646: listen 0, established 0, TIME_WAIT 646, others 0; connect ok, 1 MB whole
+30 s     mbufs  2816, free  2166; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 648 name 0 frag 0; PCBs 648: listen 0, established 0, TIME_WAIT 648, others 0; connect ok, 1 MB whole
+40 s     mbufs  2816, free  2164; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 650 name 0 frag 0; PCBs 650: listen 0, established 0, TIME_WAIT 650, others 0; connect ok, 1 MB whole
+50 s     mbufs  2816, free  2162; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 652 name 0 frag 0; PCBs 652: listen 0, established 0, TIME_WAIT 652, others 0; connect ok, 1 MB whole
+60 s     mbufs  2816, free  2802; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2816, free  2802; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+
+######## pq3-exhaust-integ3
+## manifest
+run_id=d66da395-0101-41e7-9944-77fca7fb80c3
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ3
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=abb14f67189c8f0d
+also=cunit-net-sendmem
+host_command=
+date=2026-12-23T22:52:40Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.54 1.24 1.19
+stack_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+stack_branch=claude/arostcp-integration-2
+stack_patches=
+stack_scripts=ded28a9321764f03
+tests_origin=d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52
+tests_changes=0
+tests_scripts=ded28a9321764f03
+bootstrap_rc=0
+inputs_sha256=89ae6251e4038304893de92d91707c04090aa0042e5d710a581320b186a6378e
+## verdict
+PASS       during: program 1, samples 7; returned 0
+PASS       after: observe 8; returned 0
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+RUN PASS
+## during
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2560, free  2175; clusters 1696, free 1464; 4046 KB; denied 0; data 383 header 0 name 0 frag 0; PCBs 320: listen 0, established 22, TIME_WAIT 0, others 298
+0.2 s    mbufs  2560, free    16; clusters 1696, free   10; 4046 KB; denied 0; data 1303 header 204 name 0 frag 0; PCBs 480: listen 0, established 22, TIME_WAIT 160, others 298
+0.4 s    mbufs  2560, free  2511; clusters 1696, free 1664; 4046 KB; denied 0; data 43 header 4 name 0 frag 0; PCBs 480: listen 0, established 0, TIME_WAIT 160, others 320
+0.6 s    mbufs  2560, free  2343; clusters 1696, free 1488; 4046 KB; denied 0; data 215 header 0 name 0 frag 0; PCBs 640: listen 0, established 20, TIME_WAIT 320, others 300
+0.8 s    mbufs  2560, free    10; clusters 1696, free    8; 4046 KB; denied 0; data 963 header 67 name 0 frag 0; PCBs 800: listen 0, established 137, TIME_WAIT 480, others 183
+1.0 s    mbufs  2560, free  2450; clusters 1696, free 1648; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 640: listen 0, established 0, TIME_WAIT 640, others 0
+1.2 s    mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+after    mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+WORK done samples 7
+
+WORK done program 1
+
+WORK child cunit-net-sendmem 0
+
+WORK end
+*** 'C:during' returned with unfreed signal 0x10000
+## after
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan observe 8
+0 s      mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0; connect ok, 1 MB whole
+10 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 644: listen 0, established 0, TIME_WAIT 644, others 0; connect ok, 1 MB whole
+20 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 646: listen 0, established 0, TIME_WAIT 646, others 0; connect ok, 1 MB whole
+30 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 648: listen 0, established 0, TIME_WAIT 648, others 0; connect ok, 1 MB whole
+40 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 650: listen 0, established 0, TIME_WAIT 650, others 0; connect ok, 1 MB whole
+50 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 652: listen 0, established 0, TIME_WAIT 652, others 0; connect ok, 1 MB whole
+60 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2560, free  2558; clusters 1696, free 1696; 4046 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+

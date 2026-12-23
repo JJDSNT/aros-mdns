@@ -27,9 +27,11 @@ if [ ! -f "$W/cunit/libcunit.a" ]; then
 	"$AR" rcs "$W/cunit/libcunit.a" "$W"/cunit/*.o
 fi
 { echo "origin=$(git -C "$tree" rev-parse HEAD)"; echo "changes=$(git -C "$tree" status --porcelain | wc -l)"; echo "scripts=$QUAL_SCRIPTS"; } > "$bin/origin.txt"
+$CC -O2 -Wall $INC -c -o "$bin/honest.o" "$repo/tests/arostcp/honest.c"
 cd "$tree/developer/debug/test/net/socket"
 [ $# -gt 0 ] || set -- $(ls cunit-net-*.c | sed 's/\.c$//')
+export HONEST="$bin/honest.o -Wl,--wrap=CU_assertImplementation,--wrap=CU_basic_run_tests"
 export W bin; export NETLIB=${NETLIB:-$W/at-m02}
 printf '%s\n' "$@" | xargs -P"$(nproc)" -I{} sh -c \
-	'grep -q "<ifaddrs.h>" "$1.c" && net="-I$NETLIB/include $NETLIB/lib/libnet.a"; $CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" "$W/cunit/libcunit.a" -lposixc ${net:-} > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
+	'grep -q "<ifaddrs.h>" "$1.c" && net="-I$NETLIB/include $NETLIB/lib/libnet.a"; $CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" $HONEST "$W/cunit/libcunit.a" -lposixc ${net:-} > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
 echo "built $# tests"

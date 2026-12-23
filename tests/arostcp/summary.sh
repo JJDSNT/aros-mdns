@@ -27,6 +27,13 @@ A run QUALIFIES, exit status 0, only if every guest and every program in it
 finished and none failed, also when no assertion failed. PARTIAL and SKIP do
 not prevent it: what they left out is listed, to be judged and written down.
 
+A test that made no check at all is skipped too: honest.c, linked into every
+test, prints the line for it.
+
+SKIPS=FILE (run-suite.sh: skips.txt) names the skips that are known and judged,
+"program | test". Any other one spoils the run: what could be tested before is
+not tested now, and nobody has said that it may be so.
+
 CONTROL names the tests that must fail, control.txt for the stack without the
 corrections (programs of it that the run does not have are ignored):
   EXPECTED      failed in the tests named, and in no other
@@ -76,7 +83,7 @@ def program(text, rc, plain=False):
         seen[test, why] += 1
     for part, test, why in dict.fromkeys(SKIP.findall(later)):
         if not seen[test, why]:
-            checks.append((test, not part, why, True))
+            checks.append((test, not part, why, why != 'it made no check'))
     whole = {t for t, w, _, late in checks if w and not late and t not in broke}
     partly = {t for t, *_ in checks} - whole
 
@@ -120,6 +127,11 @@ def control(text):
     return want
 
 
+def unknown(label, r, known):
+    """The skipped tests of a program that the list does not name."""
+    return sorted(({c[0] for c in r['checks']} or ({'the program'} if r['state'] == 'SKIP' else set())) - known.get(label, set()))
+
+
 def judge(r, want):
     """The state of a program that has to fail in want."""
     if r['state'] == 'UNFINISHED':
@@ -153,6 +165,10 @@ def main(name, expected=None):
     want = control(read(expected)) if expected else {}
     if expected and not want:
         sys.exit(f'{expected}: no control')
+    skips, unlisted = os.environ.get('SKIPS'), []
+    if skips and read(skips) is None:
+        sys.exit(f'{skips}: no such list')
+    known = {p: set(t) for p, t in control(read(skips)).items()} if skips else {}
     for d in sorted(glob.glob(os.path.join(runs, glob.escape(name) + '-*'))):
         out = os.path.join(d, 'upper', 'out')
         m = re.search(r'^run_id=(\S+)', read(os.path.join(d, 'manifest.txt')) or '', re.M)
@@ -175,6 +191,8 @@ def main(name, expected=None):
             elif label in want:
                 judge(r, want[label])
             print('\n'.join(show(label, r)))
+            if skips and r['state'] != 'INVALID':
+                unlisted += [f'{label} | {t}' for t in unknown(label, r, known)]
             states[r['state']] += 1
             total.update(run=r['run'], passed=r['passed'], failed=r['failed'], whole=len(r['whole']),
                          partly=len(r['partly']), stopped=int(bool(r['stopped'])),
@@ -187,6 +205,9 @@ def main(name, expected=None):
               'planned', 'stopped', 'run', 'passed', 'failed', 'whole', 'partly', 'checks', 'infailed')}))
     why = [f'{states[x]} programs {x}' for x in ('FAIL', 'UNFINISHED', 'INVALID', 'NOTREPRODUCED') if states[x]]
     why += [f'guest {g}' for g in guests] + ([] if states else ['no program ran'])
+    if unlisted:
+        print('SKIPPED, and not in ' + os.path.basename(skips) + ':\n  ' + '\n  '.join(unlisted))
+        why.append(f'{len(unlisted)} skips not known')
     if want and not states['EXPECTED']:
         why.append('no control failed')
     print(('CONTROL' if want else 'QUALIFICATION') + ': ' + ('NOT PASSED: ' + ', '.join(why) if why else 'passed'))

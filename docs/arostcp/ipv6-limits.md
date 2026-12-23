@@ -1,6 +1,6 @@
 # IPv6: fixed tables and router announcements (AT-M22 to AT-M24, AT-M27 to AT-M29)
 
-2026-12-23. Each assessed for itself, as the owner asked. **Nothing is implemented.** Measured with `ifindex` on hosted
+2026-12-23. Each assessed for itself, as the owner asked. **AT-M28 and AT-M29 are corrected on the fork since, [evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md); the others are not started.** Measured with `ifindex` on hosted
 x86_64, two interfaces, on the reference and on the integrated stack (AT-M22 and M23 on the sum with AT-M06): the same on both, so
 **all are pre-existing**. [Outputs](evidence/2026-12-23-at-m06/README.md). None depends on the index wrapping.
 
@@ -39,14 +39,15 @@ entry let go. Refusing in silence is wrong either way.
 | 20 in a row afterwards | 20 | 20 |
 
 It recovers whole and leaks nothing. New fragments are refused, also those of a datagram that would be complete, though there is
-code to let go the oldest of 16 queues: the limit of fragments comes first. **Correction to evaluate:** at the limit, let go the
-oldest incomplete datagram; and the limit from the pool's size, as #2731 does for TCP. **With AT-P02:** fragments
+code to let go the oldest of 16 queues: the limit of fragments comes first. **Correction, made:** at the limit, let go the
+oldest incomplete datagram; the limit stays 64, and could come from the pool's size, as #2731 does for TCP. **With AT-P02:** fragments
 hold mbufs of the same pool.
 
 **AT-M29.** The loop is within bounds, so nothing is read past the end: what is lost is only what is beyond.
-**From the wire too**, announcements sent by the host on eth0's tap: with 3 prefixes all 3 are taken; with 20, **4**, though
+**Since: worse than that, AT-M31.** In Solicitations and Advertisements of neighbours the loop was *not* within bounds, and long Redirects were dropped; one
+correction for all, where ICMPv6 hands the message over. **From the wire too**, announcements sent by the host on eth0's tap: with 3 prefixes all 3 are taken; with 20, **4**, though
 13 places were free. **Correction:** bring the message together before the loop.
 
 **Found by reading, small:** the Reachable Time announced is stored and a constant used; the hop limit of any interface's router becomes
-everyone's (`ip6_defhlim`), while the one kept for the interface is not read. With AT-M22. The limit of 20 multicast groups
+everyone's (`ip6_defhlim`), while the one kept for the interface is not read. **AT-M33**, apart from AT-M22, on whose state it builds. The limit of 20 multicast groups
 for a socket gives an error and is no defect.

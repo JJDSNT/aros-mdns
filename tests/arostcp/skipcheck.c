@@ -20,6 +20,8 @@ static void testPART_FAIL(void) { ST_SKIP_PART("half gone"); CU_ASSERT_EQUAL(5, 
 static void testMANY(void) { ST_SKIP_PART("first"); CU_ASSERT(1); ST_SKIP_PART("second"); }
 static void testHANG(void) { for (;;) Delay(50); }
 static void testLATE(void) { CU_ASSERT_EQUAL(run, 0); }
+static void testSILENT(void) { }
+static void testOLD(void) { CU_PASS("no interface - skipping"); }
 static void testLATESKIP(void) { if (run) ST_SKIP("gone meanwhile"); else CU_ASSERT(1); }
 
 static const struct { const char *name; CU_TestFunc f; } tests[] = {
@@ -40,6 +42,8 @@ static const struct { const char *name; CU_TestFunc f; } tests[] = {
     { "late failure", testLATE }, { "late skip", testLATESKIP },
 #elif CASE == 7         /* crash: never ends */
     { "good one", testGOOD }, { "hangs", testHANG },
+#elif CASE == 8         /* silent: skips that CUnit calls passed (honest.c) */
+    { "good one", testGOOD }, { "checks nothing", testSILENT }, { "old form", testOLD },
 #endif
 };
 

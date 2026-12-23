@@ -170,6 +170,26 @@ class Run(unittest.TestCase):
         rc, o = self.run_it({'a': 'rc 0 new'}, text=out(('a', '', 0), ('b', skip('b'), 0)))
         self.assertEqual((rc, 'QUALIFICATION: passed' in o), (0, True))
 
+    def test_known_skips(self):
+        with tempfile.NamedTemporaryFile('w') as f:
+            f.write('# judged\ncunit-net-a | b\n')
+            f.flush()
+            os.environ['SKIPS'] = f.name
+            try:
+                self.assertEqual(self.run_it({'a': 'rc 0 new'}, text=out(('a', '', 0), ('b', skip('b'), 0)))[0], 0)
+                rc, o = self.run_it({'a': 'rc 0 new'}, text=out(('a', '', 0), ('b', skip('b'), 0), ('c', skip('c'), 0)))
+                self.assertEqual(rc, 1)
+                self.assertIn('\n  cunit-net-a | c\n', o)
+                self.assertIn('NOT PASSED: 1 skips not known', o)
+                rc, o = self.run_it({'a': 'rc 0 new'}, text='no library - skipping\n')
+                self.assertEqual((rc, 'cunit-net-a | the program' in o), (1, True))
+            finally:
+                del os.environ['SKIPS']
+
+    def test_no_check(self):
+        rc, o = self.run_it({'a': 'rc 0 new'}, text=out(('a', '', 0), ('b', '', 0), again=skip('b', 'it made no check')))
+        self.assertIn('PARTIAL    cunit-net-a: 1 run, 1 passed, 0 failed; skipped 1 whole, 0 partly, 1 checks', o)
+
     def test_invalid(self):
         # neither a pass nor a failure is counted of a run that is no experiment
         for text in (out(('a', '', 0)), out(('a', '', 1))):
