@@ -32,6 +32,69 @@ Registered with the owner's authorization after W1 of [aros-websockets](https://
 
 Probes: [`mem-probe.c` and `tcp-mem.c`](https://github.com/JJDSNT/aros-websockets/tree/main/port/tests), [memory results](https://github.com/JJDSNT/aros-websockets/blob/main/AI_context/research/w1-evidence/memory-x86_64.txt).
 
+### Send path, buffer pool and responsiveness: findings from the WebSockets port, W2 (2026-12-23)
+
+Registered at the owner's request. **Registration only: priorities are unchanged and no implementation is authorized.** Owner principle: correct the root cause in the infrastructure, so that workarounds in consumers do not become permanent.
+
+Measured on hosted x86_64 with AROS `d02e9b6ff6`; sources read at the same revision, paths under `workbench/network/stacks/AROSTCP/bsdsocket`. Consumer: aros-websockets `dfc8ae0`, libwebsockets `9710f89f8a`. To be completed when W2 closes. No big-endian measurement was made.
+
+| ID | Subject | Classification |
+|---|---|---|
+| AT-M07 | `send()` that takes part of the data and returns `ENOBUFS` | **Defect, proven in the source.** `ENOBUFS` to the caller reproduced; the lost partial count not yet isolated in a test |
+| AT-P02 | mbuf pool: exhaustion, backpressure, sharing between connections | **Deficiency, reproduced.** Its best correction is open |
+| AT-P03 | TCP buffer sizes, the pool and the MSS | **Improvement**; effect measured, mechanism not established |
+| AT-P04 | Responsiveness under contention | **Investigation.** The stack's part is not shown |
+
+#### AT-M07: `send()` under exhaustion
+
+- **Mechanism.** `sosend()` (`kern/uipc_socket.c`) may pass a write to the protocol in several rounds. If mbufs run out in a later round it returns `ENOBUFS`, although earlier rounds are in the send buffer and will be sent. `sendit()` (`api/amiga_sendrecv.c`) turns an error into a short count only for `ERESTART`, `EINTR` and `EWOULDBLOCK`. The caller cannot know what was taken: trying again may duplicate data, giving up cuts the stream.
+- **Trap for the correction.** Adding `ENOBUFS` to that list is not enough. `uioread()` advances `uio_resid` for each mbuf filled, and the chain not yet handed over is freed on error, so the count would include data that was dropped. `api/amiga_fdhooks.c` has the same conversion for writes through the descriptor hook.
+- **`M_WAIT` does not wait.** `sosend()` asks with `M_WAIT`; `m_clalloc()` documents that the argument is ignored, and `m_retry()` drains once and gives up. Blocking sockets are therefore exposed too (read, not tested).
+- **Not affected:** `ENOBUFS` from `ip_output()` is absorbed in `tcp_output()`, which returns 0.
+- **Evidence.** 40 clients that read nothing for 3 s: 24 of 40 downloads cut, 190 `send()` calls with errno 55.
+- **Workaround.** Writes of 4 KB with `SO_SNDLOWAT` 4096, so that each is taken whole or refused, and `ENOBUFS` treated as `EWOULDBLOCK` ([`lws-aros-send.c`](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/port/aros/src/lws-aros-send.c), patch 0006).
+- **Acceptance.** Under forced exhaustion, at every allocation of a write: a stream socket reports exactly the bytes accepted, or an error only when none was; no byte lost or duplicated, compared by content. A nonblocking socket reports "would block" and becomes writable when memory returns; a blocking one waits, and can be interrupted. Atomic protocols keep all-or-nothing. Also `sendmsg()`, `MSG_OOB`, `MSG_EOF` and the descriptor hook. Coordinate with AT-M04, which touches the same code.
+
+#### AT-P02: the mbuf pool
+
+- **Mechanism.** All connections and the interfaces' receive buffers share one pool, `mbconf.maxmem`: 4 MB by default, 1 MB on m68k (`kern/uipc_mbuf.c`). A TCP socket may hold 128 KB to send and as much received (16 KB on m68k). `sbreserve()` only checks a limit and reserves nothing, so a few dozen stalled connections can take everything. Nothing keeps a share for the others or for acknowledgements, and no writer waits for memory: a socket with room in its buffer still counts as writable, so an event loop spins.
+- **Evidence.** With 80 slow clients over TLS and `ENOBUFS` already tolerated: 54 complete, 7 cut, 19 stalled for 60 s. With at most 16 KB for each connection: all of 1080 complete ([slow readers](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/AI_context/research/w2-evidence/slow-readers.txt)).
+- **Seen once, not reproduced:** with 110 local clients not reading, one more connection waited about 47 s, in two variants of the library. Nine later runs did not show it. Hypothesis, not a finding.
+- **Not a defect: memory kept.** The pool goes back to the system only when the stack stops (`uipc_mbuf.c`), up to its maximum. It does not grow without end. This probably explains the 184 to 250 KB left open in AT-P01.
+- **Workaround.** After 8 descriptors in a context, new connections get a smaller send buffer. `poll()` pauses 5 ms after an `ENOBUFS`.
+- **Acceptance.** With 40, 80 and 110 stalled readers, with and without TLS, over a network and the loopback, and with the workaround removed: every transfer complete, other connections still served in bounded time, no spinning, no stall after the readers resume. Same on m68k with its 1 MB. No regression in throughput or memory at rest.
+
+#### AT-P03: buffer sizes and the MSS
+
+- **Fact.** The loopback MTU is 16 KB when 16 MB or more are free (`net/if_loop.c`), so its MSS is 16332; over Ethernet it is about 1448. The same buffer holds one segment there and eleven here.
+- **Measured** with bsdsocket alone, one loopback connection ([loop-sndbuf](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/AI_context/research/w2-evidence/loop-sndbuf.txt)): about 3 MB/s with 16 KB, 6 with 32, 12 with 64, 12.8 with 128. With 8 KB and writes of 16 KB, 155 KB/s with gaps of 55 ms. A reader slower than that sees no difference from 16 KB up.
+- **Hypothesis refuted.** Delayed acknowledgements of up to 200 ms for each buffer were suspected at 16 KB. The longest gap was 20 ms.
+- **Consequence met.** A 16 KB buffer on the loopback made an upstream libwebsockets test fail in 3 of 6 runs; at least four segments, none of 6.
+- **Already there.** `tcp_autobuf_grow()` limits growth by a budget of the pool (`netinet/tcp_subr.c`). The base size of each socket is outside that budget. Extending it to the base size is one option to evaluate, not a decision.
+- **Workaround.** The reduced buffer is never below four segments.
+- **Acceptance.** Defaults that relate number of connections, pool and MSS, written down with their reasons. An explicit `SO_SNDBUF` or `SO_RCVBUF` keeps its meaning. Loopback throughput is not made worse, and external throughput is measured at 10, 50 and 100 ms of round trip.
+
+#### AT-P04: responsiveness under contention
+
+What was seen in W2, by where it belongs:
+
+| Observation | Belongs to |
+|---|---|
+| Stalls and cut transfers with the pool used up | the stack: AT-M07, AT-P02 |
+| One large download held up all other clients, up to 6.6 s on Linux too | libwebsockets upstream (LWS-6), corrected in the port |
+| "Pauses" of 2 s every 35 s | test environment: the wall clock of WSL is stepped. AROS' monotonic clock is not |
+| Slow readers closed with a 16 KB buffer on the loopback | regression of the port, corrected |
+| With 10 guests at once, a slow reader is still closed now and then: 2 of 30 with the stack's own `send()`, 1 of 10 in two variants with the port's | **undetermined**: stack, scheduling of the hosted guest, the test's 5 s limit, or libwebsockets ([runs](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/AI_context/research/w2-evidence/ws-server-examples.txt)) |
+
+- **Acceptance.** The last line is attributed with a measurement: the same test on Linux under equal load, and in the guest the time between data ready and task woken, apart from the time without CPU. The existing netdiag counters come first. If the stack has no part in it, this item closes without a change.
+
+#### For all four
+
+- **Genealogy.** Follow the [reference hierarchy](#architecture-and-reference-hierarchy). Compare `sosend()`, `m_clalloc()`, `m_retry()` and `sbreserve()` in Net/2, the 2009 import and today, to tell what was inherited from what came later; not done yet. Then see how FreeBSD, and NetBSD where useful, wait for memory and report partial writes.
+- **Contracts kept.** Task-owned bases and errno, Exec signals and `WaitSelect()`, existing consumers' ABI and error values. A change in when `send()` returns `ENOBUFS` needs an audit of those consumers. Nothing may depend on word size or byte order; qualify on x86_64 and on m68k.
+- **Order suggested, not decided.** AT-M07 first: it is contained and concerns integrity. Then AT-P02 with AT-P03, which are one design. AT-P04 when its cause is known.
+- **After the correction: requalify libwebsockets** and try to remove, one by one, the write splitting, the low-water mark, the pause in `poll()`, the reduced buffers and `lws_aros_set_send_buffer()`. Reproductions: `run-limits.sh` with `slow`, `slows`, `local`, `load` and `loads`, [`loop-sndbuf.c`](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/port/tests/loop-sndbuf.c) and `ws-server-examples`. The native shared library (W3) should not freeze that function in its ABI before this is settled.
+
 ### Architecture and reference hierarchy
 
 Use [the verified AROSTCP genealogy](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/AI_context/research/2026-12-12-arostcp-genealogy.md): 4.3BSD Net/2 → AmiTCP/IP → AROSTCP (2009 import `25a943599a`), with KAME-derived IPv6 and subsequent FreeBSD-inspired mechanisms. Net/2 is the historical IPv4/socket baseline, not 4.4BSD-Lite2; KAME is the IPv6 baseline. Compare the ancestor, AmiTCP/2009 import and current AROSTCP to locate inherited and later divergences. Inspect FreeBSD first for modern BSD socket/management contracts, NetBSD/OpenBSD where useful, and existing AROS/AmiTCP/Roadshow-compatible SDK and ABI contracts before selecting a design. Linux is an interoperability reference, not the implementation template. Record source revisions, rationale, licensing/provenance of any reused code.
