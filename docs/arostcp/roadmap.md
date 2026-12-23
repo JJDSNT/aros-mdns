@@ -15,7 +15,7 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | Order | Item | State |
 |---|---|---|
 | 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`. Upstream: AT-M04 open as [#2897](https://github.com/aros-development-team/AROS/pull/2897), the others not submitted |
-| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23). The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
+| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 corrected on the fork 2026-12-23, not submitted, [state](#at-m01-state-2026-12-23). AT-M02 has a [design for review](at-m02-design.md), not approved: it would take AT-M05 first. The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
 | 3 | AT-M14, AT-M15 | stack, open: readers of the interface and address lists without a lock, found by static analysis |
 | 3 | AT-T03, AT-T05, AT-T08, AT-T09 | tests, open, low |
 | 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
