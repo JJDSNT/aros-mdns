@@ -1,0 +1,8 @@
+## .work/runs/nd-a/upper/out/ifindex.txt
+without eth1 0, index 0; with it 0
+eth1 index 4, MTU 1500, given up after 0.-1 s, RA sent 1, MTU then 1500(errno 64) , given up after 12.3 s
+*** 'C:ifindex' returned with unfreed signal 0x10000
+## .work/runs/nd-b/upper/out/ifindex.txt
+without eth1 0, index 0; with it 0
+eth1 index 24, MTU 1500, given up after 0.-1 s, RA sent 1, MTU then 1500(errno 64) , given up after 3.1 s
+*** 'C:ifindex' returned with unfreed signal 0x10000

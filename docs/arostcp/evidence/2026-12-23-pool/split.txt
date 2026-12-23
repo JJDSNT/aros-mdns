@@ -1,0 +1,1582 @@
+######## ps-alone0-ref
+## manifest
+run_id=f0a0de14-0e6a-455b-9f47-64279e07d6c7
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=4c3c15053f92d94c371d43af0e6c8d476e9076ad9c3d51b7427f3d34e211fa34
+## verdict
+PASS       tcp: program 1, samples 106; returned 0
+PARTIAL    cunit-net-tcpinfo: 25 tests run, 0 failed, returned 0
+RUN PARTIAL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2048, free  2036; clusters   32, free   32;  576 KB; denied 0; data 0 header 10 name 0 frag 0; PCBs 10: listen 0, established 2, TIME_WAIT 8, others 0
+1.2 s    mbufs  2048, free  1849; clusters  160, free   18;  833 KB; denied 0; data 166 header 31 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+5.8 s    mbufs  2048, free  2024; clusters  160, free  160;  833 KB; denied 0; data 0 header 22 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+8.8 s    mbufs  2048, free  1914; clusters  160, free  160;  833 KB; denied 0; data 100 header 32 name 0 frag 0; PCBs 32: listen 0, established 2, TIME_WAIT 30, others 0
+9.2 s    mbufs  2048, free  2001; clusters  256, free  256; 1026 KB; denied 0; data 1 header 44 name 0 frag 0; PCBs 44: listen 0, established 2, TIME_WAIT 42, others 0
+10.2 s   mbufs  2048, free  1892; clusters  256, free  256; 1026 KB; denied 0; data 0 header 158 name 0 frag 0; PCBs 165: listen 1, established 2, TIME_WAIT 162, others 0
+10.4 s   mbufs  2048, free  1193; clusters  256, free  256; 1026 KB; denied 0; data 0 header 853 name 0 frag 0; PCBs 853: listen 0, established 2, TIME_WAIT 851, others 0
+11.6 s   mbufs  2048, free   998; clusters  256, free  122; 1026 KB; denied 0; data 174 header 874 name 0 frag 0; PCBs 865: listen 0, established 2, TIME_WAIT 863, others 0
+16.4 s   mbufs  2048, free  1181; clusters  256, free  256; 1026 KB; denied 0; data 0 header 865 name 0 frag 0; PCBs 865: listen 0, established 2, TIME_WAIT 863, others 0
+19.4 s   mbufs  2048, free  1082; clusters  256, free  199; 1026 KB; denied 0; data 80 header 884 name 0 frag 0; PCBs 877: listen 0, established 2, TIME_WAIT 875, others 0
+19.8 s   mbufs  2048, free  1158; clusters  256, free  256; 1026 KB; denied 0; data 1 header 887 name 0 frag 0; PCBs 887: listen 0, established 2, TIME_WAIT 885, others 0
+20.8 s   mbufs  2048, free   675; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1375 name 0 frag 0; PCBs 1382: listen 1, established 2, TIME_WAIT 1379, others 0
+21.0 s   mbufs  2048, free   361; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1685 name 0 frag 0; PCBs 1685: listen 0, established 0, TIME_WAIT 1685, others 0
+after    mbufs  2048, free   361; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1685 name 0 frag 0; PCBs 1685: listen 0, established 0, TIME_WAIT 1685, others 0
+WORK done samples 106
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    246037 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.700(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1500 us, rttvar 1187 us
+
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    243595 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 458284, receive buffer 146988 -> 622124
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.720(s)
+
+
+######## ps-alone0-integ
+## manifest
+run_id=56e05b3a-093a-4521-b2c8-10834eabbd23
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=0ad4d54b8585a498d60808e3372f2b74c625eb3cefeee7d49b4f6f6e9f69746b
+## verdict
+PASS       tcp: program 1, samples 105; returned 0
+PARTIAL    cunit-net-tcpinfo: 25 tests run, 0 failed, returned 0
+RUN PARTIAL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2048, free  2037; clusters   32, free   32;  576 KB; denied 0; data 0 header 9 name 0 frag 0; PCBs 9: listen 0, established 2, TIME_WAIT 7, others 0
+1.2 s    mbufs  2048, free  1841; clusters  160, free   19;  833 KB; denied 0; data 175 header 30 name 0 frag 0; PCBs 21: listen 0, established 2, TIME_WAIT 19, others 0
+5.8 s    mbufs  2048, free  2025; clusters  160, free  160;  833 KB; denied 0; data 0 header 21 name 0 frag 0; PCBs 21: listen 0, established 2, TIME_WAIT 19, others 0
+9.0 s    mbufs  2048, free  1909; clusters  224, free  185;  962 KB; denied 0; data 93 header 44 name 0 frag 0; PCBs 39: listen 0, established 2, TIME_WAIT 37, others 0
+9.2 s    mbufs  2048, free  2002; clusters  224, free  224;  962 KB; denied 0; data 1 header 43 name 0 frag 0; PCBs 43: listen 0, established 2, TIME_WAIT 41, others 0
+10.2 s   mbufs  2048, free  1279; clusters  224, free  224;  962 KB; denied 0; data 0 header 771 name 0 frag 0; PCBs 778: listen 1, established 2, TIME_WAIT 775, others 0
+11.6 s   mbufs  2048, free   997; clusters  224, free   83;  962 KB; denied 0; data 175 header 874 name 0 frag 0; PCBs 865: listen 0, established 2, TIME_WAIT 863, others 0
+16.2 s   mbufs  2048, free  1181; clusters  224, free  224;  962 KB; denied 0; data 0 header 865 name 0 frag 0; PCBs 865: listen 0, established 2, TIME_WAIT 863, others 0
+19.0 s   mbufs  2048, free  1071; clusters  224, free  224;  962 KB; denied 0; data 100 header 875 name 0 frag 0; PCBs 875: listen 0, established 2, TIME_WAIT 873, others 0
+19.4 s   mbufs  2048, free  1152; clusters  256, free  253; 1026 KB; denied 0; data 4 header 885 name 0 frag 0; PCBs 885: listen 0, established 2, TIME_WAIT 883, others 0
+20.6 s   mbufs  2048, free   592; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1458 name 0 frag 0; PCBs 1465: listen 1, established 2, TIME_WAIT 1462, others 0
+20.8 s   mbufs  2048, free   360; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1686 name 0 frag 0; PCBs 1686: listen 0, established 0, TIME_WAIT 1686, others 0
+after    mbufs  2048, free   360; clusters  256, free  256; 1026 KB; denied 0; data 0 header 1686 name 0 frag 0; PCBs 1686: listen 0, established 0, TIME_WAIT 1686, others 0
+WORK done samples 105
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1218 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    246037 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 409132, receive buffer 146988 -> 671276
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.560(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    243661 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.620(s)
+
+
+######## ps-after0-ref
+## manifest
+run_id=3862a479-e6db-4185-8957-cc7425d412a2
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=76e7541311b05d2cfd23c2cacf0e2ddeef16821baec9673029519c67c280fa96
+## verdict
+FAIL       cunit-net-sendmem: 5 tests run, 2 failed, returned 0
+PASS       tcp: program 1, samples 79; returned 0
+PARTIAL    cunit-net-tcpinfo: 25 tests run, 0 failed, returned 0
+RUN FAIL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2816, free  2175; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 639 name 0 frag 0; PCBs 639: listen 0, established 0, TIME_WAIT 639, others 0
+0.0 s    mbufs  2816, free  2165; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 649 name 0 frag 0; PCBs 649: listen 0, established 2, TIME_WAIT 647, others 0
+4.2 s    mbufs  2816, free  2030; clusters 1664, free 1593; 4046 KB; denied 0; data 103 header 681 name 0 frag 0; PCBs 673: listen 0, established 2, TIME_WAIT 671, others 0
+4.4 s    mbufs  2816, free  2130; clusters 1664, free 1664; 4046 KB; denied 0; data 1 header 683 name 0 frag 0; PCBs 683: listen 0, established 2, TIME_WAIT 681, others 0
+5.4 s    mbufs  2816, free  1321; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 1493 name 0 frag 0; PCBs 1493: listen 0, established 2, TIME_WAIT 1491, others 0
+6.6 s    mbufs  2816, free  1126; clusters 1664, free 1530; 4046 KB; denied 0; data 174 header 1514 name 0 frag 0; PCBs 1505: listen 0, established 2, TIME_WAIT 1503, others 0
+11.4 s   mbufs  2816, free  1309; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 1505 name 0 frag 0; PCBs 1505: listen 0, established 2, TIME_WAIT 1503, others 0
+14.2 s   mbufs  2816, free  1199; clusters 1664, free 1664; 4046 KB; denied 0; data 100 header 1515 name 0 frag 0; PCBs 1515: listen 0, established 2, TIME_WAIT 1513, others 0
+15.6 s   mbufs  2816, free   487; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 2327 name 0 frag 0; PCBs 2327: listen 0, established 0, TIME_WAIT 2327, others 0
+after    mbufs  2816, free   487; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 2327 name 0 frag 0; PCBs 2327: listen 0, established 0, TIME_WAIT 2327, others 0
+WORK done samples 79
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 10 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    240747 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 5.640(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    238767 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.340(s)
+
+
+######## ps-after0-integ
+## manifest
+run_id=55974575-b56d-44c3-b6e6-4f3d09042e90
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=e4c19eaad0ed1d21fbb9c3b215dc1a03fca813271f058be64ce05b85bb2d9309
+## verdict
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+PASS       tcp: program 1, samples 106; returned 0
+PARTIAL    cunit-net-tcpinfo: 25 tests run, 0 failed, returned 0
+RUN PARTIAL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  3072, free  2428; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+0.0 s    mbufs  3072, free  2418; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 652 name 0 frag 0; PCBs 652: listen 0, established 2, TIME_WAIT 650, others 0
+1.2 s    mbufs  3072, free  2222; clusters 1632, free 1491; 4046 KB; denied 0; data 175 header 673 name 0 frag 0; PCBs 664: listen 0, established 2, TIME_WAIT 662, others 0
+5.8 s    mbufs  3072, free  2406; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 664 name 0 frag 0; PCBs 664: listen 0, established 2, TIME_WAIT 662, others 0
+8.8 s    mbufs  3072, free  2296; clusters 1632, free 1632; 4046 KB; denied 0; data 100 header 674 name 0 frag 0; PCBs 674: listen 0, established 2, TIME_WAIT 672, others 0
+10.2 s   mbufs  3072, free  2058; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 1016 name 0 frag 0; PCBs 1023: listen 1, established 2, TIME_WAIT 1020, others 0
+10.4 s   mbufs  3072, free  1575; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 1495 name 0 frag 0; PCBs 1495: listen 0, established 2, TIME_WAIT 1493, others 0
+11.6 s   mbufs  3072, free  1379; clusters 1632, free 1491; 4046 KB; denied 0; data 175 header 1516 name 0 frag 0; PCBs 1507: listen 0, established 2, TIME_WAIT 1505, others 0
+16.2 s   mbufs  3072, free  1563; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 1507 name 0 frag 0; PCBs 1507: listen 0, established 2, TIME_WAIT 1505, others 0
+19.2 s   mbufs  3072, free  1453; clusters 1632, free 1632; 4046 KB; denied 0; data 100 header 1517 name 0 frag 0; PCBs 1517: listen 0, established 2, TIME_WAIT 1515, others 0
+19.4 s   mbufs  3072, free  1146; clusters 1632, free 1417; 4046 KB; denied 0; data 364 header 1550 name 0 frag 0; PCBs 1523: listen 0, established 2, TIME_WAIT 1521, others 0
+19.6 s   mbufs  3072, free  1540; clusters 1632, free 1632; 4046 KB; denied 0; data 1 header 1529 name 0 frag 0; PCBs 1529: listen 0, established 2, TIME_WAIT 1527, others 0
+20.8 s   mbufs  3072, free   839; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 2235 name 0 frag 0; PCBs 2242: listen 1, established 2, TIME_WAIT 2239, others 0
+after    mbufs  3072, free   741; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 2329 name 0 frag 0; PCBs 2329: listen 0, established 0, TIME_WAIT 2329, others 0
+WORK done samples 106
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1218 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    240747 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.660(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+SKIP an unanswered SYN backs off from 1 s: no interface to send the SYN through
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    238767 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 458284, receive buffer 146988 -> 622124
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      328         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 10.680(s)
+
+
+######## ps-alone2-ref
+## manifest
+run_id=46509230-22fe-4275-8288-5d789eafb2e4
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=27c55f434998e8c9f199bc9bd569a1afdfbdd433dd179d6b99f895dba8197692
+## verdict
+PASS       tcp: program 1, samples 143; returned 0
+PASS       cunit-net-tcpinfo: 26 tests run, 0 failed, returned 0
+RUN PASS
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  1010; clusters  512, free    0; 1540 KB; denied 0; data 512 header 520 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2048, free  1000; clusters  544, free   32; 1604 KB; denied 0; data 512 header 530 name 0 frag 0; PCBs 10: listen 0, established 2, TIME_WAIT 8, others 0
+1.2 s    mbufs  2048, free   804; clusters  672, free   19; 1861 KB; denied 0; data 687 header 551 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+5.8 s    mbufs  2048, free   988; clusters  672, free  160; 1861 KB; denied 0; data 512 header 542 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+12.8 s   mbufs  2048, free   889; clusters  672, free  103; 1861 KB; denied 0; data 592 header 561 name 0 frag 0; PCBs 34: listen 0, established 2, TIME_WAIT 32, others 0
+13.0 s   mbufs  2048, free   835; clusters  768, free  191; 2054 KB; denied 0; data 648 header 571 name 0 frag 0; PCBs 42: listen 0, established 2, TIME_WAIT 40, others 0
+13.2 s   mbufs  2048, free   965; clusters  768, free  256; 2054 KB; denied 0; data 513 header 564 name 0 frag 0; PCBs 44: listen 0, established 2, TIME_WAIT 42, others 0
+14.2 s   mbufs  2048, free   158; clusters  768, free  256; 2054 KB; denied 0; data 512 header 1372 name 0 frag 0; PCBs 852: listen 0, established 2, TIME_WAIT 850, others 0
+15.6 s   mbufs  2304, free   218; clusters  768, free  115; 2118 KB; denied 0; data 687 header 1393 name 0 frag 0; PCBs 864: listen 0, established 2, TIME_WAIT 862, others 0
+20.2 s   mbufs  2304, free   402; clusters  768, free  256; 2118 KB; denied 0; data 512 header 1384 name 0 frag 0; PCBs 864: listen 0, established 2, TIME_WAIT 862, others 0
+27.0 s   mbufs  2304, free   292; clusters  768, free  256; 2118 KB; denied 0; data 612 header 1394 name 0 frag 0; PCBs 874: listen 0, established 2, TIME_WAIT 872, others 0
+28.4 s   mbufs  2816, free    92; clusters  768, free  256; 2247 KB; denied 0; data 512 header 2206 name 0 frag 0; PCBs 1686: listen 0, established 0, TIME_WAIT 1686, others 0
+after    mbufs  2816, free    92; clusters  768, free  256; 2247 KB; denied 0; data 512 header 2206 name 0 frag 0; PCBs 1686: listen 0, established 0, TIME_WAIT 1686, others 0
+WORK done samples 143
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1218 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    244571 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 458284, receive buffer 146988 -> 622124
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.580(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    242195 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.380(s)
+
+
+######## ps-alone2-integ
+## manifest
+run_id=f321ad50-9440-4fba-bced-4056d8506de7
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=852339d83ef0c1f40b400d9ef9aae9e4dd17c31ea99759569faa16fd88542e1b
+## verdict
+PASS       tcp: program 1, samples 143; returned 0
+PASS       cunit-net-tcpinfo: 26 tests run, 0 failed, returned 0
+RUN PASS
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  1010; clusters  512, free    0; 1540 KB; denied 0; data 512 header 520 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2048, free  1000; clusters  544, free   32; 1604 KB; denied 0; data 512 header 530 name 0 frag 0; PCBs 10: listen 0, established 2, TIME_WAIT 8, others 0
+1.2 s    mbufs  2048, free   804; clusters  672, free   19; 1861 KB; denied 0; data 687 header 551 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+5.8 s    mbufs  2048, free   988; clusters  672, free  160; 1861 KB; denied 0; data 512 header 542 name 0 frag 0; PCBs 22: listen 0, established 2, TIME_WAIT 20, others 0
+12.6 s   mbufs  2048, free   878; clusters  672, free  160; 1861 KB; denied 0; data 612 header 552 name 0 frag 0; PCBs 32: listen 0, established 2, TIME_WAIT 30, others 0
+12.8 s   mbufs  2048, free   556; clusters  768, free   24; 2054 KB; denied 0; data 893 header 587 name 0 frag 0; PCBs 38: listen 0, established 2, TIME_WAIT 36, others 0
+13.0 s   mbufs  2048, free   965; clusters  768, free  256; 2054 KB; denied 0; data 513 header 564 name 0 frag 0; PCBs 44: listen 0, established 2, TIME_WAIT 42, others 0
+14.0 s   mbufs  2048, free   598; clusters  768, free  256; 2054 KB; denied 0; data 512 header 936 name 0 frag 0; PCBs 423: listen 1, established 2, TIME_WAIT 420, others 0
+14.2 s   mbufs  2048, free   156; clusters  768, free  256; 2054 KB; denied 0; data 512 header 1374 name 0 frag 0; PCBs 854: listen 0, established 2, TIME_WAIT 852, others 0
+15.4 s   mbufs  2304, free   216; clusters  768, free  115; 2118 KB; denied 0; data 687 header 1395 name 0 frag 0; PCBs 866: listen 0, established 2, TIME_WAIT 864, others 0
+20.2 s   mbufs  2304, free   400; clusters  768, free  256; 2118 KB; denied 0; data 512 header 1386 name 0 frag 0; PCBs 866: listen 0, established 2, TIME_WAIT 864, others 0
+27.0 s   mbufs  2304, free   290; clusters  768, free  256; 2118 KB; denied 0; data 612 header 1396 name 0 frag 0; PCBs 876: listen 0, established 2, TIME_WAIT 874, others 0
+28.4 s   mbufs  2816, free    90; clusters  768, free  256; 2247 KB; denied 0; data 512 header 2208 name 0 frag 0; PCBs 1688: listen 0, established 0, TIME_WAIT 1688, others 0
+after    mbufs  2816, free    90; clusters  768, free  256; 2247 KB; denied 0; data 512 header 2208 name 0 frag 0; PCBs 1688: listen 0, established 0, TIME_WAIT 1688, others 0
+WORK done samples 143
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    244571 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.460(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    242195 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 400 made, 0 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.460(s)
+
+
+######## ps-after2-ref
+## manifest
+run_id=03ad6ae0-9818-4808-aa7f-0f738876594a
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=d2f94b9b4ca722dbf7c7b020c02ffa355a98b91560382fa66db22de929640959
+## verdict
+FAIL       cunit-net-sendmem: 5 tests run, 2 failed, returned 0
+PASS       tcp: program 1, samples 198; returned 0
+FAIL       cunit-net-tcpinfo: 26 tests run, 1 failed, returned 0; failed in each run: 0, 1
+RUN FAIL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  3072, free  1394; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1160 name 0 frag 0; PCBs 640: listen 0, established 0, TIME_WAIT 640, others 0
+0.0 s    mbufs  3072, free  1384; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1170 name 0 frag 0; PCBs 650: listen 0, established 2, TIME_WAIT 648, others 0
+1.2 s    mbufs  3072, free  1188; clusters 1632, free  979; 4046 KB; denied 0; data 687 header 1191 name 0 frag 0; PCBs 662: listen 0, established 2, TIME_WAIT 660, others 0
+6.0 s    mbufs  3072, free  1372; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1182 name 0 frag 0; PCBs 662: listen 0, established 2, TIME_WAIT 660, others 0
+14.2 s   mbufs  3072, free  1008; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1550 name 0 frag 0; PCBs 1037: listen 1, established 2, TIME_WAIT 1034, others 0
+14.4 s   mbufs  3072, free   540; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2014 name 0 frag 0; PCBs 1494: listen 0, established 2, TIME_WAIT 1492, others 0
+15.6 s   mbufs  3072, free   344; clusters 1632, free  979; 4046 KB; denied 0; data 687 header 2035 name 0 frag 0; PCBs 1506: listen 0, established 2, TIME_WAIT 1504, others 0
+20.0 s   mbufs  3072, free   504; clusters 1632, free  979; 4046 KB; denied 0; data 687 header 1875 name 0 frag 0; PCBs 1346: listen 0, established 2, TIME_WAIT 1344, others 0
+20.4 s   mbufs  3072, free   688; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1866 name 0 frag 0; PCBs 1346: listen 0, established 2, TIME_WAIT 1344, others 0
+27.4 s   mbufs  3072, free   556; clusters 1632, free 1049; 4046 KB; denied 0; data 623 header 1887 name 0 frag 0; PCBs 1358: listen 0, established 2, TIME_WAIT 1356, others 0
+27.6 s   mbufs  3072, free   665; clusters 1632, free 1120; 4046 KB; denied 0; data 513 header 1888 name 0 frag 0; PCBs 1368: listen 0, established 2, TIME_WAIT 1366, others 0
+28.6 s   mbufs  3072, free     3; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2551 name 0 frag 0; PCBs 2032: listen 1, established 0, TIME_WAIT 2030, others 1
+39.2 s   mbufs  3072, free   160; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2394 name 0 frag 0; PCBs 1875: listen 1, established 0, TIME_WAIT 1873, others 1
+after    mbufs  3072, free    61; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2493 name 0 frag 0; PCBs 1973: listen 0, established 0, TIME_WAIT 1973, others 0
+WORK done samples 198
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    240337 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.620(s)
+
+
+    rto 200000 us, rtt 5000 us, rttvar 1875 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    238621 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 382 made, 18 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         2       n/a       n/a
+     Tests        :       26         1         0         0
+
+Elapsed Time: 25.440(s)
+
+
+######## ps-after2-integ
+## manifest
+run_id=2c3a5162-c30d-40bb-93d9-b8cdb9fcd0c1
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=cunit-net-tcpinfo
+host_command=
+date=2026-12-23T22:15:42Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.70 0.92 1.06
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=8208376bc0536763c8d39057b6cdf1ff78d181447beaf136d2b949b31205df17
+## verdict
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+PASS       tcp: program 1, samples 297; returned 0
+FAIL       cunit-net-tcpinfo: 26 tests run, 1 failed, returned 0; failed in each run: 0, 1
+RUN FAIL
+## tcp
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  3072, free  1392; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1162 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+0.0 s    mbufs  3072, free  1382; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1172 name 0 frag 0; PCBs 652: listen 0, established 2, TIME_WAIT 650, others 0
+1.2 s    mbufs  3072, free  1186; clusters 1632, free  979; 4046 KB; denied 0; data 687 header 1193 name 0 frag 0; PCBs 664: listen 0, established 2, TIME_WAIT 662, others 0
+6.2 s    mbufs  3072, free  1370; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 1184 name 0 frag 0; PCBs 664: listen 0, established 2, TIME_WAIT 662, others 0
+13.0 s   mbufs  3072, free  1260; clusters 1632, free 1120; 4046 KB; denied 0; data 612 header 1194 name 0 frag 0; PCBs 674: listen 0, established 2, TIME_WAIT 672, others 0
+13.4 s   mbufs  3072, free  1214; clusters 1632, free 1057; 4046 KB; denied 0; data 641 header 1211 name 0 frag 0; PCBs 684: listen 0, established 2, TIME_WAIT 682, others 0
+13.6 s   mbufs  3072, free  1347; clusters 1632, free 1120; 4046 KB; denied 0; data 513 header 1206 name 0 frag 0; PCBs 686: listen 0, established 2, TIME_WAIT 684, others 0
+14.6 s   mbufs  3072, free   538; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2016 name 0 frag 0; PCBs 1496: listen 0, established 2, TIME_WAIT 1494, others 0
+15.8 s   mbufs  3072, free   343; clusters 1632, free  986; 4046 KB; denied 0; data 686 header 2037 name 0 frag 0; PCBs 1508: listen 0, established 2, TIME_WAIT 1506, others 0
+20.6 s   mbufs  3072, free   526; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2028 name 0 frag 0; PCBs 1508: listen 0, established 2, TIME_WAIT 1506, others 0
+27.4 s   mbufs  3072, free   416; clusters 1632, free 1120; 4046 KB; denied 0; data 612 header 2038 name 0 frag 0; PCBs 1518: listen 0, established 2, TIME_WAIT 1516, others 0
+28.8 s   mbufs  3072, free     3; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2551 name 0 frag 0; PCBs 2033: listen 1, established 0, TIME_WAIT 2031, others 1
+58.2 s   mbufs  3072, free   161; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2393 name 0 frag 0; PCBs 1875: listen 1, established 0, TIME_WAIT 1873, others 1
+58.6 s   mbufs  3072, free   323; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2231 name 0 frag 0; PCBs 1713: listen 1, established 0, TIME_WAIT 1711, others 1
+59.2 s   mbufs  3072, free   457; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2097 name 0 frag 0; PCBs 1577: listen 0, established 0, TIME_WAIT 1577, others 0
+after    mbufs  3072, free   457; clusters 1632, free 1120; 4046 KB; denied 0; data 512 header 2097 name 0 frag 0; PCBs 1577: listen 0, established 0, TIME_WAIT 1577, others 0
+WORK done samples 297
+
+WORK done program 1
+
+WORK child cunit-net-tcpinfo 0
+
+WORK end
+*** 'C:tcp' returned with unfreed signal 0x10000
+## cunit-net-tcpinfo
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: TCPINFO_Suite
+  Test: an established connection (IPv4) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+passed
+  Test: an established connection (IPv6) ...
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+passed
+  Test: the initial window, to a local destination (IPv4) ...
+    snd_cwnd 32664, mss 16332, initial window 32664
+passed
+  Test: the initial window, to a local destination (IPv6) ...
+    snd_cwnd 32624, mss 16312, initial window 32624
+passed
+  Test: slow start counts the bytes acknowledged ...
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+passed
+  Test: HyStart++ does not end slow start without a delay ...
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+passed
+  Test: a route's ssthresh reaches a new connection (IPv4) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: a route's ssthresh reaches a new connection (IPv6) ...
+    route ssthresh 50000: connection's ssthresh 50000
+passed
+  Test: the MSS never goes below net.inet.tcp.minmss ...
+    route MTU 128, minmss 216: MSS 204 and 204
+passed
+  Test: a receiver ACKs at least every second segment ...
+    20 segments: 11 pure ACKs
+passed
+  Test: an application-limited sender does not grow cwnd ...
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+passed
+  Test: data moves the sequence numbers ...passed
+  Test: over the loopback the RTO is the floor ...
+    after 20 exchanges: rto 200000 us, rtt 1218 us, rttvar 312 us
+passed
+  Test: an unanswered SYN backs off from 1 s ...
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+passed
+  Test: a short buffer gets the start ...passed
+  Test: a full reassembly queue takes the segment that fills its hole ...
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+passed
+  Test: without window scaling the window offered is 65535, not its low bits ...
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+passed
+  Test: the accepted side has an RTT from the handshake ...
+    accepted side: rtt 1000 us, rto 200000 us
+passed
+  Test: socket buffers grow unless the application sized them ...
+    240337 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 491052, receive buffer 146988 -> 587952
+    with SO_SNDBUF 98304: 98304 -> 98304
+passed
+  Test: with the ceilings at 0 no buffer grows ...
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+passed
+  Test: two ends out of step do not answer each other for ever ...
+    out of step for 1 s: 11 ACKs sent
+passed
+  Test: one write leaves in full-sized segments ...
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+passed
+  Test: IPv6 connections in a row do not stall ...
+    400 IPv6 connections in a row: 400 made, 0 stalled
+passed
+  Test: every protocol's default buffers can be reserved (IPv4) ...passed
+  Test: every protocol's default buffers can be reserved (IPv6) ...passed
+  Test: a listening socket reports LISTEN ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         0       n/a       n/a
+     Tests        :       26         0         0         0
+
+Elapsed Time: 14.960(s)
+
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16332, options 0x7
+
+    rto 200000 us, rtt 1000 us, rttvar 375 us, mss 16312, options 0x7
+
+    snd_cwnd 32664, mss 16332, initial window 32664
+
+    snd_cwnd 32624, mss 16312, initial window 32624
+
+    acked 17376: abc_l 2 grows cwnd 8688, abc_l 1 4344
+
+    ssthresh 1073725440 -> 1073725440, cwnd 32664 -> 49048
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route ssthresh 50000: connection's ssthresh 50000
+
+    route MTU 128, minmss 216: MSS 204 and 204
+
+    20 segments: 11 pure ACKs
+
+    40 KB sent 1 KB at a time: cwnd 32664 -> 32664
+
+    after 20 exchanges: rto 200000 us, rtt 1000 us, rttvar 187 us
+
+    SYN unanswered: RTO 2000000 us after one timeout, 4000000 us after two
+
+    110 segments out of order (110 sent), then 11100 bytes from the client: 11100 read
+
+    receive buffer 147096, no window scaling: the client offers 65535 bytes
+    262144 bytes sent to it, 262144 read
+
+    accepted side: rtt 1000 us, rto 200000 us
+
+    238489 KB free: ceilings 786432, 786432
+    1 x 4 MB over the loopback: send buffer 146988 -> 359980, receive buffer 146988 -> 720428
+    with SO_SNDBUF 98304: 98304 -> 98304
+
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+
+    out of step for 1 s: 11 ACKs sent
+
+    10000 bytes, MSS 16332: 1 data segments (least 1)
+
+    400 IPv6 connections in a row: 349 made, 51 stalled
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :      333         2       n/a       n/a
+     Tests        :       26         1         0         0
+
+Elapsed Time: 45.120(s)
+
+

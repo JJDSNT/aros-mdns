@@ -1,0 +1,294 @@
+######## pm-exhaust-ref
+## manifest
+run_id=01d54161-9d10-4203-9b08-40342ac4ba6d
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=cunit-net-sendmem
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=9d8a45a76866d84ba503fa6539ce44087ece52a03298f2e507f3ff631f6f1e23
+## verdict
+PASS       during: program 1, samples 194; returned 0
+PASS       after: observe 8; returned 0
+FAIL       cunit-net-sendmem: 5 tests run, 2 failed, returned 0
+RUN FAIL
+## during
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  2816, free   344; clusters 1664, free   21; 4046 KB; denied 0; data 2285 header 347 name 0 frag 0; PCBs 320: listen 0, established 78, TIME_WAIT 0, others 242
+0.2 s    mbufs  2816, free  2483; clusters 1664, free 1653; 4046 KB; denied 0; data 11 header 320 name 0 frag 0; PCBs 320: listen 0, established 1, TIME_WAIT 0, others 319
+19.0 s   mbufs  2816, free  2319; clusters 1664, free 1652; 4046 KB; denied 0; data 14 header 481 name 0 frag 0; PCBs 479: listen 0, established 0, TIME_WAIT 159, others 320
+19.2 s   mbufs  2816, free     5; clusters 1664, free  207; 4046 KB; denied 0; data 938 header 880 name 0 frag 0; PCBs 799: listen 0, established 140, TIME_WAIT 479, others 180
+19.4 s   mbufs  2816, free  1913; clusters 1664, free 1570; 4046 KB; denied 0; data 102 header 799 name 0 frag 0; PCBs 799: listen 0, established 5, TIME_WAIT 479, others 315
+38.6 s   mbufs  2816, free  2178; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 636 name 0 frag 0; PCBs 636: listen 0, established 0, TIME_WAIT 636, others 0
+after    mbufs  2816, free  2178; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 636 name 0 frag 0; PCBs 636: listen 0, established 0, TIME_WAIT 636, others 0
+WORK done samples 194
+
+WORK done program 1
+
+WORK child cunit-net-sendmem 0
+
+WORK end
+*** 'C:during' returned with unfreed signal 0x10000
+## after
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan observe 8
+0 s      mbufs  2816, free  2178; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 636 name 0 frag 0; PCBs 636: listen 0, established 0, TIME_WAIT 636, others 0; connect ok, 1 MB whole
+10 s     mbufs  2816, free  2176; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 638 name 0 frag 0; PCBs 638: listen 0, established 0, TIME_WAIT 638, others 0; connect ok, 1 MB whole
+20 s     mbufs  2816, free  2174; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 640 name 0 frag 0; PCBs 640: listen 0, established 0, TIME_WAIT 640, others 0; connect ok, 1 MB whole
+30 s     mbufs  2816, free  2172; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0; connect ok, 1 MB whole
+40 s     mbufs  2816, free  2170; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 644 name 0 frag 0; PCBs 644: listen 0, established 0, TIME_WAIT 644, others 0; connect ok, 1 MB whole
+50 s     mbufs  2816, free  2647; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 167 name 0 frag 0; PCBs 167: listen 0, established 0, TIME_WAIT 167, others 0; connect ok, 1 MB whole
+60 s     mbufs  2816, free  2802; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+70 s     mbufs  2816, free  2802; clusters 1664, free 1664; 4046 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+## cunit-net-sendmem
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 39 ENOBUFS, 24 short; 0 wrong counts, 0 bad, 1 stalled FAILED
+    1. exhaust:cunit-net-sendmem.c:217  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg(), three vectors ...
+    160 connections, 38 ENOBUFS, 23 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 48 ENOBUFS, 21 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 41 ENOBUFS, 21 short; 0 wrong counts, 0 bad, 5 stalled FAILED
+    1. exhaust:cunit-net-sendmem.c:217  - CU_ASSERT_EQUAL(stalled,0)
+  Test: a transfer afterwards ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         2       n/a       n/a
+     Tests        :        5         2         0         0
+
+Elapsed Time: 39.540(s)
+
+
+######## pm-exhaust-sum06
+## manifest
+run_id=f8c26a2e-4ff7-4513-9455-4811b480ec11
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/sum06
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=cunit-net-sendmem
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=04f3edfdc5bd8d3e94cce805c423ea90e90f41a1
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=88cf270008273623072f36e345535f91b55acbf48310e5de8784bac4ae255b28
+## verdict
+PASS       during: program 1, samples 101; returned 0
+PASS       after: observe 8; returned 0
+FAIL       cunit-net-sendmem: 5 tests run, 1 failed, returned 0
+RUN FAIL
+## during
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  3072, free   534; clusters 1632, free    0; 4046 KB; denied 0; data 2119 header 521 name 13 frag 0; PCBs 320: listen 0, established 320, TIME_WAIT 0, others 0
+0.2 s    mbufs  3072, free   235; clusters 1632, free    0; 4046 KB; denied 0; data 2032 header 681 name 15 frag 0; PCBs 480: listen 0, established 320, TIME_WAIT 160, others 0
+0.4 s    mbufs  3072, free  2418; clusters 1632, free 1620; 4046 KB; denied 0; data 12 header 640 name 0 frag 0; PCBs 640: listen 0, established 1, TIME_WAIT 320, others 319
+19.8 s   mbufs  3072, free  1487; clusters 1632, free 1135; 4046 KB; denied 0; data 1392 header 968 name 0 frag 0; PCBs 639: listen 0, established 0, TIME_WAIT 639, others 0
+20.0 s   mbufs  3072, free  2429; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 641 name 0 frag 0; PCBs 641: listen 0, established 0, TIME_WAIT 641, others 0
+after    mbufs  3072, free  2429; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 641 name 0 frag 0; PCBs 641: listen 0, established 0, TIME_WAIT 641, others 0
+WORK done samples 101
+
+WORK done program 1
+
+WORK child cunit-net-sendmem 0
+
+WORK end
+*** 'C:during' returned with unfreed signal 0x10000
+## after
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan observe 8
+0 s      mbufs  3072, free  2429; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 641 name 0 frag 0; PCBs 641: listen 0, established 0, TIME_WAIT 641, others 0; connect ok, 1 MB whole
+10 s     mbufs  3072, free  2427; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 643 name 0 frag 0; PCBs 643: listen 0, established 0, TIME_WAIT 643, others 0; connect ok, 1 MB whole
+20 s     mbufs  3072, free  2425; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 645 name 0 frag 0; PCBs 645: listen 0, established 0, TIME_WAIT 645, others 0; connect ok, 1 MB whole
+30 s     mbufs  3072, free  2423; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 647 name 0 frag 0; PCBs 647: listen 0, established 0, TIME_WAIT 647, others 0; connect ok, 1 MB whole
+40 s     mbufs  3072, free  2741; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 329 name 0 frag 0; PCBs 329: listen 0, established 0, TIME_WAIT 329, others 0; connect ok, 1 MB whole
+50 s     mbufs  3072, free  2739; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 331 name 0 frag 0; PCBs 331: listen 0, established 0, TIME_WAIT 331, others 0; connect ok, 1 MB whole
+60 s     mbufs  3072, free  3060; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 10 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+70 s     mbufs  3072, free  3058; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 12 name 0 frag 0; PCBs 12: listen 0, established 0, TIME_WAIT 12, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+## cunit-net-sendmem
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 39 ENOBUFS, 24 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg(), three vectors ...
+    160 connections, 38 ENOBUFS, 23 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 40 ENOBUFS, 23 short; 0 wrong counts, 0 bad, 1 stalled FAILED
+    1. exhaust:cunit-net-sendmem.c:217  - CU_ASSERT_EQUAL(stalled,0)
+  Test: send() on a blocking socket ...
+    160 connections, 40 ENOBUFS, 23 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         1       n/a       n/a
+     Tests        :        5         1         0         0
+
+Elapsed Time: 21.600(s)
+
+
+######## pm-exhaust-integ
+## manifest
+run_id=f4e6d3f9-a072-4535-9ef7-a8d97dc51181
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=cunit-net-sendmem
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=de3420c3a145ff719e7efb1e31872408359891d85ada736e23f40220ac97c185
+## verdict
+PASS       during: program 1, samples 8; returned 0
+PASS       after: observe 8; returned 0
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+RUN PASS
+## during
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan program 1
+
+WORK plan samples 5+
+before   mbufs  2048, free  2046; clusters   32, free   32;  576 KB; denied 0; data 0 header 0 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+0.0 s    mbufs  3072, free  2253; clusters 1632, free 1430; 4046 KB; denied 0; data 433 header 320 name 0 frag 0; PCBs 320: listen 0, established 138, TIME_WAIT 0, others 182
+0.2 s    mbufs  3072, free     2; clusters 1632, free   81; 4046 KB; denied 0; data 2367 header 602 name 0 frag 0; PCBs 480: listen 0, established 139, TIME_WAIT 160, others 181
+0.4 s    mbufs  3072, free  2568; clusters 1632, free 1620; 4046 KB; denied 0; data 19 header 483 name 0 frag 0; PCBs 480: listen 0, established 0, TIME_WAIT 160, others 320
+0.6 s    mbufs  3072, free  2221; clusters 1632, free 1423; 4046 KB; denied 0; data 209 header 640 name 0 frag 0; PCBs 640: listen 0, established 21, TIME_WAIT 320, others 299
+0.8 s    mbufs  3072, free     2; clusters 1632, free    1; 4046 KB; denied 0; data 2201 header 867 name 0 frag 0; PCBs 800: listen 0, established 320, TIME_WAIT 480, others 0
+1.2 s    mbufs  3072, free     0; clusters 1632, free   33; 4046 KB; denied 0; data 1183 header 882 name 0 frag 0; PCBs 800: listen 0, established 137, TIME_WAIT 480, others 183
+1.4 s    mbufs  3072, free  2428; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+after    mbufs  3072, free  2428; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0
+WORK done samples 8
+
+WORK done program 1
+
+WORK child cunit-net-sendmem 0
+
+WORK end
+*** 'C:during' returned with unfreed signal 0x10000
+## after
+
+WORK need _mbstat 1
+
+WORK need _tcb 1
+
+WORK need _spl_semaphore 1
+
+WORK plan observe 8
+0 s      mbufs  3072, free  2428; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 642 name 0 frag 0; PCBs 642: listen 0, established 0, TIME_WAIT 642, others 0; connect ok, 1 MB whole
+10 s     mbufs  3072, free  2426; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 644 name 0 frag 0; PCBs 644: listen 0, established 0, TIME_WAIT 644, others 0; connect ok, 1 MB whole
+20 s     mbufs  3072, free  2424; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 646 name 0 frag 0; PCBs 646: listen 0, established 0, TIME_WAIT 646, others 0; connect ok, 1 MB whole
+30 s     mbufs  3072, free  2422; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 648 name 0 frag 0; PCBs 648: listen 0, established 0, TIME_WAIT 648, others 0; connect ok, 1 MB whole
+40 s     mbufs  3072, free  2420; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 650 name 0 frag 0; PCBs 650: listen 0, established 0, TIME_WAIT 650, others 0; connect ok, 1 MB whole
+50 s     mbufs  3072, free  2418; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 652 name 0 frag 0; PCBs 652: listen 0, established 0, TIME_WAIT 652, others 0; connect ok, 1 MB whole
+60 s     mbufs  3072, free  3060; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 10 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+70 s     mbufs  3072, free  3060; clusters 1632, free 1632; 4046 KB; denied 0; data 0 header 10 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+
+WORK done observe 8
+
+WORK end
+## cunit-net-sendmem
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 27 ENOBUFS, 38 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg(), three vectors ...
+    160 connections, 29 ENOBUFS, 34 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 29 ENOBUFS, 35 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 27 ENOBUFS, 40 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         0       n/a       n/a
+     Tests        :        5         0         0         0
+
+Elapsed Time: 1.720(s)
+
+

@@ -125,7 +125,7 @@ class Returned(unittest.TestCase):
 
 class Run(unittest.TestCase):
     """The whole script on a run's directory."""
-    def run_it(self, ids, done='done new', text=out(('a', '', 0))):
+    def run_it(self, ids, done='done new', text=out(('a', '', 0)), verdict=None):
         with tempfile.TemporaryDirectory() as d:
             for sub in ('upper/out', 'inputs/S'):
                 os.makedirs(f'{d}/n-0/{sub}')
@@ -134,6 +134,8 @@ class Run(unittest.TestCase):
             for p, rc in ids.items():
                 files[f'upper/out/cunit-net-{p}.txt'] = text
                 files[f'upper/out/cunit-net-{p}.rc'] = rc
+            if verdict:
+                files['verdict.txt'] = verdict
             for f, s in files.items():
                 with open(f'{d}/n-0/{f}', 'w') as h:
                     h.write(s)
@@ -167,6 +169,16 @@ class Run(unittest.TestCase):
     def test_skips_qualify(self):
         rc, o = self.run_it({'a': 'rc 0 new'}, text=out(('a', '', 0), ('b', skip('b'), 0)))
         self.assertEqual((rc, 'QUALIFICATION: passed' in o), (0, True))
+
+    def test_invalid(self):
+        # neither a pass nor a failure is counted of a run that is no experiment
+        for text in (out(('a', '', 0)), out(('a', '', 1))):
+            rc, o = self.run_it({'a': 'rc 0 new'}, text=text, verdict='INVALID    guest: x\nRUN INVALID\n')
+            self.assertEqual(rc, 1)
+            self.assertIn('PROGRAMS 1: 0 PASS, 0 PARTIAL, 0 SKIP, 0 FAIL, 0 UNFINISHED, 1 INVALID', o)
+            self.assertIn('TESTS 0 planned: 0 run, 0 passed, 0 failed;', o)
+            self.assertIn('NOT PASSED: 1 programs INVALID, guest n-0 INVALID', o)
+        self.assertEqual(self.run_it({'a': 'rc 0 new'}, verdict='PASS       x\nRUN PASS\n')[0], 0)
 
     def test_nothing_ran(self):
         self.assertEqual(self.run_it({})[0], 1)

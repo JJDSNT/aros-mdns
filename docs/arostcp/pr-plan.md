@@ -52,6 +52,15 @@ test does.
 - D and F meet: the second to be submitted takes `9af93c8ae8` with it.
 - H changes what a program that had worked around the inversion sees. The PR text should say so.
 
+- **F is the first candidate** for a submission of its own (owner, 2026-12-23): one line, a test, needs nothing.
+- **H stays a correction of its own** (owner, 2026-12-23), not folded into G.
+
+## AT-M06: one PR, proposed
+
+**Not authorized.** J: `ioctl()` on a socket does what `IoctlSocket()` does, `claude/at-m06-ioctl`,
+`6ba58f9a97`, `cunit-net-ioctl`. Needs nothing. Meets the others only in the tests' `mmakefile.src`.
+E (AT-M02) should wait for the decision on AT-M25: a guard inside its `getifaddrs()`, the header as it is.
+
 ## Notes on D and E
 
 - Both apply to the AT-M01 sum without conflict; with `claude/arostcp-send-iovec` they meet in the tests' `mmakefile.src`.

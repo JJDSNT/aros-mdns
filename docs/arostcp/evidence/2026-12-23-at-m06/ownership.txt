@@ -1,0 +1,94 @@
+######## own2
+## manifest
+run_id=9fad37b4-5058-42e3-9cc0-e5ebb2618ff1
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=6d976dc836668fc4aca37e006ee7ba9be11c4edac319928abcd3a83fbdd71a3f
+## verdict
+PASS       ifaown-now: lists 200; returned 0
+PASS       ifaown-grd: lists 200; returned 0
+PASS       ifaownget-now: lists 200; returned 0
+PASS       ifaownget-grd: lists 200; returned 0
+PASS       ifaownpair-now: lists 200; returned 0
+PASS       ifaownpair-grd: lists 200; returned 0
+PASS       ifaownfree-now: lists 200; returned 0
+PASS       ifaownfree-grd: lists 200; returned 0
+RUN PASS
+## ifaown-now
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaown-grd
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownget-now
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownget-grd
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownpair-now
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownpair-grd
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 4096; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownfree-now
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 0 failed, memory less by 282624; freed by another task 1; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+## ifaownfree-grd
+
+WORK plan lists 200
+
+WORK done lists 200
+200 lists, 220 failed, memory less by 4096; errno 86; if_nameindex lo0; if_nametoindex(lo0) 1
+
+WORK end
+

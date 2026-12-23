@@ -5,6 +5,7 @@
 # getifaddrs() needs a build's libnet.a and header, which the pair has not:
 # NETLIB=DIR with lib/libnet.a and include/ifaddrs.h.
 set -eu
+[ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 repo=$(CDPATH= cd -P -- "$(dirname -- "$0")/../.." && pwd)
 tree=$1; shift
 W=$repo/.work; bin=${BIN:-$W/bin}
@@ -25,6 +26,7 @@ if [ ! -f "$W/cunit/libcunit.a" ]; then
 		xargs -P"$(nproc)" -I{} sh -c 'cd "$1" && $CC -O2 -w $INC -c "$2"' sh "$W/cunit" {}
 	"$AR" rcs "$W/cunit/libcunit.a" "$W"/cunit/*.o
 fi
+{ echo "origin=$(git -C "$tree" rev-parse HEAD)"; echo "changes=$(git -C "$tree" status --porcelain | wc -l)"; echo "scripts=$QUAL_SCRIPTS"; } > "$bin/origin.txt"
 cd "$tree/developer/debug/test/net/socket"
 [ $# -gt 0 ] || set -- $(ls cunit-net-*.c | sed 's/\.c$//')
 export W bin; export NETLIB=${NETLIB:-$W/at-m02}

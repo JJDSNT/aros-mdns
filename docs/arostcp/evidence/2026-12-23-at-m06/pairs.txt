@@ -1,0 +1,17 @@
+cross-grd.txt: C got other; consumer got other; other's free, 1 entries 
+cross-hdr.txt: C got lo0; consumer got lo0; other's free, 3 entries 
+cross-now.txt: C got other; consumer got other; other's free, 1 entries 
+cxx-grd.txt: -1 errno 86 first -; the OTHER freeifaddrs(), 0 frees of its own  
+cxx-hdr.txt: 0 errno 0 first lo0;  
+cxx-now.txt: 0 errno 0 first lo0; the OTHER freeifaddrs(), 3 frees of its own  
+ffi-grd.txt: ffi 0 list 
+ffi-hdr.txt: ffi 0 list 
+ffi-now.txt: ffi 0 list 
+lto-grd.txt: -1 errno 86 first -; the OTHER freeifaddrs(), 0 frees of its own  
+lto-hdr.txt: 0 errno 0 first lo0;  
+lto-now.txt: 0 errno 0 first lo0; the OTHER freeifaddrs(), 3 frees of its own  
+ownfree-grd.txt: -1 errno 86; own free, 0 entries;  
+ownfree-now.txt: 0 errno 0; own free, 3 entries;  
+split-grd.txt: -1 errno 86 first -; the OTHER freeifaddrs(), 0 frees of its own  
+split-hdr.txt: 0 errno 0 first lo0;  
+split-now.txt: 0 errno 0 first lo0; the OTHER freeifaddrs(), 3 frees of its own  

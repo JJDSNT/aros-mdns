@@ -4,6 +4,7 @@
 # fails now and then. JOBS guests at a time (default 4); the environment is
 # run-guest.sh's. Then, for each stack, how many of the program's runs
 # failed, by test. Few boots do not show that two stacks are alike.
+[ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 here=$(cd "$(dirname "$0")" && pwd); W=$here/../../.work
 name=$1; stack=$2; n=$3; t=$4; export GUEST_NET=${GUEST_NET:-2}
 for ((i = 1; i <= n; i++)); do echo "ref $i ref"; echo "new $i $stack"; done |

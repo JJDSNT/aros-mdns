@@ -1,0 +1,51 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 718fa50143..cfd8934910 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -150,6 +150,8 @@ int uban;
+ #endif
+ 
+ int if_index = 0;
++static ULONG if_serials[16], if_serial;     /* TEST ONLY */
++ULONG ifnet_serial(int index) { return if_serials[index]; }
+ struct ifaddr **ifnet_addrs;
+ 
+ /*
+@@ -165,13 +167,26 @@ struct ifnet *ifp;
+     char workbuf[12], *unitname;
+     register struct sockaddr_dl *sdl;
+     register struct ifaddr *ifa;
+-    static int if_indexlim = 8;
++    static int if_indexlim = 16;
+     register struct ifnet **p = &ifnet;
+ 
+     while(*p)
+         p = &((*p)->if_next);
+     *p = ifp;
+-    ifp->if_index = ++if_index;
++    {   /* TEST ONLY: the next free index, of 8 */
++        static int last;
++        struct ifnet *o;
++
++        do {
++            last = last % 8 + 1;
++            for(o = ifnet; o != NULL && (o == ifp || o->if_index != last); o = o->if_next)
++                ;
++        } while(o != NULL);
++        ifp->if_index = last;
++        if(last > if_index)
++            if_index = last;
++        if_serials[last] = ++if_serial;
++    }
+     if(ifnet_addrs == 0 || if_index >= if_indexlim) {
+         unsigned n = (if_indexlim <<= 1) * sizeof(ifa);
+         struct ifaddr **q = (struct ifaddr **)
+@@ -205,7 +220,7 @@ struct ifnet *ifp;
+     ifa = (struct ifaddr *)bsd_malloc(ifasize, M_IFADDR, M_WAITOK);
+     if(ifa == 0)
+         return;
+-    ifnet_addrs[if_index - 1] = ifa;
++    ifnet_addrs[ifp->if_index - 1] = ifa;
+     aligned_bzero((caddr_t)ifa, ifasize);
+     sdl = (struct sockaddr_dl *)(ifa + 1);
+     ifa->ifa_addr = (struct sockaddr *)sdl;

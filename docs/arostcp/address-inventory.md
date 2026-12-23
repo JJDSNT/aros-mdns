@@ -107,6 +107,87 @@ protection is its caller's, and is stated.**
 - **Exceptions known:** the readers under AT-M15. `aifunit()` still writes into its name, which is the
   request's own structure.
 
+### The index as an identity: what 16 bits guarantee
+
+Question of the owner, 2026-12-23, on AT-M14. An evaluation; **nothing of it is implemented**.
+
+`if_attach()` does `ifp->if_index = ++if_index`, an `u_short`, and never uses a number again until the
+counter wraps. So an index kept after its interface is gone names nothing: this is what AT-M14 relies on,
+and it holds for the first 65,535 interfaces created in one run of the stack.
+
+**After that it does not.** With the counter moved near its end (`fault/index-wrap.patch`), six interfaces
+created and removed had 65533, 65534, 65535, **0**, **1** and 2:
+
+| | Consequence | Kind |
+|---|---|---|
+| Index 0 | an interface that works and that `if_nametoindex()` says does not exist; no zone can name it | **defect**, AT-M21 |
+| An index in use, 1 | two live interfaces with one number; `if_indextoname(1)` gives lo0; `ifnet_addrs[1]` is the later one's, and is cleared when it goes | **defect**, AT-M21 |
+| An index kept by someone, given to a new interface | a filter hook of the old one would be called for the new one | what a generation would answer |
+
+It takes 65,535 creations without a restart: hours of reloads made on purpose. Low severity, but
+what it breaks is an invariant the rest is built on.
+
+**Alternatives for the number**
+
+| | Guarantees | |
+|---|---|---|
+| A. Leave it | nothing after the wrap | no: 0 and duplicates are wrong at any frequency |
+| B. The next free one after the last given, never 0 nor one in use, at most 32767 | live interfaces always differ. A number comes back only after some 32,000 others | **recommended**, AT-M21 |
+| The lowest free one | live interfaces differ | no: a removed interface's number would go to the next one at once, which is what AT-M14 corrected |
+
+At most 32767 because `ifr_index` is a signed `short`: above it `SIOCGIFINDEX` gives a negative number.
+
+**B alone is not an identity.** Something kept past its interface can meet the number again, on another one. **Tried**
+with a hook that stays on sit8 and a counter of 8 numbers, so that the reuse comes at once (`ifindex reuse`):
+
+| Stack | sit9, with other numbers | sit9, with sit8's number |
+|---|---|---|
+| B (`index-next-free.patch`) | the old hook is not called | **called for each of 5 packets: wrong** |
+| B and a generation in the hook (`index-serial.patch`) | not called | not called |
+
+**Who keeps an index inside the stack**
+
+| Holder | When the interface goes | Meets a new one? |
+|---|---|---|
+| filter hooks (`pfil_ifindex`) | stay until the program removes them | **yes**, the only one |
+| owner of a DNS server | removed with it (`ifnet_clear_dns()`) | no |
+| addresses kept over a reload (`arp_dad_keep[]`) | expire in 30 s | no, with some 32,000 numbers between |
+| sockets, routes, neighbours | cleared when the interface is detached | no |
+
+**Generation or systematic invalidation?**
+
+| | A generation, compared on use | Every holder invalidated on removal |
+|---|---|---|
+| How | 32 bits in a private table beside `ifnet_addrs[]`; the hook keeps number and generation | the removal walks the hooks and takes the interface off each |
+| Locks | none: the holder is passive | needs `pfil_list_lock` while the API's fence is held exclusively. That lock is held while a hook runs, and a hook may call the API: **deadlock**. Without it the walk is unsafe, as hooks are added and removed outside the fence. Only a sweep deferred until after the fence would do, with a window |
+| A holder added later | wrong only if it does not keep the generation, seen where it is compared | wrong if anyone forgets it in the removal |
+| Cost | one comparison for each packet and hook with an interface | none for each packet |
+| Public ABI | none: `struct ifnet` is in the SDK, in the drivers and read in place by netstat, so nothing goes there | none |
+| Until it repeats | see below | never |
+
+**Life of a reference.** The program makes the hook and only the program removes it: neither the end of its interface nor
+closing the library does. With a generation, a hook whose interface has gone stays in the list, matches nothing, and is
+removed as always; an interface of the same name later is another one, and the program adds a hook for it. That a program that
+ends without removing its hooks leaves them behind is older than this and not changed by it.
+
+**When the generation itself wraps.** One counter of 32 bits for all interfaces, never 0 (a hook for no interface). A false match
+needs the same number **and** the same generation: at least 2^32 creations with one hook held all the time. At ten
+reloads of an interface a second, without pause, 13 years; the 16-bit number takes under two hours. Two words of 32 bits
+would be free of it, and are not worth it. A counter for each number would wrap no sooner, and be more to keep.
+
+**Preferred for AT-M21 (the owner's preference too): B, with the generation for the filter hooks.** The rest needs nothing. Also looked at: a count of
+holders for each number, so that a held one is not given again. No comparison for each packet, but a program that forgets its
+hook keeps a number for good. Both prototypes are test patches; **nothing is implemented**.
+
+**What no design here can give:** a program's zone (`sin6_scope_id`), `IPV6_MULTICAST_IF` or a number from
+`if_nametoindex()` is one integer without a generation. **Accepted limitation**, that of every system with this API; a
+program that keeps one asks again after a change.
+
+**Found on the way, and nearer than the wrap:** Neighbour Discovery keeps its state for each interface in a
+table of 16 by index (`nd6_ndi[ND6_MAXIFS]`). As numbers are not reused, 15 reloads that recreate an
+interface are enough to leave the table. AT-M22 in the [inventory of defects](defects.md). State belongs to the
+interface, not to its number; a correction by reusing low numbers would undo AT-M14.
+
 ## Life of an address
 
 - There is no reference count: `ifa_refcnt` exists and nothing uses it. `in_control()` and

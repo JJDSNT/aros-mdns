@@ -1,0 +1,21 @@
+## .work/runs/tj-ref-1/upper/out/cunit-net-tcpinfo.txt
+    1 x 4 MB over the loopback: send buffer 146988 -> 278060, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         0         0         0
+    3 x 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         1         0         0
+## .work/runs/tj-ref-2/upper/out/cunit-net-tcpinfo.txt
+    3 x 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         1         0         0
+    1 x 4 MB over the loopback: send buffer 146988 -> 163372, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         0         0         0
+## .work/runs/tj-ref-3/upper/out/cunit-net-tcpinfo.txt
+    3 x 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         1         0         0
+    3 x 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 786432
+    ceilings 0, 4 MB over the loopback: send buffer 146988 -> 146988, receive buffer 146988 -> 146988, window scale 2
+     Tests        :       26         1         0         0

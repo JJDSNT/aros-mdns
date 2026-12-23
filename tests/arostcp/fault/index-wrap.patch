@@ -1,0 +1,20 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 718fa50143..70ef10d6e0 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -165,12 +165,14 @@ struct ifnet *ifp;
+     char workbuf[12], *unitname;
+     register struct sockaddr_dl *sdl;
+     register struct ifaddr *ifa;
+-    static int if_indexlim = 8;
++    static int if_indexlim = 65536; /* TEST ONLY */
+     register struct ifnet **p = &ifnet;
+ 
+     while(*p)
+         p = &((*p)->if_next);
+     *p = ifp;
++    if(if_index == 1)
++        if_index = 65532;       /* TEST ONLY: near the end of 16 bits */
+     ifp->if_index = ++if_index;
+     if(ifnet_addrs == 0 || if_index >= if_indexlim) {
+         unsigned n = (if_indexlim <<= 1) * sizeof(ifa);

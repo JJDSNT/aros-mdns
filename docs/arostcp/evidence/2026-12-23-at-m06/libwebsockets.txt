@@ -1,0 +1,13 @@
+## .work/runs/lwsb-m06-a-505500/upper/out/lwsifa.txt
+getifaddrs() 0, errno 0, largest buffer asked for 8192
+  lo0 flags 9 family 18
+  lo0 flags 9 family 2
+  lo0 flags 9 family 28
+  eth0 flags 8843 family 18
+  eth0 flags 8843 family 2
+  eth0 flags 8843 family 28
+  eth1 flags 8843 family 18
+  eth1 flags 8843 family 2
+  eth1 flags 8843 family 28
+## .work/runs/lwsb-ref-505500/upper/out/lwsifa.txt
+getifaddrs() -1, errno 12, largest buffer asked for 2097152

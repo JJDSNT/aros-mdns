@@ -1,0 +1,18 @@
+## ref 200
+200 asked, 200 made, 200 carried 1000 bytes, in 0 s; memory less by 1056 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 1456 KB
+## sum06 200
+200 asked, 200 made, 200 carried 1000 bytes, in 0 s; memory less by 1056 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 1456 KB
+## integ 200
+200 asked, 200 made, 200 carried 1000 bytes, in 0 s; memory less by 1056 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 1522 KB
+## ref 1300
+1300 asked, 1300 made, 1300 carried 1000 bytes, in 1 s; memory less by 6930 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 7462 KB
+## sum06 1300
+1300 asked, 1300 made, 1300 carried 1000 bytes, in 1 s; memory less by 6798 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 7330 KB
+## integ 1300
+1300 asked, 1300 made, 1300 carried 1000 bytes, in 1 s; memory less by 6930 KB
+ 0 s after: 1 MB whole, 50 of 50 connections; memory less by 7528 KB

@@ -20,14 +20,26 @@ The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 | 2c | AT-M02, needs 2b | done on the fork 2026-12-23, not submitted, [same state](#at-m05-and-at-m02-state-2026-12-23) |
 | 2d | AT-M14, AT-M03 | done on the fork 2026-12-23, not submitted, [state](#at-m14-at-m03-at-m18-and-at-m20-state-2026-12-23) |
 | 2d | AT-M18, brought forward; AT-M20, found with AT-M14 | done on the fork 2026-12-23, not submitted, same state |
-| 2e | AT-M06 | next; depends on none of these |
-| 3 | AT-M15, AT-M17 | stack, open, by static analysis: interfaces and address lists read without a lock; the order of addresses in a routing message |
-| 3 | AT-M19 | headers, open, reproduced: `<net/if.h>` does not compile alone |
-| 3 | AT-T03, AT-T05, AT-T08, AT-T09 | tests, open, low |
-| 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
-| 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
-| 5 | AT-E01 | endianness audit of the network byte-order paths, required by AGENTS.md: open, not started |
-| - | AT-P01, AT-P04 | investigations |
+| 2e | AT-M06 | done on the fork 2026-12-23, not submitted, [state](#at-m06-state-2026-12-23) |
+| 2f | [Integrated qualification](#integrated-qualification-plan) | Q1 done on hosted x86_64, one CPU and SMP, 2026-12-23: every failure left is in the inventory. **Open:** m68k, big-endian, a real Rust program |
+
+**Order proposed after the diagnosis of 2026-12-23, for the owner's decision.** Nothing of it is started.
+
+| | Item | Why there |
+|---|---|---|
+| 3a | AT-M25, the guard in `getifaddrs()` | small, tried, and AT-M02 cannot be submitted before it |
+| 3b | AT-P01, no template for each connection | largest consumer in every exhaustion measured; local; decides nothing about the pool |
+| 3c | AT-M28, reassembly that stops for all; AT-M29, options of an announcement | reachable from the network, small, independent |
+| 3d | AT-M22 with AT-M27, then AT-M23, AT-M24 | state by interface first; the rest stands on it |
+| 3e | AT-M21, next free number with a generation | rare, small, prototype ready |
+| 4 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open.** Before it: the same measures on m68k |
+| 5 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30; AT-T03, T05, T08, T09 | open, lower |
+| 6 | AT-E01, with AT-M26 | endianness audit, required by AGENTS.md: open, not started |
+| - | AT-P04 | investigation |
+
+**How AT-P01, P02 and P03 hang together.** P01's templates are what fills the mbufs; P02's fixed division is why nothing
+gives way; P03's buffers are what turned the pool into clusters. So no correction of one that settles a division of the
+pool: a larger default, or a special case for TIME_WAIT, would only move the point.
 
 **For AT-P02/P03, do not duplicate what exists:** #2731 bounds the reassembly queues
 (`nmbclusters / 16`) and drains the protocols on a cluster shortage; #2717 keeps the interfaces'
@@ -54,6 +66,50 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 | AT-M04 | Scatter/gather caller-vector preservation: the Matter wrapper copies `iovec` arrays because `sendmsg()` / `recvmsg()` advance them in-place; static comparison confirms this divergence is present in the 2009 AROSTCP import and absent at the public API boundary in Net/2. See [AT-M04 historical diagnosis](#at-m04-historical-diagnosis-and-design). Verify advertised native/POSIX compatibility contracts and reproduce before selecting a fix; audit adjacent vectored APIs without expanding scope automatically. | Caller vector bases/lengths preserved where required, correct byte counts and receive metadata, multiple/zero-length vectors, partial transfers, nonblocking errors, IPv4/IPv6 and existing regressions. |
 | AT-M05 | BSD routing sysctl interface dump (`NET_RT_IFLIST` or the documented compatible AROS contract): recorded as absent; implement as a planned compatibility feature, independently of the public getifaddrs API's choice of backend. Preserve native ioctl access. | Reconcile existing upstream functionality and define the BSD-compatible public MIB/message layout; test size negotiation, variable-length routing records, interface identity, aliases, address flags/scopes, snapshot changes, malformed requests and memory/error handling. Coordinate with AT-M01/M02; do not duplicate enumeration. |
 
+
+### AT-M06: state, 2026-12-23
+
+`claude/at-m06-ioctl`, `6ba58f9a97`, on upstream `aae1127b75`, alone. [Design](at-m06-design.md),
+[evidence](evidence/2026-12-23-at-m06/README.md). With the others: `claude/arostcp-m03-to-m20`, `04f3edfdc5`.
+
+- **`ioctl()` and `IoctlSocket()` are one body**, so results and errors are the same. `FIONBIO` with its NULL
+  query and `FIONREAD` as before.
+- **Accepted when** the two agree for every request about an interface, errors included; the usual loop for
+  `SIOCGIFCONF` ends; what is an `int` for programs writes an `int`; tasks without a base are served.
+  `cunit-net-ioctl` 5 of 5, 0 of 5 on the reference stack.
+- **libwebsockets' own `getifaddrs()`**, unchanged but for a limit on its allocator, lists the interfaces;
+  before, it asked for memory without end. The port's map of `ioctl` to `IoctlSocket` can go when the
+  stack it runs on has this; nothing was changed there.
+- **Suite**, whole, 2026-12-23. With AT-M06 (`04f3edfdc5`): one CPU 78 PASS, 3 PARTIAL, 4 FAIL of 85 programs, the four known;
+  SMP 79, 3, 3. Integrated with the send path (`claude/arostcp-integration`, `8e18e78978`): one CPU 86, 3, 1 of 90; SMP 85, 3, 2. The four known
+  failures are gone. What is left is `tcpinfo` and, on SMP, `timers`: the [pool](pool-study.md) and AT-T03, both on the reference
+  as well. **No regression found.**
+- **Functional acceptance** was conditioned on this suite: it is for the owner to give.
+
+### Two questions of design, 2026-12-23
+
+Asked by the owner before AT-M06. Evaluated by experiment, registered, **not implemented**.
+
+| Question | Conclusion | To correct | Accepted limitation |
+|---|---|---|---|
+| AT-M14: does a 16-bit index identify an interface? | [Yes until it wraps](address-inventory.md#the-index-as-an-identity-what-16-bits-guarantee), then not even live ones differ | AT-M21: next free index, never 0 nor in use, **and** a private generation for the filter hooks, the one holder that outlives its interface; both tried as prototypes | a number kept by a program has no generation, here as in the BSDs |
+| AT-M02: do `getifaddrs()` and `freeifaddrs()` always match? | [Not always](at-m02-design.md#one-provider-for-the-pair): the order of the link can mix two providers | AT-M25: a guard inside our `getifaddrs()`, which refuses when the program's `freeifaddrs()` is not ours. The header stays as it is | it refuses, it does not repair: the program has to be linked right |
+
+### Integrated qualification: plan
+
+One qualification of the sum of the items, not one for each. Q1 has run, 2026-12-23; **Q2 to Q5 have not.**
+
+| Part | What | Needs | Done when |
+|---|---|---|---|
+| Q1, SMP: **run**; reloads under load on SMP not | whole suite and the probes of each item with their controls, 4 CPUs, several rounds; reloads under load | exists: the SMP layer and `run-suite.sh` | no failure that is not in the inventory; each control still fails |
+| Q2, m68k | the stack, `libnet.a`, the tests of AT-M01 to M06, M14, M18, M20 run, not only compiled; 1 MB pool | **missing: an m68k guest with a network.** No emulator is installed here; choosing one and its image is the first step, with the SDK's rules | the same tests pass; memory at rest and code size noted |
+| Q3, big-endian | byte vectors for what goes over the wire and for native structures (ports, indices, zones, messages of `NET_RT_IFLIST`), little-endian as control | m68k is big-endian and 32-bit: Q2's guest serves both. With AT-E01 | vectors equal; results for LE and BE recorded apart |
+| Q4, Rust | a real program: `std`'s own list, one that calls ours, both in one program with `-lnet` first and last; then LTO | **missing: a Rust toolchain for AROS here.** The patch in the tree is for 1.98.1 | the right pair each time; the list freed |
+| Q5, consumers | libwebsockets without its map of `ioctl`; Matter's enumeration; libssh, which declares `if_nametoindex()` | authorization to work in those repositories | as before or better, workarounds removed one by one |
+
+**Order:** Q2 with Q3 next, as they have waited longest. Q4 before AT-M02 and AT-M25 are
+submitted. The sum for Q1 includes
+`claude/arostcp-send-iovec`, with the corrections of what used to fail.
 
 ### AT-M14, AT-M03, AT-M18 and AT-M20: state, 2026-12-23
 
@@ -125,7 +181,7 @@ Registered with the owner's authorization after W1 of [aros-websockets](https://
 | ID | Classification | Finding | Scope and acceptance |
 |---|---|---|---|
 | AT-M06 | Deficiency of the existing infrastructure, reproduced | Portable `ioctl()` on a socket cannot list interfaces. posixc dispatches the request to the stack's descriptor hook, and `fdh_sock_ioctl()` (`bsdsocket/api/amiga_fdhooks.c`) handles only `FIONBIO` and `FIONREAD`; every other request returns `EINVAL`. `IoctlSocket()` on the same socket answers `SIOCGIFCONF` correctly. Consumers that take `EINVAL` for "buffer too small", as libwebsockets does, grow the buffer until memory runs out | Interface requests give the same results through `ioctl()` and `IoctlSocket()`, including errors, or an explicit decision to support a subset and return an error that callers do not mistake for a short buffer. Existing `FIONBIO` and `FIONREAD` behavior, including the `NULL` query, unchanged |
-| AT-P01 | Investigation and optimization opportunity. **Not a leak, and not a demonstrated defect** | A closed loopback connection keeps about 5 KB of system memory, counting both ends, while in TIME_WAIT (2 × MSL, 60 s). Eight cycles of 50 connections held about 2.1 MB; nearly all of it returned after 60 s. A program using only bsdsocket calls shows the same. 184 to 250 KB remained afterwards, not explained yet | Find what is held (protocol control blocks, socket buffers, mbufs) and whether buffers can be released on entering TIME_WAIT, as BSD descendants do. TIME_WAIT itself and its duration are correct protocol behavior and stay. Measure on m68k, where it weighs most. Repeat the bursts to see whether the remainder is a fixed pool |
+| AT-P01 | Investigation and optimization opportunity. **Not a leak, and not a demonstrated defect**. [Diagnosed 2026-12-23](pool-study.md): one mbuf for each PCB in TIME_WAIT, unneeded as information; two alternatives, open | A closed loopback connection keeps about 5 KB of system memory, counting both ends, while in TIME_WAIT (2 × MSL, 60 s). Eight cycles of 50 connections held about 2.1 MB; nearly all of it returned after 60 s. A program using only bsdsocket calls shows the same. 184 to 250 KB remained afterwards, not explained yet | Find what is held (protocol control blocks, socket buffers, mbufs) and whether buffers can be released on entering TIME_WAIT, as BSD descendants do. TIME_WAIT itself and its duration are correct protocol behavior and stay. Measure on m68k, where it weighs most. Repeat the bursts to see whether the remainder is a fixed pool |
 
 **AT-M06 and AT-M02.** They are related but neither replaces the other. AT-M02 adds the public `getifaddrs()`, which can read the inventory inside the stack and does not need `ioctl()`. AT-M06 concerns existing portable code that calls `ioctl(SIOCGIFCONF)` directly, which AT-M02 would not fix. A portable `getifaddrs()` built over `ioctl()`, as the one in libwebsockets, works only with AT-M06. Both should answer from the canonical inventory of AT-M01, so design them together. The current workaround maps `ioctl` to `IoctlSocket` in the port.
 
@@ -155,6 +211,8 @@ Measured on hosted x86_64 with AROS `d02e9b6ff6`; sources read at the same revis
 - **Acceptance.** Under forced exhaustion, at every allocation of a write: a stream socket reports exactly the bytes accepted, or an error only when none was; no byte lost or duplicated, compared by content. A nonblocking socket reports "would block" and becomes writable when memory returns; a blocking one waits, and can be interrupted. Atomic protocols keep all-or-nothing. Also `sendmsg()`, `MSG_OOB`, `MSG_EOF` and the descriptor hook. Coordinate with AT-M04, which touches the same code.
 
 #### AT-P02: the mbuf pool
+
+[Study of 2026-12-23](pool-study.md): cause of the stalls, where the design comes from, options. Architecture open.
 
 - **Mechanism.** All connections and the interfaces' receive buffers share one pool, `mbconf.maxmem`: 4 MB by default, 1 MB on m68k (`kern/uipc_mbuf.c`). A TCP socket may hold 128 KB to send and as much received (16 KB on m68k). `sbreserve()` only checks a limit and reserves nothing, so a few dozen stalled connections can take everything. Nothing keeps a share for the others or for acknowledgements, and no writer waits for memory: a socket with room in its buffer still counts as writable, so an event loop spins.
 - **Evidence.** With 80 slow clients over TLS and `ENOBUFS` already tolerated: 54 complete, 7 cut, 19 stalled for 60 s. With at most 16 KB for each connection: all of 1080 complete ([slow readers](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/AI_context/research/w2-evidence/slow-readers.txt)).

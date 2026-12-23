@@ -1,0 +1,51 @@
+## vc3-changed
+INVALID    guest: inputs changed while it ran (sums-before.txt, sums-after.txt)
+PASS       validcheck: load 10, after 1; returned 0
+PASS       cunit-net-dnsid: 3 tests run, 0 failed, returned 0
+RUN INVALID
+## vc3-child
+PASS       validcheck: load 10, after 1; returned 0
+PASS       cunit-net-dnsid: 3 tests run, 0 failed, returned 0
+RUN PASS
+## vc3-error
+FAIL       validcheck: load 10, after 1; returned 5
+RUN FAIL
+## vc3-good
+PASS       validcheck: load 10, after 1; returned 0
+PASS       cunit-net-dnsid: 3 tests run, 0 failed, returned 0
+RUN PASS
+## vc3-hang
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED validcheck: did not return; phase after did not end; did not reach its end
+RUN UNFINISHED
+## vc3-missing
+INVALID    guest: not started, missing: ~/aros-mdns/.work/validcheck-vc3/nosuchprogram
+RUN INVALID
+## vc3-need
+INVALID    validcheck: needs eth9, which was not there; did not reach its end; returned 20
+RUN INVALID
+## vc3-nochild
+PASS       validcheck: load 10, after 1; returned 0
+INVALID    cunit-net-dnsid: was to be started by a probe, and was not
+RUN INVALID
+## vc3-overwrite
+INVALID    guest: wrote over what is tested: ./C/validcheck-other
+PASS       validcheck: load 10, after 1; returned 0
+INVALID    validcheck-other: declared no work (work.h); returned 0
+RUN INVALID
+## vc3-phase
+INVALID    validcheck: phase after did not end; did not reach its end; returned 0
+RUN INVALID
+## vc3-short
+INVALID    validcheck: phase load: 7 of 10 operations; returned 0
+RUN INVALID
+## vc3-silent
+INVALID    validcheck: declared no work (work.h); returned 0
+RUN INVALID
+## vc3-smpgood
+PASS       validcheck: load 10, after 1; returned 0
+PASS       cunit-net-dnsid: 3 tests run, 0 failed, returned 0
+RUN PASS
+## vc3-smpshort
+INVALID    validcheck: phase load: 7 of 10 operations; returned 0
+RUN INVALID

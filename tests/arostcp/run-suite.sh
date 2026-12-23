@@ -2,6 +2,7 @@
 # run-suite.sh NAME STACK [SHARDS] [TIMEOUT_S] - every built cunit-net test,
 # split over parallel guests, each with two private taps. Tests that stop or
 # reconfigure the stack or step the clock are together in the last one.
+[ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 here=$(cd "$(dirname "$0")" && pwd); W=$here/../../.work
 name=$1; stack=$2; n=${3:-5}; t=${4:-500}
 special='cunit-net-(mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|addrsig|ifgone)'

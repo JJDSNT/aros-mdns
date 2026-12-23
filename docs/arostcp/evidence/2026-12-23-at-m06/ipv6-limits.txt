@@ -1,0 +1,331 @@
+######## ny-ref
+## manifest
+run_id=d905891f-9526-4f44-af01-7d06501c9e0f
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=54928892f624a1bbdf8d709656053c8b3b3cb8b86334360b17d35890d9e9eb10
+## verdict
+PASS       fionread: requests 4; returned 0
+PASS       t: advertisements 2; returned 0
+PASS       r: seconds 20; returned 0
+PASS       f: whole-before 1, orphans-60 60, orphans-65 65, recovery 2; returned 0
+RUN PASS
+## r
+
+WORK need eth0 1
+
+WORK need eth1 (GUEST_NET=2) 1
+without eth1 0, index 0; with it 0
+
+WORK need the packet hook 1
+
+WORK need eth1 added again 1
+
+WORK plan seconds 20
+after 5 s: 2 Router Solicitations, 0 Advertisements
+after 10 s: 2 Router Solicitations, 0 Advertisements
+after 15 s: 2 Router Solicitations, 0 Advertisements
+after 20 s: 3 Router Solicitations, 0 Advertisements
+
+WORK done seconds 20
+
+WORK end
+## f
+
+WORK plan whole-before 1
+20000 bytes to ::1: 20000
+
+WORK done whole-before 1
+
+WORK plan orphans-60 60
+
+WORK plan orphans-65 65
+
+WORK plan recovery 2+
+60 orphans, 5 for each datagram: 
+WORK done orphans-60 60
+at once 20000
+5 s later 20000
+10 s later 20000
+15 s later 20000
+20 s later 20000
+25 s later 20000
+30 s later 20000
+35 s later 20000
+40 s later 20000
+45 s later 20000
+then 20 of 20
+65 orphans, 5 for each datagram: 
+WORK done orphans-65 65
+at once -1
+5 s later -1
+10 s later -1
+15 s later -1
+20 s later -1
+25 s later 20000
+30 s later 20000
+35 s later 20000
+40 s later 20000
+45 s later 20000
+then 20 of 20
+
+WORK done recovery 2
+
+WORK end
+
+######## nt2-ref
+## manifest
+run_id=6762936e-26b6-43e3-b5b2-1c3c363862cc
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=35c3484eae917a79
+also=
+date=2026-12-23T22:07:39Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.92 1.03 1.16
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=4733660f1a65154e71a1219e9771e77fad48f825eaa614b2d3644512a4602ff4
+## verdict
+PASS       ifindex: in-one 1, one-each 20, other-interface 1; returned 0
+RUN PASS
+## ifindex
+
+WORK need eth0 1
+
+WORK need eth1 (GUEST_NET=2) 1
+
+WORK plan in-one 1
+eth1: one RA with 20 prefixes, sent 1: addresses in 1
+
+WORK done in-one 1
+
+WORK plan one-each 20
+eth1: 20 RAs with a prefix each: addresses in 15
+
+WORK done one-each 20
+
+WORK plan other-interface 1
+eth0, after that, one RA with a prefix, sent 1: addresses in 0
+
+WORK done other-interface 1
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## wr-ref
+## manifest
+run_id=f0d9f88a-8ff0-44c9-bad1-034706b2c8e7
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=1
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=
+host_command=ra-send.py aros0
+date=2026-12-23T22:13:39Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.89 0.96 1.09
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=145840ddd3deaa1a8ba51ebcb5830f8dccb0a1c8e025650fc878c7c4aeebf00e
+## verdict
+PASS       ifindex: one-announcement-taken 2; returned 0
+RUN PASS
+## ifindex
+
+WORK need eth0 1
+
+WORK plan one-announcement-taken 1+
+from the wire, 3 prefixes in one RA: addresses in 3
+from the wire, 20 prefixes in one RA: addresses in 4
+
+WORK done one-announcement-taken 2
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## ny-integ
+## manifest
+run_id=33a01558-7b96-4ced-9fad-b2a71736f220
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=3f5db5f874c04f251044c2263f71cee97237c4adca42c9eaad7f3802f01115b6
+## verdict
+PASS       fionread: requests 4; returned 0
+PASS       t: advertisements 2; returned 0
+PASS       r: seconds 20; returned 0
+PASS       f: whole-before 1, orphans-60 60, orphans-65 65, recovery 2; returned 0
+RUN PASS
+## r
+
+WORK need eth0 1
+
+WORK need eth1 (GUEST_NET=2) 1
+without eth1 0, index 0; with it 0
+
+WORK need the packet hook 1
+
+WORK need eth1 added again 1
+
+WORK plan seconds 20
+after 5 s: 1 Router Solicitations, 0 Advertisements
+after 10 s: 2 Router Solicitations, 0 Advertisements
+after 15 s: 2 Router Solicitations, 0 Advertisements
+after 20 s: 2 Router Solicitations, 0 Advertisements
+
+WORK done seconds 20
+
+WORK end
+## f
+
+WORK plan whole-before 1
+20000 bytes to ::1: 20000
+
+WORK done whole-before 1
+
+WORK plan orphans-60 60
+
+WORK plan orphans-65 65
+
+WORK plan recovery 2+
+60 orphans, 5 for each datagram: 
+WORK done orphans-60 60
+at once 20000
+5 s later 20000
+10 s later 20000
+15 s later 20000
+20 s later 20000
+25 s later 20000
+30 s later 20000
+35 s later 20000
+40 s later 20000
+45 s later 20000
+then 20 of 20
+65 orphans, 5 for each datagram: 
+WORK done orphans-65 65
+at once -1
+5 s later -1
+10 s later -1
+15 s later -1
+20 s later -1
+25 s later 20000
+30 s later 20000
+35 s later 20000
+40 s later 20000
+45 s later 20000
+then 20 of 20
+
+WORK done recovery 2
+
+WORK end
+
+######## nt2-integ
+## manifest
+run_id=99bf0cca-cddf-46fd-8ba5-fc76206b2241
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=35c3484eae917a79
+also=
+date=2026-12-23T22:07:39Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=1.00 1.05 1.17
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=b37f1a5f4029983730716edb92071483fed7d17d01ce48e4a313a3cbcb10adbc
+## verdict
+PASS       ifindex: in-one 1, one-each 20, other-interface 1; returned 0
+RUN PASS
+## ifindex
+
+WORK need eth0 1
+
+WORK need eth1 (GUEST_NET=2) 1
+
+WORK plan in-one 1
+eth1: one RA with 20 prefixes, sent 1: addresses in 1
+
+WORK done in-one 1
+
+WORK plan one-each 20
+eth1: 20 RAs with a prefix each: addresses in 15
+
+WORK done one-each 20
+
+WORK plan other-interface 1
+eth0, after that, one RA with a prefix, sent 1: addresses in 0
+
+WORK done other-interface 1
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## wr-integ
+## manifest
+run_id=24d4b2d3-58f3-49c0-8531-551dac2c1c8d
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=1
+smp=no net_cpus= test_cpus=
+scripts=4932581e35ab1bdb
+also=
+host_command=ra-send.py aros0
+date=2026-12-23T22:13:40Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.89 0.96 1.09
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=3955a81c343c1088e1f708df2150b5c7abc49a7a871591b7ef12dbacd9d588b7
+## verdict
+PASS       ifindex: one-announcement-taken 2; returned 0
+RUN PASS
+## ifindex
+
+WORK need eth0 1
+
+WORK plan one-announcement-taken 1+
+from the wire, 3 prefixes in one RA: addresses in 3
+from the wire, 20 prefixes in one RA: addresses in 4
+
+WORK done one-announcement-taken 2
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+

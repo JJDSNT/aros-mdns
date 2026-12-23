@@ -8,6 +8,7 @@
 # come back from a reload has to show. JOBS guests at a time (default 8).
 # Without TEST: all but FIRST, and those that need no address or stop, load
 # or reconfigure the stack themselves.
+[ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 here=$(cd "$(dirname "$0")" && pwd); W=$here/../../.work
 name=$1; stack=$2; first=$3; shift 3
 no="$first|cunit-net-(skip|mod.*|adminmod|demand|netconfig|clockstep|packetmod|resolvermod|config|sendmem|ifupdown)"

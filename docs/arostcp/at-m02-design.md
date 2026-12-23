@@ -121,3 +121,77 @@ weak: `getifaddrs()`, `freeifaddrs()` and, with AT-M03, `if_nametoindex()`, `if_
   a correction in `libnet.a` reaches a program when it is linked again.
 - **Not tried:** a real Rust link (simulated in C), LTO, linkers other than GNU ld.
 
+## One provider for the pair
+
+Question of the owner, 2026-12-23. An evaluation; **nothing of it is implemented**. AT-M25.
+
+**The risk is real, not only a program that defines half.** The two names are resolved apart. Tried
+with another provider whose two functions are in two objects of an archive, and a program that uses both:
+
+| Link order | `getifaddrs()` | `freeifaddrs()` | |
+|---|---|---|---|
+| the other's archive first | the other's | the other's | right |
+| `libnet.a` first | **ours** | **the other's** | run: a function that frees each entry gets our single block |
+
+With Rust's `freeifaddrs()`, which calls `free()` for each entry, the second is a `free()` of addresses
+inside a block: memory corrupted. A provider with both in **one** object is safe in any order:
+libwebsockets has one file. Rust's std has them in one module; whether its compiled objects keep
+them together was **not tried**, there is no toolchain here.
+
+**Correction of the first evaluation, same day.** It recommended binding both names to ours in the header
+(E below). Compared further, that breaks a case that works today, and is **no longer recommended**.
+
+**Alternatives**
+
+| | | |
+|---|---|---|
+| A. Document it | the link above stays wrong, in silence | not enough alone |
+| B. Strong names | duplicate definition with Rust and libwebsockets when `-lnet` is first | no: the coexistence is lost |
+| C. Recognize our list in `freeifaddrs()` | the other's function is the one that runs, not ours | no |
+| D. One allocation for each entry, as Rust's | right for that provider by chance of its layout, not for one that frees names and addresses too, as libwebsockets' | no |
+| E. The header binds both names to our own symbols (`__asm__` labels) | changes the contract of the header, and splits a program into those who include it and those who do not | no |
+| F. **A guard inside our `getifaddrs()`:** if the program's `freeifaddrs()` is not ours, it fails with `ENOTSUP` and an empty list | no list of ours ever reaches another's `free()`. Header, symbols and layout as they are | **recommended** |
+
+**Compared**, each built and run on hosted x86_64; "other" is a stand-in for another library's pair:
+
+| Case | Today | E, header | F, guard |
+|---|---|---|---|
+| C, the other's two functions in two objects, `-lnet` first | **ours freed by the other** | right | refused |
+| The same in C++ | **ours freed by the other** | right | refused |
+| The same with LTO in the program | **ours freed by the other** | right | refused |
+| C with our header gives its list to code without it, whose library has a pair in one object (Rust's way) | right, all the other's | **ours freed by the other** | right, all the other's |
+| Program that defines only `freeifaddrs()` | **ours freed by the other** | does not link | refused |
+| Foreign function interface or C without our header, no other pair | ours | ours | ours |
+| configure's test, `char getifaddrs();` | links | links | links |
+
+- **C and C++:** F needs nothing from them; the names in the object files stay the conventional ones.
+- **Rust and other languages** declare `getifaddrs` themselves and never see our header. With E a list that crosses
+  between C and Rust is made by one library and freed by the other; with F both follow the same symbol.
+- **Conventional POSIX-like symbols:** `getifaddrs` is not POSIX but every system gives it by that name. E
+  makes the address of the function, and what a debugger or `nm` shows, depend on the header. F does not.
+- **The opposite mix,** another's `getifaddrs()` and our `freeifaddrs()`, cannot corrupt: ours is `free()` of the
+  first entry. It is right for one block, and loses the rest (a leak) for one allocation for each entry.
+- **F's cost:** one comparison for each call. How: `freeifaddrs` a weak alias of a private `__net_freeifaddrs`, and
+  `getifaddrs()` compares the two addresses. The same for `if_nameindex()`/`if_freenameindex()`.
+- **F refuses, it does not repair:** the program gets an error where it would have had its memory corrupted. Whoever links
+  puts the other library first, or defines both.
+
+**Not tried:** a real Rust program or LTO of the Rust side, clang, another linker, LTO of `libnet.a`
+itself. F compiles for m68k with the symbols expected (`W freeifaddrs`, `T __net_freeifaddrs`); not run there.
+
+**State:** prototype outside the tree. No change to the public contract, nor to the branch of AT-M02, was made.
+If accepted, F is a change to one file of `libnet.a`, before AT-M02 (PR E) is submitted.
+[Raw output](evidence/2026-12-23-at-m06/pairs.txt).
+
+**Who owns and frees the memory, with the guard**, 200 lists made and freed in each case, and one freed by another task
+(`ifaown`, [output](evidence/2026-12-23-at-m06/ownership.txt)):
+
+| Program | Without the guard | With it |
+|---|---|---|
+| ours, both | nothing lost | the same |
+| its own `getifaddrs()`, our `freeifaddrs()` | runs | the same |
+| its own pair | runs | the same: ours is not reached |
+| its own `freeifaddrs()` only | gets our list; that function decides what becomes of it | refused every time, `ENOTSUP`, NULL, nothing allocated |
+
+`if_nameindex()` and `if_nametoindex()` work in all of them: they use the private function and `free()`. The guard brings no new owner and
+no new way to free. **For the owner to decide**; open besides: real Rust, LTO of `libnet.a`.

@@ -6,6 +6,8 @@
   SKIP        finished; nothing was tested
   FAIL        finished; a test failed, or the program returned an error
   UNFINISHED  crashed, hung or never started: no result of this run
+  INVALID     the conditions of its run were not met (valid.py, verdict.txt):
+              no result, whatever the program printed; its tests are not counted
 
 FAIL goes before any skip, in whatever order they came; the skips of a failed
 test are listed and counted all the same. A skip is a line "SKIP <test>:
@@ -155,15 +157,22 @@ def main(name, expected=None):
         out = os.path.join(d, 'upper', 'out')
         m = re.search(r'^run_id=(\S+)', read(os.path.join(d, 'manifest.txt')) or '', re.M)
         run_id = m[1] if m else None
-        if not run_id or (read(os.path.join(out, 'done.log')) or '').strip() != f'done {run_id}':
+        void = (read(os.path.join(d, 'verdict.txt')) or '').endswith('RUN INVALID\n')
+        if void:
+            print('INVALID guest', os.path.basename(d))
+            guests.append(os.path.basename(d) + ' INVALID')
+        elif not run_id or (read(os.path.join(out, 'done.log')) or '').strip() != f'done {run_id}':
             print('UNFINISHED guest', os.path.basename(d))
-            guests.append(os.path.basename(d))
+            guests.append(os.path.basename(d) + ' UNFINISHED')
         script = read(os.path.join(d, 'inputs', 'S', 'run')) or ''
         for p in dict.fromkeys(re.findall(r'C:((?:cunit-net|skipcheck|fault)-\w+)', script)):
             rc = returned(read(os.path.join(out, p + '.rc')), run_id)
             r = program(read(os.path.join(out, p + '.txt')), rc, p.startswith('fault'))
             label = p + (' (one interface)' if d.endswith('-one') and p.startswith('cunit') else '')
-            if label in want:
+            if void:
+                r = program(None, None)
+                r['state'], r['note'] = 'INVALID', 'see verdict.txt of ' + os.path.basename(d)
+            elif label in want:
                 judge(r, want[label])
             print('\n'.join(show(label, r)))
             states[r['state']] += 1
@@ -172,12 +181,12 @@ def main(name, expected=None):
                          planned=r['run'] + len(r['whole']) + bool(r['stopped']), checks=len(r['checks']),
                          infailed=sum(c[0] in r['broke'] for c in r['checks']))
     print(f'\nPROGRAMS {sum(states.values())}: ' + ', '.join(
-        f'{states[s]} {s}' for s in ('PASS', 'PARTIAL', 'SKIP', 'FAIL', 'UNFINISHED') + (('EXPECTED', 'NOTREPRODUCED') if want else ())))
+        f'{states[s]} {s}' for s in ('PASS', 'PARTIAL', 'SKIP', 'FAIL', 'UNFINISHED') + (('INVALID',) if states['INVALID'] else ()) + (('EXPECTED', 'NOTREPRODUCED') if want else ())))
     print('TESTS {planned} planned: {run} run, {passed} passed, {failed} failed; skipped {whole} whole, {partly} partly, '
           '{checks} checks, {infailed} of them in failed tests; {stopped} stopped'.format(**{k: total[k] for k in (
               'planned', 'stopped', 'run', 'passed', 'failed', 'whole', 'partly', 'checks', 'infailed')}))
-    why = [f'{states[x]} programs {x}' for x in ('FAIL', 'UNFINISHED', 'NOTREPRODUCED') if states[x]]
-    why += [f'guest {g} UNFINISHED' for g in guests] + ([] if states else ['no program ran'])
+    why = [f'{states[x]} programs {x}' for x in ('FAIL', 'UNFINISHED', 'INVALID', 'NOTREPRODUCED') if states[x]]
+    why += [f'guest {g}' for g in guests] + ([] if states else ['no program ran'])
     if want and not states['EXPECTED']:
         why.append('no control failed')
     print(('CONTROL' if want else 'QUALIFICATION') + ': ' + ('NOT PASSED: ' + ', '.join(why) if why else 'passed'))

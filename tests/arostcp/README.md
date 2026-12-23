@@ -12,6 +12,10 @@ the SMP layer are only read. Follow `~/aros-sdk/WORKFLOW.md` for the tree and bu
 | `run-ab.sh NAME STACK BOOTS TEST` | control and STACK in turn under the same load, for what fails now and then |
 | `run-after.sh NAME STACK FIRST [TEST...]` | each test right after FIRST, in a guest of its own: what FIRST leaves, and what tests take for granted. After `cunit-net-mcastgone`: a reload of the configuration |
 | `summary.sh NAME [control.txt]` | the result of a run, read again at any time |
+| `build-probe.sh TREE OUT SOURCE.c...` | a probe of this directory, with a note of what it was built from |
+| `poolmatrix.sh NAME PART STACK...` | the mbuf pool under the same load on several stacks (AT-P01, AT-P02) |
+| `valid.py RUN` | whether a run's conditions were met; `run-guest.sh` calls it and leaves `verdict.txt` |
+| `validcheck.sh NAME TREE BIN`, `test_valid.py` | those checks, tested by themselves with positive and negative controls |
 | `skipcheck.sh NAME TREE`, `test_summary.py` | the skip convention and the summary, tested by themselves |
 
 `GUEST_NET=1` gives a guest eth0 on a tap in its own network namespace, `GUEST_NET=2` eth1 too.
@@ -23,11 +27,41 @@ starts the tests while addresses are still being probed. `SMP_LAYER`, `SMP_BOOT`
 `sit0 TUNNEL TDST=192.168.166.1 IP6=2001:db8:99::2 PREFIXLEN=64 GW6=2001:db8:99::1 UP`. It brings a
 default IPv6 route, which `cunit-net-addr6` does not allow for (AT-T09).
 
+## Conditions of a run
+
+`frozen.sh`: each script here runs itself again from `.work/scripts/ID`, a read-only copy of this directory
+named by its contents. An edit does not reach a run that is going on, and `scripts=ID` in the manifest says
+what ran; `origin.txt` beside the copy says of which commit.
+
+`run-guest.sh` checks before the start that everything is there, and after it calls `valid.py`. A run directory has:
+
+| File | |
+|---|---|
+| `manifest.txt` | run ID, pair, stack and tests with their commits and patches, scripts' ID, configuration, checksums of the inputs |
+| `sums-before.txt`, `sums-after.txt` | checksums of the inputs, the pair's bootstrap, libraries and stack, and the SMP layer; they must be equal |
+| `guest-wrote.txt` | files of the system that the guest changed; none may be of what is tested |
+| `upper/out/PROGRAM.start`, `.txt`, `.rc` | that it began, its output, that it returned, with the run's ID |
+| `verdict.txt` | the state of each program and of the run |
+
+A **probe** (any program that is not CUnit) includes `work.h` and prints what it needs (`WORK_NEED`), how many
+operations each phase is to do (`WORK_PLAN`, `WORK_ATLEAST`), how many it did (`WORK_DONE`), a program it ran and its
+return code (`WORK_CHILD`; name it in `ALSO` as well) and `WORK_END`. Without them its run is INVALID. Write
+in its head comment what it depends on and what its output shows. An operation that the stack refused is done if
+the refusal is what is measured, and not if it was needed to reach the state measured. `TEST` may be
+`ALIAS=PROGRAM:ARGUMENT`, to run one program more than once in a guest.
+
+Limits of a probe are not the stack's: `st_oneway()` of `socktest.h` uses `select()`, whose `fd_set` holds
+fewer descriptors than a program can have open after `SBTC_DTABLESIZE`. A probe that opened 600 wrote past it and
+hung (2026-12-23). It was the probe's fault, no defect of AROSTCP; `poolstat idle` does not use it.
+
+Runs before 2026-12-23 19:00 have no `verdict.txt`. `summary.sh` reads them as before.
+
 ## Result and acceptance
 
 `summary.sh` gives each program one state: **PASS** (every test ran whole), **PARTIAL** (some
 were skipped), **SKIP** (nothing tested), **FAIL**, or **UNFINISHED** (crashed, hung, never
-started). FAIL goes before any skip, whatever came first, and the skips of a failed test are
+started), or **INVALID** (the conditions of the run were not met: no result, its tests are not
+counted). FAIL goes before any skip, whatever came first, and the skips of a failed test are
 still counted. A test that began and did not end is `stopped`: named and planned, neither run nor
 passed. A return code counts only if it carries the ID of this very run.
 
@@ -116,3 +150,33 @@ the end, so that BUILD holds the plain stack.
 - `ifnamegone`, linked with `NETLIB`'s `libnet.a`: a removed interface asked by name and by index.
 - `lookrace` and `ifnamegone` include `cunit-net-ifgone.c` of the tree: `-I` its directory and link CUnit.
 - For the current tests `NETLIB` also needs `include/net/if.h` and `include/clib/miami_protos.h` (AT-M03).
+
+## The index of an interface, and ioctl() (AT-M21 to AT-M23, AT-M06)
+
+- `ifindex mtu N`, `GUEST_NET=2`: eth1 is recreated after N other interfaces, then gets a Router Advertisement
+  with an MTU and a retransmission time; prints whether either took effect. N of 15 or more leaves ND's table.
+- `ifindex rs`: the Router Solicitations of an interface that nobody answers. `ifindex tables`: whether the
+  prefixes of one link use up those of another. `ifindex frag`: IPv6 reassembly below and past its limit of
+  64 fragments, and how long until it works again.
+- `ifindex wire`, `GUEST_NET=1 HOST="ra-send.py aros0"`: announcements from the host's end of the tap. `HOST` runs a command of this
+  directory in the guest's network namespace; its output is `host.log`.
+- `ifindex wrap`, on a stack built with `fault/index-wrap.patch` (counter moved near 65535): what the last
+  numbers and the first after them do.
+- `ifindex reuse`: a filter hook that outlives its interface, and a new interface with the same number. With
+  `fault/index-next-free.patch` (next free of 8 numbers) it matches; with `fault/index-serial.patch` (that and a
+  generation in the hook) it must not.
+- `fionread`: the size that `FIONREAD` and `SIOCATMARK` write, by `IoctlSocket()` and by `ioctl()`.
+- `ifaown`: `getifaddrs()` and who frees what, alone or with `-DOWNGET`, `-DOWNFREE` or both and `-DOWNPAIR`, linked with
+  `libnet.a` as it is or with `fault/getifa-guard.patch` (AT-M25).
+- `ifindex` includes `cunit-net-ifgone.c`, as `lookrace` does.
+- `lwsifa`: libwebsockets' `lib/misc/getifaddrs.c`, not kept here, on this stack. Build it with
+  `-DLWS_HAVE_STRUCT_SOCKADDR_SA_LEN`, which its configuration finds, and stand-ins for `libwebsockets.h` and
+  `private-lib-core.h` that map `lws_malloc`, `lws_zalloc` and `lws_free`, with a limit of 1 MB and `largest`
+  set to the size asked for.
+
+## The mbuf pool (AT-P01, AT-P02)
+
+- `poolstat [SECONDS [STEP]]`: the pool's composition, the PCBs by state, and whether a connection and 1 MB go through.
+- `poolstat during C:PROGRAM`: the same, whenever it moves by much, while PROGRAM runs.
+- `poolstat idle N client|server|both`: N connections closed by one end first or by both; what stays, and for how long.
+- `afterclose N`: N connections one after another, then whether new ones work.

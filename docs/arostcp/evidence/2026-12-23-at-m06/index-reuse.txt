@@ -1,0 +1,92 @@
+######## iy-idx-free
+## manifest
+run_id=c7840fc7-c03c-44c6-89c4-3c2d2a64edad
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/idx-free
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=claude/arostcp-integration
+stack_patches=index-next-free.patch
+stack_note=recorded after the build
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=140a16a6cd165484d0dff27ad6d520542342840efc46c984fd5c7a97609fb50d
+## verdict
+PASS       ifindex: interfaces 8, number-given-again 1; returned 0
+RUN PASS
+## ifindex
+
+WORK plan interfaces 8
+
+WORK plan number-given-again 1+
+
+WORK need the hook on sit8 and traffic through it 1
+sit8 index 4, its hook called 5 times
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+sit9 index 8: sit8's old hook called 0 times
+sit9 index 4: sit8's old hook called 5 times  <- WRONG
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+
+WORK done interfaces 8
+
+WORK done number-given-again 1
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+
+######## iy-idx-serial
+## manifest
+run_id=220392ce-97dc-4fdc-aded-c0d56b59bbce
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/idx-serial
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=claude/arostcp-integration
+stack_patches=index-serial.patch
+stack_note=recorded after the build
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=828e6dd8342e91a8e33116f96e834a2168a390f8bc04a30d0d5d52b994c1d8bc
+## verdict
+PASS       ifindex: interfaces 8, number-given-again 1; returned 0
+RUN PASS
+## ifindex
+
+WORK plan interfaces 8
+
+WORK plan number-given-again 1+
+
+WORK need the hook on sit8 and traffic through it 1
+sit8 index 4, its hook called 5 times
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+sit9 index 8: sit8's old hook called 0 times
+sit9 index 4: sit8's old hook called 0 times
+sit9 index 5: sit8's old hook called 0 times
+sit9 index 6: sit8's old hook called 0 times
+sit9 index 7: sit8's old hook called 0 times
+
+WORK done interfaces 8
+
+WORK done number-given-again 1
+
+WORK end
+*** 'C:ifindex' returned with unfreed signal 0x10000
+

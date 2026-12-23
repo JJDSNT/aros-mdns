@@ -1,0 +1,77 @@
+######## ny-ref
+## manifest
+run_id=d905891f-9526-4f44-af01-7d06501c9e0f
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=the pair
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=54928892f624a1bbdf8d709656053c8b3b3cb8b86334360b17d35890d9e9eb10
+## verdict
+PASS       fionread: requests 4; returned 0
+PASS       t: advertisements 2; returned 0
+PASS       r: seconds 20; returned 0
+PASS       f: whole-before 1, orphans-60 60, orphans-65 65, recovery 2; returned 0
+RUN PASS
+## fionread
+
+WORK need a socket 1
+
+WORK plan requests 4
+IoctlSocket(FIONREAD)      result  0, value 0, the 4 bytes after it OVERWRITTEN
+IoctlSocket(SIOCATMARK)    result  0, value 0, the 4 bytes after it OVERWRITTEN
+ioctl(FIONREAD)            result  0, value 0, the 4 bytes after it kept
+ioctl(SIOCATMARK)          result -1, value 1515870810, the 4 bytes after it kept
+sizeof(long) 8
+
+WORK done requests 4
+
+WORK end
+
+######## ny-integ
+## manifest
+run_id=33a01558-7b96-4ced-9fad-b2a71736f220
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/integ
+guest_net=2
+smp=no net_cpus= test_cpus=
+scripts=6eec3bcf6dc2a7e4
+also=
+date=2026-12-23T22:04:46Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=0.65 1.05 1.18
+stack_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+stack_branch=
+stack_patches=
+stack_note=recorded after the build, not by build-stack.sh
+tests_origin=8e18e789781407cefc6d3d146c0572f4cf2f6b2f
+tests_note=recorded after the build
+bootstrap_rc=0
+inputs_sha256=3f5db5f874c04f251044c2263f71cee97237c4adca42c9eaad7f3802f01115b6
+## verdict
+PASS       fionread: requests 4; returned 0
+PASS       t: advertisements 2; returned 0
+PASS       r: seconds 20; returned 0
+PASS       f: whole-before 1, orphans-60 60, orphans-65 65, recovery 2; returned 0
+RUN PASS
+## fionread
+
+WORK need a socket 1
+
+WORK plan requests 4
+IoctlSocket(FIONREAD)      result  0, value 0, the 4 bytes after it OVERWRITTEN
+IoctlSocket(SIOCATMARK)    result  0, value 0, the 4 bytes after it OVERWRITTEN
+ioctl(FIONREAD)            result  0, value 0, the 4 bytes after it kept
+ioctl(SIOCATMARK)          result  0, value 0, the 4 bytes after it kept
+sizeof(long) 8
+
+WORK done requests 4
+
+WORK end
+

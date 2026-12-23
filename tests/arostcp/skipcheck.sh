@@ -4,9 +4,11 @@
 # before and after a skip, stopped halfway.
 # An existing run NAME is only read again.
 set -eu
+[ -n "${QUAL_SCRIPTS:-}" ] || exec "$(dirname "$0")/frozen.sh" "$0" "$@"
 here=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd); W=$here/../../.work
 i=0
 "$here/test_summary.py"
+"$here/test_valid.py"
 if [ ! -e "$W/runs/$1-0" ]; then
 for c in pass skip part fail failonly late crash; do
 	i=$((i + 1))

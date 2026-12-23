@@ -1,0 +1,114 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+index e87feff874..7017747f80 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+@@ -268,6 +268,8 @@ AROS_LH3(APTR, MiamiPFAddHook,
+     struct packet_filter_hook *pf = NULL;
+     struct ifnet *ifp;
+     int ifindex = 0;
++    ULONG serial = 0;
++    extern ULONG ifnet_serial(int index);   /* TEST ONLY */
+ 
+ #if defined(__AROS__)
+     D(bug("[AROSTCP.MIAMI] miami_api.c: MiamiPFAddHook()\n"));
+@@ -285,7 +287,7 @@ AROS_LH3(APTR, MiamiPFAddHook,
+         api_lock();
+         ifp = ifunit((char *)interface);
+         if(ifp)
+-            ifindex = ifp->if_index;
++            serial = ifnet_serial(ifindex = ifp->if_index);
+         api_unlock();
+     }
+     DPF(__log(LOG_DEBUG, "ifindex = %ld", (long)ifindex);)
+@@ -294,6 +296,7 @@ AROS_LH3(APTR, MiamiPFAddHook,
+         DPF(syslog(LOG_DEBUG, "Handle = 0x%p", pf);)
+         if(pf) {
+             pf->pfil_ifindex = ifindex;
++            pf->pfil_serial = serial;
+             pf->pfil_hook = hook;
+             pf->pfil_hooktype = GetTagData(MIAMITAG_HOOKTYPE, MIAMICPU_M68KREG, taglist);
+             /*
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 718fa50143..cfd8934910 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -150,6 +150,8 @@ int uban;
+ #endif
+ 
+ int if_index = 0;
++static ULONG if_serials[16], if_serial;     /* TEST ONLY */
++ULONG ifnet_serial(int index) { return if_serials[index]; }
+ struct ifaddr **ifnet_addrs;
+ 
+ /*
+@@ -165,13 +167,26 @@ struct ifnet *ifp;
+     char workbuf[12], *unitname;
+     register struct sockaddr_dl *sdl;
+     register struct ifaddr *ifa;
+-    static int if_indexlim = 8;
++    static int if_indexlim = 16;
+     register struct ifnet **p = &ifnet;
+ 
+     while(*p)
+         p = &((*p)->if_next);
+     *p = ifp;
+-    ifp->if_index = ++if_index;
++    {   /* TEST ONLY: the next free index, of 8 */
++        static int last;
++        struct ifnet *o;
++
++        do {
++            last = last % 8 + 1;
++            for(o = ifnet; o != NULL && (o == ifp || o->if_index != last); o = o->if_next)
++                ;
++        } while(o != NULL);
++        ifp->if_index = last;
++        if(last > if_index)
++            if_index = last;
++        if_serials[last] = ++if_serial;
++    }
+     if(ifnet_addrs == 0 || if_index >= if_indexlim) {
+         unsigned n = (if_indexlim <<= 1) * sizeof(ifa);
+         struct ifaddr **q = (struct ifaddr **)
+@@ -205,7 +220,7 @@ struct ifnet *ifp;
+     ifa = (struct ifaddr *)bsd_malloc(ifasize, M_IFADDR, M_WAITOK);
+     if(ifa == 0)
+         return;
+-    ifnet_addrs[if_index - 1] = ifa;
++    ifnet_addrs[ifp->if_index - 1] = ifa;
+     aligned_bzero((caddr_t)ifa, ifasize);
+     sdl = (struct sockaddr_dl *)(ifa + 1);
+     ifa->ifa_addr = (struct sockaddr *)sdl;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
+index 466ee839f4..7b07d7e685 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
+@@ -278,6 +278,7 @@ pfil_miami_remove(struct packet_filter_hook *pfh)
+  * The Miami hooks of the packet's interface, each with the packet's first
+  * mbuf, as they always were called. They cannot drop the packet.
+  */
++extern ULONG ifnet_serial(int index);   /* TEST ONLY */
+ static void
+ pfil_miami_run(struct mbuf *m, struct ifnet *ifp, unsigned char type)
+ {
+@@ -301,7 +302,7 @@ pfil_miami_run(struct mbuf *m, struct ifnet *ifp, unsigned char type)
+             pfh->pfil_link.mln_Succ;
+             pfh = (struct packet_filter_hook *)pfh->pfil_link.mln_Succ) {
+         DPF(kprintf("Checking handle 0x%p\n", pfh);)
+-        if(pfh->pfil_ifindex != ifp->if_index || (type == MIAMIPFBPT_IP6 && !pfh->pfil_ip6))
++        if(pfh->pfil_ifindex != ifp->if_index || pfh->pfil_serial != ifnet_serial(ifp->if_index) || (type == MIAMIPFBPT_IP6 && !pfh->pfil_ip6))
+             continue;
+         pfil_func = (APTR)pfh->pfil_hook->h_Entry;
+         DPF(kprintf("Executing packet filter routine: 0x%p\n", pfil_func);)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
+index 3ae9241002..321e6ba919 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
+@@ -171,6 +171,7 @@ struct packet_filter_hook {
+     struct MinNode pfil_link;
+     int pfil_ifindex;           /* its interface: not the pointer, which another
+                                    one may have after this one is removed */
++    ULONG pfil_serial;          /* TEST ONLY */
+     struct Hook *pfil_hook;
+     ULONG pfil_hooktype;
+     UBYTE pfil_ip6;             /* asked for IPv6 packets too (MIAMITAG_IPV6) */
