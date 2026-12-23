@@ -1,0 +1,30 @@
+# base: the programs that fail in the suite, by themselves, address ready (SETTLE=15)
+PASS       cunit-net-cmsg: 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-bindtodev6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+
+PROGRAMS 4: 4 PASS, 0 PARTIAL, 0 SKIP, 0 FAIL, 0 UNFINISHED
+TESTS 24 planned: 24 run, 24 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks, 0 of them in failed tests; 0 stopped
+QUALIFICATION: passed
+
+# pr1: the programs that fail in the suite, by themselves, address ready (SETTLE=15)
+PASS       cunit-net-cmsg: 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-bindtodev6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+
+PROGRAMS 4: 4 PASS, 0 PARTIAL, 0 SKIP, 0 FAIL, 0 UNFINISHED
+TESTS 24 planned: 24 run, 24 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks, 0 of them in failed tests; 0 stopped
+QUALIFICATION: passed
+
+# pr2: the programs that fail in the suite, by themselves, address ready (SETTLE=15)
+PASS       cunit-net-cmsg: 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-bindtodev6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+
+PROGRAMS 4: 4 PASS, 0 PARTIAL, 0 SKIP, 0 FAIL, 0 UNFINISHED
+TESTS 24 planned: 24 run, 24 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks, 0 of them in failed tests; 0 stopped
+QUALIFICATION: passed
+

@@ -17,7 +17,7 @@
 #           stack and the tests on those CPUs (else all are on CPU 0).
 set -eu
 repo=$(CDPATH= cd -P -- "$(dirname -- "$0")/../.." && pwd)
-W=$repo/.work; name=$1; t=$2; stack=$3; shift 3
+W=$repo/.work; bin=${BIN:-$W/bin}; name=$1; t=$2; stack=$3; shift 3
 pair=$(realpath -e "$HOME/aros-sdk/hosted-x86_64/current"); image=$pair/guest
 run=$W/runs/$name
 [ ! -e "$run" ] || { echo "$run exists" >&2; exit 2; }
@@ -44,7 +44,7 @@ fi
 	printf 'Execute SYS:%s/S/startnet\nWait %s\nCD SYS:out\n' "$N" "${SETTLE:-3}"
 	for p in "$@"; do
 		a=; case $p in *:*) a=" ${p#*:}"; p=${p%%:*};; esac
-		cp "$W/bin/$p" "$run/inputs/C/"
+		cp "$bin/$p" "$run/inputs/C/"
 		if [ -n "${TEST_CPUS:-}" ]; then echo "C:RunOn >SYS:out/$p.txt CPUS=$TEST_CPUS C:$p$a"
 		else echo "C:$p >SYS:out/$p.txt$a"; fi
 		echo "Echo \"rc \$RC $id\" >SYS:out/$p.rc"

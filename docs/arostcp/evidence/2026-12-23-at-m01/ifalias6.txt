@@ -1,0 +1,48 @@
+== m01-new: stack=aros-mdns/.work/stacks/m01 smp=no net_cpus= test_cpus= 
+cunit-net-ifalias, first run:
+  Test: an alias named: its own mask and broadcast ...passed
+  Test: the first address named, or none: the first's ...passed
+  Test: a mask or another interface's address: the first's ...passed
+  Test: SIOCGIFADDR: the first address ...passed
+  Test: a computed broadcast is the address's own ...
+     Tests        :        5         0         0         0
+cunit-net-ifalias6, first run:
+  Test: an alias named: its own prefix ...
+    2001:db8:77::1: /48, set as /48
+    2001:db8:77:1::1: /64, set as /64
+    2001:db8:77:2::1: /77, set as /77
+    2001:db8:77:3::1: /128, set as /128
+  Test: nothing or another address named: the first's ...passed
+  Test: one deleted: the others keep theirs ...passed
+  Test: many aliases, and link-local ones ...
+    43 addresses listed, 2 of them link-local
+     Tests        :        4         0         0         0
+cunit-net-iflist, first run:
+  Test: ObtainInterfaceList() lists the interfaces ...passed
+  Test: QueryInterfaceTagList(lo0): MTU, address, netmask ...passed
+  Test: lo0: SIOCSIFMTU within its bounds ...passed
+  Test: QueryInterfaceTagList(): what the ioctls say ...passed
+  Test: an unknown name: ENXIO ...passed
+     Tests        :        5         0         0         0
+== m01-ctl: stack=ref smp=no net_cpus= test_cpus= 
+cunit-net-ifalias6, first run:
+  Test: an alias named: its own prefix ...
+    2001:db8:77::1: /128, set as /48
+    2001:db8:77:1::1: /128, set as /64
+    2001:db8:77:2::1: /128, set as /77
+    2001:db8:77:3::1: /128, set as /128
+    1. testIFALIAS6_NAMED:cunit-net-ifalias6.c:131  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+  Test: nothing or another address named: the first's ...passed
+  Test: one deleted: the others keep theirs ...FAILED
+    1. testIFALIAS6_DELETED:cunit-net-ifalias6.c:162  - CU_ASSERT_EQUAL(prefix("lo0", &a),alias[i].plen)
+  Test: many aliases, and link-local ones ...
+    43 addresses listed, 2 of them link-local
+    1. testIFALIAS6_LIST:cunit-net-ifalias6.c:191  - CU_ASSERT_EQUAL(prefix(list[i].ifr_name, l),79 + l->s6_addr[15])
+     Tests        :        4         3         0         0
+
+# SMP, stack on CPU 1, test on CPU 2
+PASS       cunit-net-ifalias6: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+
+PROGRAMS 1: 1 PASS, 0 PARTIAL, 0 SKIP, 0 FAIL, 0 UNFINISHED
+TESTS 4 planned: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks, 0 of them in failed tests; 0 stopped
+QUALIFICATION: passed

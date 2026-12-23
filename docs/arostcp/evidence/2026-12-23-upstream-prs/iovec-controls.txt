@@ -1,0 +1,66 @@
+# run, failed, inactive, skipped tests. master = ref
+== pr2ctl-1: stack=ref smp=no net_cpus= test_cpus= 
+cunit-net-iovec, first run:
+  Test: UDP over IPv4 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: UDP over IPv6 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: TCP over IPv4 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: TCP over IPv6 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: partial transfers ...FAILED
+    1. testIOVEC_PARTIAL:cunit-net-iovec.c:188  - CU_ASSERT_EQUAL(changed,0)
+  Test: errors ...passed
+     Tests        :        6         5         0         0
+== pr2ctl-2: stack=ref smp=no net_cpus= test_cpus= 
+cunit-net-iovec, first run:
+  Test: UDP over IPv4 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: UDP over IPv6 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: TCP over IPv4 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: TCP over IPv6 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: partial transfers ...FAILED
+    1. testIOVEC_PARTIAL:cunit-net-iovec.c:188  - CU_ASSERT_EQUAL(changed,0)
+  Test: errors ...passed
+     Tests        :        6         5         0         0
+== pr2ctl-3: stack=ref smp=no net_cpus= test_cpus= 
+cunit-net-iovec, first run:
+  Test: UDP over IPv4 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: UDP over IPv6 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: TCP over IPv4 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: TCP over IPv6 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: partial transfers ...FAILED
+    1. testIOVEC_PARTIAL:cunit-net-iovec.c:188  - CU_ASSERT_EQUAL(changed,0)
+  Test: errors ...passed
+     Tests        :        6         5         0         0
+== pb2smp-new: stack=aros-mdns/.work/stacks/pr2 smp=aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=2 
+cunit-net-iovec, first run:
+  Test: UDP over IPv4 ...passed
+  Test: UDP over IPv6 ...passed
+  Test: TCP over IPv4 ...passed
+  Test: TCP over IPv6 ...passed
+  Test: partial transfers ...passed
+  Test: errors ...passed
+     Tests        :        6         0         0         0
+== pb2smp-ctl: stack=ref smp=aros-hostedsmp-runs-claude/layers/smp-m4 net_cpus=1 test_cpus=2 
+cunit-net-iovec, first run:
+  Test: UDP over IPv4 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: UDP over IPv6 ...FAILED
+    1. udp:cunit-net-iovec.c:110  - memcmp(&iov, &save, sizeof(iov)) == 0
+  Test: TCP over IPv4 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: TCP over IPv6 ...FAILED
+    1. exchange:cunit-net-iovec.c:80  - memcmp(x, "abcd", 4) == 0 && memcmp(y, "e", 1) == 0 && memcmp(z, "fghij", 6) == 0
+  Test: partial transfers ...FAILED
+    1. testIOVEC_PARTIAL:cunit-net-iovec.c:188  - CU_ASSERT_EQUAL(changed,0)
+  Test: errors ...passed
+     Tests        :        6         5         0         0

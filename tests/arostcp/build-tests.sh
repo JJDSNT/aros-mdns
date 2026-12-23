@@ -1,15 +1,16 @@
 #!/bin/sh
 # build-tests.sh AROS_TREE [TEST...] - CUnit and the tree's socket tests
-# (default: all), with the current hosted x86_64 pair, into .work/bin.
+# (default: all), with the current hosted x86_64 pair, into .work/bin
+# (or BIN=DIR, which run-guest.sh and run-suite.sh take as well).
 set -eu
 repo=$(CDPATH= cd -P -- "$(dirname -- "$0")/../.." && pwd)
 tree=$1; shift
-W=$repo/.work
+W=$repo/.work; bin=${BIN:-$W/bin}
 export CC="$HOME/aros-sdk/hosted-x86_64/current/bin/x86_64-aros-gcc"
 AR="$HOME/aros-sdk/hosted-x86_64/current/bin/x86_64-aros-ar"
 src=$W/src/cunit-3.5.5
 export INC="-I$src/CUnit"
-mkdir -p "$W/bin" "$W/src" "$W/cunit"
+mkdir -p "$bin" "$W/src" "$W/cunit"
 if [ ! -f "$W/cunit/libcunit.a" ]; then
 	[ -d "$src" ] || {
 		tar xf "$HOME/aros-sdk/ports-sources/cunit-3.5.5.tar.bz2" -C "$W/src"
@@ -24,7 +25,7 @@ if [ ! -f "$W/cunit/libcunit.a" ]; then
 fi
 cd "$tree/developer/debug/test/net/socket"
 [ $# -gt 0 ] || set -- $(ls cunit-net-*.c | sed 's/\.c$//')
-export W
+export W bin
 printf '%s\n' "$@" | xargs -P"$(nproc)" -I{} sh -c \
-	'$CC -O2 -Wall -Wno-unused-function $INC -o "$W/bin/$1" "$1.c" "$W/cunit/libcunit.a" -lposixc > "$W/bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
+	'$CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" "$W/cunit/libcunit.a" -lposixc > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
 echo "built $# tests"

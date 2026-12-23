@@ -7,14 +7,15 @@ Status: awaiting incremental recovery of existing roadmaps, patches, upstream PR
 ## Status and order (2026-12-23)
 
 The [defect inventory](defects.md) holds each defect with its cause, evidence and state.
-The owner authorized the implementation on 2026-12-23; upstream PRs still need consultation:
-the [PR plan](pr-plan.md) waits for it. Every next item is qualified with
+The owner authorized the implementation on 2026-12-23. Upstream PRs still need consultation; two
+are open: [#2896](https://github.com/aros-development-team/AROS/pull/2896) (tests say what they skip) and [#2897](https://github.com/aros-development-team/AROS/pull/2897) (AT-M04).
+The others wait: [PR plan](pr-plan.md). Every next item is qualified with
 [the tools here](../../tests/arostcp/README.md), `run-suite.sh` and `run-after.sh`.
 
 | Order | Item | State |
 |---|---|---|
-| 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`; not upstream |
-| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | next; still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
+| 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`. Upstream: AT-M04 open as [#2897](https://github.com/aros-development-team/AROS/pull/2897), the others not submitted |
+| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | AT-M01 started 2026-12-23, [state and dependencies](#at-m01-state-2026-12-23). The others are next, still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
 | 3 | AT-T03, AT-T05, AT-T08 | tests, open, low |
 | 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
 | 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
@@ -46,6 +47,35 @@ Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b
 | AT-M04 | Scatter/gather caller-vector preservation: the Matter wrapper copies `iovec` arrays because `sendmsg()` / `recvmsg()` advance them in-place; static comparison confirms this divergence is present in the 2009 AROSTCP import and absent at the public API boundary in Net/2. See [AT-M04 historical diagnosis](#at-m04-historical-diagnosis-and-design). Verify advertised native/POSIX compatibility contracts and reproduce before selecting a fix; audit adjacent vectored APIs without expanding scope automatically. | Caller vector bases/lengths preserved where required, correct byte counts and receive metadata, multiple/zero-length vectors, partial transfers, nonblocking errors, IPv4/IPv6 and existing regressions. |
 | AT-M05 | BSD routing sysctl interface dump (`NET_RT_IFLIST` or the documented compatible AROS contract): recorded as absent; implement as a planned compatibility feature, independently of the public getifaddrs API's choice of backend. Preserve native ioctl access. | Reconcile existing upstream functionality and define the BSD-compatible public MIB/message layout; test size negotiation, variable-length routing records, interface identity, aliases, address flags/scopes, snapshot changes, malformed requests and memory/error handling. Coordinate with AT-M01/M02; do not duplicate enumeration. |
 
+
+### AT-M01: state, 2026-12-23
+
+On the fork's `claude/arostcp-at-m01`, `8f72665697`, from upstream `aae1127b75`.
+
+- **Reproduced and corrected.** `SIOCGIFNETMASK_IN6` and `SIOCGIFDSTADDR_IN6` ignored the address
+  named and answered for the interface's first: four aliases of lo0 with /48, /64, /77 and /128 all
+  said /128. They answer for the address named; for the first when it is none of the interface's,
+  as IPv4 does here (KAME refuses it; `ifconfig` asks again with what the last request left).
+  `cunit-net-ifalias6`: 4 of 4 pass, 3 of 4 fail on upstream's stack
+  ([numbers](evidence/2026-12-23-at-m01/ifalias6.txt)), also with 40 aliases.
+- **Audited, no defect found:** `SIOCGIFAFLAG_IN6`, `SIOCGIFADDR_IN6`, and IPv4's mask, broadcast and
+  destination answer for the address named. `SIOCGLIFADDR` lists addresses only, and a buffer too
+  small is filled without a word, as `SIOCGIFCONF` does.
+- **Left for AT-M02, in the private `getifaddrs()`:** no masks and no flags for any address; fixed
+  buffers, 1024 bytes for `SIOCGIFCONF` and 32 IPv6 addresses, so the rest is lost in silence;
+  each IPv6 address probably twice (both requests list them; from the source, not run). Its three
+  callers read only `AF_LINK` entries. The inventory should be one walk inside the stack.
+- **Run:** hosted x86_64. The test also passes on SMP, stack and test on different CPUs. The
+  [suite](evidence/2026-12-23-at-m01/suite.txt) with upstream's tests has 4 program runs with a failure:
+  three are upstream's own ([why](evidence/2026-12-23-upstream-prs/README.md)); `nd6limits` right after
+  `mcastgone` fails 3 of 3 times on [both stacks](evidence/2026-12-23-at-m01/nd6limits.txt), another test
+  that PR 3 makes wait. m68k compiled, not run.
+- **Still to do here:** a test of the destination address of a point-to-point interface, corrected
+  and not run; the version and the control again before it is submitted.
+- **Depends on nothing** of PRs 1 to 5: its test uses lo0, so neither `ST_SKIP()` nor the waits for
+  an address. It shares the version lines of `version.h` with #2897, 4 and 5, so the revision is
+  bumped when it is submitted. AT-M12 changes address state over a reload, not these requests.
+- **AT-M02 depends on it** for the masks; AT-M03, AT-M05 and AT-M06 on the design of AT-M02.
 
 ### Findings from the WebSockets port (2026-12-23)
 
