@@ -92,7 +92,7 @@ What was seen in W2, by where it belongs:
 
 - **Genealogy.** Follow the [reference hierarchy](#architecture-and-reference-hierarchy). Compare `sosend()`, `m_clalloc()`, `m_retry()` and `sbreserve()` in Net/2, the 2009 import and today, to tell what was inherited from what came later; not done yet. Then see how FreeBSD, and NetBSD where useful, wait for memory and report partial writes.
 - **Contracts kept.** Task-owned bases and errno, Exec signals and `WaitSelect()`, existing consumers' ABI and error values. A change in when `send()` returns `ENOBUFS` needs an audit of those consumers. Nothing may depend on word size or byte order; qualify on x86_64 and on m68k.
-- **Order suggested, not decided.** AT-M07 first: it is contained and concerns integrity. Then AT-P02 with AT-P03, which are one design. AT-P04 when its cause is known.
+- **Order.** AT-M07 is the first structural front (owner, 2026-12-23): it is contained and concerns integrity. It starts only with a separate authorization, after W2 is accepted. Suggested, not decided: then AT-P02 with AT-P03, which are one design. AT-P04 when its cause is known.
 - **After the correction: requalify libwebsockets** and try to remove, one by one, the write splitting, the low-water mark, the pause in `poll()`, the reduced buffers and `lws_aros_set_send_buffer()`. Reproductions: `run-limits.sh` with `slow`, `slows`, `local`, `load` and `loads`, [`loop-sndbuf.c`](https://github.com/JJDSNT/aros-websockets/blob/dfc8ae0/port/tests/loop-sndbuf.c) and `ws-server-examples`. The native shared library (W3) should not freeze that function in its ABI before this is settled.
 
 ### Architecture and reference hierarchy
