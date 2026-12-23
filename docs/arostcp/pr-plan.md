@@ -1,7 +1,7 @@
 # Upstream PR plan, 2026-12-23
 
 **Nothing is submitted. Each PR waits for the owner's authorization.** Source: the fork's
-`claude/arostcp-send-iovec`, from `d02e9b6ff6`; it merges cleanly with upstream `c82f94a000`.
+`claude/arostcp-send-iovec`, from `d02e9b6ff6`; it merges cleanly with upstream `aae1127b75` (2026-12-23), as does each commit alone.
 No Claude attribution in commits or PR texts.
 
 AROS's `PULL_REQUESTS.md`: one logical change and one component per PR; none that depends on a PR
