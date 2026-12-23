@@ -1,0 +1,96 @@
+run_id=150b5811-8741-4221-a222-760368855bd6
+pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+stack=ref
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0
+scripts=31f3db8d3586fda2
+also=
+date=2026-12-23T23:37:35Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=4 load=2.10 1.47 1.15
+stack_origin=the pair
+tests_origin=b4d4e93ad8198954c79cc5d9126150da1bc5d491
+tests_changes=0
+tests_scripts=31f3db8d3586fda2
+tests_pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+c8aa862008040605a4986055c00a14bad6baa625ad2df7b0d27dfcccc23db690  ./C/cunit-net-inet6
+bc1ffc0932fcbd4abaa3df8dfa830220efe9ea3c839e7a7efe6969ad1a9aa2ba  ./C/cunit-net-socket
+fad31047c97415a1b0c20775acebb1bd3487198002c9cff20ccf07d6831339ce  ./C/cunit-net-tcp
+ce242662555c5826784518a968159cc7efd725d1524a8169c3bed975c43dbd53  ./C/cunit-net-udp
+28a8da72b0c9343cd1d4955dcb063f928ef1d49e72e9845ede9a3c348cf11aa5  ./S/User-Startup
+be44edb64603601c5db7135ed915bafc4efded06c812b463d7494061ccec4e59  ./S/run
+41d71f911450b3c4327b2a839bf4792c70f0fab266609ea001e46ce67106515c  ./System/Network/AROSTCP/db/general.config
+seconds=80
+PASS       cunit-net-socket: 15 tests run, 0 failed, returned 0
+PASS       cunit-net-tcp: 13 tests run, 0 failed, returned 0
+PASS       cunit-net-udp: 6 tests run, 0 failed, returned 0
+PASS       cunit-net-inet6: 10 tests run, 0 failed, returned 0
+RUN PASS
+Suite: Socket_Suite
+  Test: socket() ...passed
+  Test: socket() bad args ...passed
+  Test: CloseSocket() bad fd ...passed
+  Test: getsockopt(SO_TYPE) ...passed
+  Test: setsockopt(SO_REUSEADDR) ...passed
+  Test: setsockopt(SO_RCVBUF) ...passed
+  Test: setsockopt(TCP_NODELAY) ...passed
+  Test: bind()/getsockname() ...passed
+  Test: listen() ...passed
+  Test: getpeername() unconnected ...passed
+  Test: IoctlSocket(FIONBIO) ...passed
+  Test: inet_addr() ...passed
+  Test: Inet_NtoA() ...passed
+  Test: htonl()/htons() ...passed
+  Test: loopback TCP echo ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       55         0       n/a       n/a
+     Tests        :       15         0         0         0
+Suite: TCP_Suite
+  Test: handshake ...passed
+  Test: getsockname/getpeername ...passed
+  Test: echo ...passed
+  Test: large transfer (window scaling) ...passed
+  Test: multiple connections (SYN cache) ...passed
+  Test: half-close (shutdown) ...passed
+  Test: connect refused ...passed
+  Test: TCP_MAXSEG ...passed
+  Test: both ends have the same segment size (IPv4) ...
+    opened: 16332, accepted: 16332
+passed
+  Test: close with data unread resets ...passed
+  Test: close with data unread resets (IPv6) ...passed
+  Test: close with all data read sends FIN ...passed
+  Test: close with all data read sends FIN (IPv6) ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       50         0       n/a       n/a
+     Tests        :       13         0         0         0
+Suite: UDP_Suite
+  Test: sendto/recvfrom ...passed
+  Test: shared UDP port ...passed
+  Test: connected UDP ...passed
+  Test: multiple datagrams ...passed
+  Test: bind/getsockname ...passed
+  Test: a closed port keeps refusing, paced ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       35         0       n/a       n/a
+     Tests        :        6         0         0         0
+Suite: INET6_Suite
+  Test: socket(AF_INET6) ...passed
+  Test: bind ::1 / getsockname ...passed
+  Test: TCP echo over ::1 ...passed
+  Test: large transfer over ::1 ...passed
+  Test: UDP over ::1 ...passed
+  Test: IPV6_V6ONLY ...passed
+  Test: IPv4 and IPv6 connections on one AF_INET6 listener ...passed
+  Test: IPV6_V6ONLY refuses an IPv4 connection ...passed
+  Test: IPV6_UNICAST_HOPS ...passed
+  Test: connect refused over ::1 ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       58         0       n/a       n/a
+     Tests        :       10         0         0         0

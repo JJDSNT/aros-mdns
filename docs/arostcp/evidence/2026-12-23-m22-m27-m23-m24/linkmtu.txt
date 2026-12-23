@@ -1,0 +1,86 @@
+=== l1-ref
+run_id=0e17f702-b8ac-4a1d-9d33-4b3034fe6700
+stack=ref
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=the pair
+tests_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+61b83088533285fdf820eff864b4c7cd5aaa1a3098fe613309a59b8f52ec2741  ./C/cunit-net-linkmtu6
+RUN FAIL
+Suite: LINKMTU6_Suite
+  Test: the MTU a router announces is the link's for IPv6 alone ...
+    eth0, MTU 1500: path MTU 1500 with 1400 announced, then 1500
+FAILED
+    1. testLINKMTU6_ANNOUNCED:cunit-net-linkmtu6.c:175  - CU_ASSERT_EQUAL(down,LINKMTU)
+  Test: nothing larger is sent whole ...FAILED
+    1. testLINKMTU6_SENT:cunit-net-linkmtu6.c:186  - CU_ASSERT_EQUAL(send_whole(LINKMTU + 1),EMSGSIZE)
+  Test: TCP's segments fit ...
+    MSS 1428 and 1428 with 1400 announced, 1428 and 1428 with 1500
+FAILED
+    1. testLINKMTU6_TCP:cunit-net-linkmtu6.c:200  - sm > 1000 && sm <= LINKMTU - 60
+  Test: an MTU out of range is ignored ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       22         4       n/a       n/a
+     Tests        :        4         3         0         0
+
+Elapsed Time: 4.020(s)
+
+
+    eth0, MTU 1500: path MTU 1500 with 1400 announced, then 1500
+
+    MSS 1428 and 1428 with 1400 announced, 1428 and 1428 with 1500
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       22         4       n/a       n/a
+     Tests        :        4         3         0         0
+
+Elapsed Time: 4.020(s)
+
+
+=== l1-m23-a
+run_id=edc73cc7-0d45-48b6-a865-40159a82ff92
+stack=~/aros-mdns/.work/stacks/m23-a
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=7b6be56242aa5e30371064e9071c76023e91fd4e
+stack_branch=claude/at-m23-linkmtu
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+61b83088533285fdf820eff864b4c7cd5aaa1a3098fe613309a59b8f52ec2741  ./C/cunit-net-linkmtu6
+RUN PASS
+Suite: LINKMTU6_Suite
+  Test: the MTU a router announces is the link's for IPv6 alone ...
+    eth0, MTU 1500: path MTU 1400 with 1400 announced, then 1500
+passed
+  Test: nothing larger is sent whole ...passed
+  Test: TCP's segments fit ...
+    MSS 1328 and 1328 with 1400 announced, 1428 and 1428 with 1500
+passed
+  Test: an MTU out of range is ignored ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       22         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 4.020(s)
+
+
+    eth0, MTU 1500: path MTU 1400 with 1400 announced, then 1500
+
+    MSS 1328 and 1328 with 1400 announced, 1428 and 1428 with 1500
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       22         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 4.040(s)
+
+

@@ -32,19 +32,20 @@ submission upstream is authorized.
 | 3b | AT-P01, no mbuf for a TCP template | approved: the header from the PCB, as FreeBSD came to do; TCP's semantics kept; performance, memory, IPv4, IPv6, SMP to be assessed | **done on the fork**, `claude/at-p01-tcp-header`, independent. [Result](pool-study.md#two-fronts). **Accepted by the owner 2026-12-23 for hosted x86_64, one CPU and SMP; m68k stays to be qualified** |
 | 3c | AT-M21, next free number with a generation | brought forward, right after AT-P01 | **done on the fork**, `claude/at-m21-ifindex`, on AT-M14 |
 | 3d | AT-M28, reassembly; AT-M29 with AT-M31, options of Neighbor Discovery | AT-M31 found on the way, same cause | **done on the fork**, `claude/at-m28-reassembly`, `claude/at-m29-ndoptions`, independent |
-| 3e | AT-M22 with AT-M27 | state by interface | next |
-| ? | AT-M32, a fragment that comes twice | **found 2026-12-23, place to be decided**: small, beside AT-M28 | not started |
-| 3f | AT-M23, AT-M24 | on AT-M22's state | not started |
-| 4 | Characterization on m68k | before the pool's architecture | not started; needs a guest |
+| 3e | AT-M22 with AT-M27 | state by interface | **done on the fork**, `claude/at-m22-ndstate`, `claude/at-m27-perlink`, independent of each other |
+| ? | AT-M32, a fragment that comes twice; AT-M34, no solicitation after the device was offline; AT-M33 | **found 2026-12-23, place to be decided**: all small, beside what is done | not started |
+| 3f | AT-M23, AT-M24 | on AT-M22's state | **done on the fork**, `claude/at-m23-linkmtu`, `claude/at-m24-solicit`, each on AT-M22 |
+| 4 | Characterization on m68k | before the pool's architecture | **begun**: `run-m68k.sh` runs the tests in Amiberry; the reference passes a first 44 over the loopback ([output](evidence/2026-12-23-m22-m27-m23-m24/m68k-first.txt)). The corrected stack and the pool's measures are next |
 | 5 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open** | not started |
-| 6 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30, AT-M33; AT-T03, T05, T08, T09 | | open, lower |
+| 6 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30; AT-T03, T05, T08, T09 | | open, lower |
 | 7 | AT-E01, with AT-M26 | endianness audit, required by AGENTS.md | open, not started |
 | - | AT-P04 | investigation | |
 
 **Whole qualification of the sum, 2026-12-23**, with the validated tools: `claude/arostcp-integration-2` `0a04ac8810` (the earlier sum with
 3a to 3d). One CPU: 546 of 546 tests run pass. SMP: 545, the one failure is `AUTOSIZE` (AT-T03, for AT-P03; no mbuf is short in it).
 12 checks skipped, known and judged. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md). AT-M28 and AT-M29 are with this
-qualified on hosted x86_64, one CPU and SMP. **Stay open:** m68k, big-endian, a real
+qualified on hosted x86_64, one CPU and SMP. **Then with 3e and 3f**, `claude/arostcp-integration-3` `b4d4e93ad8`: 557 of 557, and 556 on SMP
+with the same single failure ([evidence](evidence/2026-12-23-m22-m27-m23-m24/README.md)). **Stay open:** m68k, big-endian, a real
 Rust program, reloads under load on SMP.
 
 **How AT-P01, P02 and P03 hang together.** P01's templates are what fills the mbufs; P02's fixed division is why nothing

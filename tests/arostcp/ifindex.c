@@ -5,7 +5,8 @@
  *        address, has to set both. The second is measured: how long until a
  *        neighbour that does not exist is given up (3 tries).
  * rs:    eth1 is recreated; the Router Solicitations it sends in 20 s, nobody
- *        answering.
+ *        answering. It counts what passes, the host's own at the other end of
+ *        the tap too: cunit-net-ndstate6 tells them apart (AT-M24).
  * tables: an RA with 20 prefixes to eth1, 20 RAs with one each, then one with
  *        1 to eth0 (GUEST_NET=2): does one link use up the other's places?
  * frag:  60 fragments of datagrams that never complete, then 65 (the limit is

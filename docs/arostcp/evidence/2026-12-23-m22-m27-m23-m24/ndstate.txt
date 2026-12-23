@@ -1,0 +1,80 @@
+=== n1-ref
+run_id=7a4618c7-7cdf-4232-bae2-175f88aae782
+stack=ref
+smp=no net_cpus= test_cpus=
+scripts=1854d5f9a3206b6e
+stack_origin=the pair
+tests_origin=aae1127b75a9392a751ac720f128c05fc2ca3826
+3e8f7f0e053b55a611e5386e0a45cdf648f697a9ffdd17355522053e4c72cca2  ./C/cunit-net-ndstate6
+RUN FAIL
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.6 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 3.4 s
+FAILED
+    1. testNDSTATE6_HIGH_INDEX:cunit-net-ndstate6.c:252  - t >= 80 && t < 150
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       59         1       n/a       n/a
+     Tests        :        2         1         0         0
+
+Elapsed Time: 11.480(s)
+
+
+    eth1, index 23: given up after 3.4 s
+
+    eth1, index 41, 3 s announced: given up after 3.5 s
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       59         1       n/a       n/a
+     Tests        :        2         1         0         0
+
+Elapsed Time: 12.060(s)
+
+
+=== n1-m22-a
+run_id=60cb6d6d-650a-489f-991e-f2f5d980ebad
+stack=~/aros-mdns/.work/stacks/m22-a
+smp=no net_cpus= test_cpus=
+scripts=1854d5f9a3206b6e
+stack_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+stack_branch=claude/at-m22-ndstate
+stack_patches=
+stack_scripts=1854d5f9a3206b6e
+tests_origin=aae1127b75a9392a751ac720f128c05fc2ca3826
+3e8f7f0e053b55a611e5386e0a45cdf648f697a9ffdd17355522053e4c72cca2  ./C/cunit-net-ndstate6
+RUN PASS
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.4 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 9.3 s
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       59         0       n/a       n/a
+     Tests        :        2         0         0         0
+
+Elapsed Time: 18.500(s)
+
+
+    eth1, index 23: given up after 3.4 s
+
+    eth1, index 41, 3 s announced: given up after 9.5 s
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       59         0       n/a       n/a
+     Tests        :        2         0         0         0
+
+Elapsed Time: 18.080(s)
+
+

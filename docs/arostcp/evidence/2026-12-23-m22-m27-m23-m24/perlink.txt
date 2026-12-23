@@ -1,0 +1,112 @@
+=== p1-ref
+run_id=ba35ea05-aaf1-42eb-a228-ae95e156ff64
+stack=ref
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=the pair
+tests_origin=a2e50719a828020bda2528911d92b68c669dc30d
+a53902af26ab9917cfc225bdaf5624049598b785c6210ab6200034e63284194f  ./C/cunit-net-prefix6if
+RUN FAIL
+Suite: PREFIX6IF_Suite
+  Test: a prefix of the second link is on-link there ...passed
+  Test: the lifetime on one link does not end it on the other ...passed
+  Test: the route goes to the link where it is still on-link ...passed
+  Test: a route through a router goes by the router's zone ...
+    through fe80::4d54:9%eth0: interface 2 (want 2)
+    through fe80::4d54:9%eth1: interface 3 (want 3)
+passed
+  Test: one link's prefixes leave another's their places ...
+    prefixes: 20 announced on eth1, 16 taken; then one on eth0: interface 0 (want 2)
+FAILED
+    1. fill:cunit-net-prefix6if.c:343  - CU_ASSERT_EQUAL(announced_on(route, net + 0x100, 0),ifindex[0])
+  Test: one link's routes leave another's their places ...
+    routes: 36 announced on eth1, 32 taken; then one on eth0: interface 0 (want 2)
+FAILED
+    1. fill:cunit-net-prefix6if.c:343  - CU_ASSERT_EQUAL(announced_on(route, net + 0x100, 0),ifindex[0])
+  Test: one link's routers leave another's their places ...
+    8 routers on eth1, a preferred one on eth0: default route by interface 3 (want 2)
+FAILED
+    1. testPREFIX6IF_ROUTERS_APART:cunit-net-prefix6if.c:473  - CU_ASSERT_EQUAL(got,ifindex[0])
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       28         3       n/a       n/a
+     Tests        :        7         3         0         0
+
+Elapsed Time: 36.300(s)
+
+
+    through fe80::4d54:9%eth0: interface 2 (want 2)
+    through fe80::4d54:9%eth1: interface 3 (want 3)
+
+    prefixes: 20 announced on eth1, 16 taken; then one on eth0: interface 0 (want 2)
+
+    routes: 36 announced on eth1, 32 taken; then one on eth0: interface 0 (want 2)
+
+    8 routers on eth1, a preferred one on eth0: default route by interface 3 (want 2)
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       28         3       n/a       n/a
+     Tests        :        7         3         0         0
+
+Elapsed Time: 36.360(s)
+
+
+=== p1-m27-a
+run_id=25ad5405-7d8f-4b3a-bab1-948d0e356f66
+stack=~/aros-mdns/.work/stacks/m27-a
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=a2e50719a828020bda2528911d92b68c669dc30d
+stack_branch=claude/at-m27-perlink
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=a2e50719a828020bda2528911d92b68c669dc30d
+a53902af26ab9917cfc225bdaf5624049598b785c6210ab6200034e63284194f  ./C/cunit-net-prefix6if
+RUN PASS
+Suite: PREFIX6IF_Suite
+  Test: a prefix of the second link is on-link there ...passed
+  Test: the lifetime on one link does not end it on the other ...passed
+  Test: the route goes to the link where it is still on-link ...passed
+  Test: a route through a router goes by the router's zone ...
+    through fe80::4d54:9%eth0: interface 2 (want 2)
+    through fe80::4d54:9%eth1: interface 3 (want 3)
+passed
+  Test: one link's prefixes leave another's their places ...
+    prefixes: 20 announced on eth1, 16 taken; then one on eth0: interface 2 (want 2)
+passed
+  Test: one link's routes leave another's their places ...
+    routes: 36 announced on eth1, 32 taken; then one on eth0: interface 2 (want 2)
+passed
+  Test: one link's routers leave another's their places ...
+    8 routers on eth1, a preferred one on eth0: default route by interface 2 (want 2)
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       28         0       n/a       n/a
+     Tests        :        7         0         0         0
+
+Elapsed Time: 36.340(s)
+
+
+    through fe80::4d54:9%eth0: interface 2 (want 2)
+    through fe80::4d54:9%eth1: interface 3 (want 3)
+
+    prefixes: 20 announced on eth1, 16 taken; then one on eth0: interface 2 (want 2)
+
+    routes: 36 announced on eth1, 32 taken; then one on eth0: interface 2 (want 2)
+
+    8 routers on eth1, a preferred one on eth0: default route by interface 2 (want 2)
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       28         0       n/a       n/a
+     Tests        :        7         0         0         0
+
+Elapsed Time: 36.340(s)
+
+

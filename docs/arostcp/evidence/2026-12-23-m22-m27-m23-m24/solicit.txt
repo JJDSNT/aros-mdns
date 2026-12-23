@@ -1,0 +1,202 @@
+=== r4-ref
+run_id=6eb994d7-15fc-4105-9823-37eb787b1a09
+stack=ref
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=the pair
+tests_origin=dfac6215814c76e450bd31bc2e64aec8135d3ceb
+b1639e6cd8211794ffab06aec4bd9f2b85ea996148bfc341ca1461bcda302c4e  ./C/cunit-net-ndstate6
+RUN FAIL
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.3 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 3.5 s
+FAILED
+    1. testNDSTATE6_HIGH_INDEX:cunit-net-ndstate6.c:330  - t >= 80 && t < 150
+  Test: routers are asked for three times ...
+    Router Solicitations: 1, and 1 of others on the link, at 16, 0 and 0 tenths of a second
+FAILED
+    1. testNDSTATE6_SOLICITS:cunit-net-ndstate6.c:343  - CU_ASSERT_EQUAL_FATAL(n,3)
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       64         2       n/a       n/a
+     Tests        :        4         2         0         0
+
+Elapsed Time: 43.580(s)
+
+
+    eth1, index 25: given up after 3.3 s
+
+    eth1, index 43, 3 s announced: given up after 3.3 s
+
+    Router Solicitations: 1, and 1 of others on the link, at 15, 0 and 0 tenths of a second
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       64         2       n/a       n/a
+     Tests        :        4         2         0         0
+
+Elapsed Time: 43.720(s)
+
+
+=== r5-ref
+run_id=b469486a-cd2f-4994-8dc5-f60845dd19da
+stack=ref
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=the pair
+tests_origin=dfac6215814c76e450bd31bc2e64aec8135d3ceb
+b1639e6cd8211794ffab06aec4bd9f2b85ea996148bfc341ca1461bcda302c4e  ./C/cunit-net-ndstate6
+RUN FAIL
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.3 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 3.5 s
+FAILED
+    1. testNDSTATE6_HIGH_INDEX:cunit-net-ndstate6.c:330  - t >= 80 && t < 150
+  Test: routers are asked for three times ...
+    Router Solicitations: 1, and 0 of others on the link, at 16, 0 and 0 tenths of a second
+FAILED
+    1. testNDSTATE6_SOLICITS:cunit-net-ndstate6.c:343  - CU_ASSERT_EQUAL_FATAL(n,3)
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 1 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       64         2       n/a       n/a
+     Tests        :        4         2         0         0
+
+Elapsed Time: 45.600(s)
+
+
+    eth1, index 25: given up after 3.3 s
+
+    eth1, index 43, 3 s announced: given up after 3.4 s
+
+    Router Solicitations: 1, and 1 of others on the link, at 15, 0 and 0 tenths of a second
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       64         2       n/a       n/a
+     Tests        :        4         2         0         0
+
+Elapsed Time: 42.820(s)
+
+
+=== r4-m24-a
+run_id=f5f5709f-f411-4aee-ad65-a8892f280062
+stack=~/aros-mdns/.work/stacks/m24-a
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=17437be325e6a37611a2b447ad06bddb7f2c5730
+stack_branch=claude/at-m24-solicit
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=dfac6215814c76e450bd31bc2e64aec8135d3ceb
+b1639e6cd8211794ffab06aec4bd9f2b85ea996148bfc341ca1461bcda302c4e  ./C/cunit-net-ndstate6
+RUN PASS
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.4 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 9.5 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 56 and 96 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       66         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 49.660(s)
+
+
+    eth1, index 25: given up after 3.5 s
+
+    eth1, index 43, 3 s announced: given up after 9.4 s
+
+    Router Solicitations: 3, and 0 of others on the link, at 15, 56 and 96 tenths of a second
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       66         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 48.760(s)
+
+
+=== r5-m24-a
+run_id=93523397-8889-4161-a189-2748fdfb3e1e
+stack=~/aros-mdns/.work/stacks/m24-a
+smp=no net_cpus= test_cpus=
+scripts=a8dbacabce6f15f5
+stack_origin=17437be325e6a37611a2b447ad06bddb7f2c5730
+stack_branch=claude/at-m24-solicit
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=dfac6215814c76e450bd31bc2e64aec8135d3ceb
+b1639e6cd8211794ffab06aec4bd9f2b85ea996148bfc341ca1461bcda302c4e  ./C/cunit-net-ndstate6
+RUN PASS
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.5 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 9.5 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 56 and 96 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       66         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 49.560(s)
+
+
+    eth1, index 25: given up after 3.3 s
+
+    eth1, index 43, 3 s announced: given up after 9.4 s
+
+    Router Solicitations: 3, and 0 of others on the link, at 16, 56 and 96 tenths of a second
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       66         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 48.900(s)
+
+

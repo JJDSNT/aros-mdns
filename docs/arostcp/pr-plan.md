@@ -85,3 +85,6 @@ other two's as upstream does ([matrix](evidence/2026-12-23-at-m01/matrix.txt)): 
   AROSTCP fixes after 5.61 that way (#2742, #2743, #2744, #2806, #2809). The owner has not decided.
 - **The race test stays here.** It needs a patch in the stack; the PR text gives its result.
 - **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; nothing big-endian.
+
+**Before any of these goes upstream:** `~/aros-sdk/tools/precodacy.sh` on each branch. Run on AT-M22 on 2026-12-23 it names a parameter that can be
+`const` and `strlen`, `strncpy`, `strcpy` in the new test. The other branches of AT-M21 to AT-M29 were not run through it.

@@ -1,6 +1,6 @@
 # IPv6: fixed tables and router announcements (AT-M22 to AT-M24, AT-M27 to AT-M29)
 
-2026-12-23. Each assessed for itself, as the owner asked. **AT-M28 and AT-M29 are corrected on the fork since, [evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md); the others are not started.** Measured with `ifindex` on hosted
+2026-12-23. Each assessed for itself, as the owner asked. **All six are corrected on the fork since**: AT-M28 and M29 ([evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md)), then AT-M22, M27, M23 and M24 ([evidence](evidence/2026-12-23-m22-m27-m23-m24/README.md)). What follows is the assessment made before. Measured with `ifindex` on hosted
 x86_64, two interfaces, on the reference and on the integrated stack (AT-M22 and M23 on the sum with AT-M06): the same on both, so
 **all are pre-existing**. [Outputs](evidence/2026-12-23-at-m06/README.md). None depends on the index wrapping.
 
@@ -23,12 +23,12 @@ memory. **Not** a larger table, nor reuse of low numbers: that undoes AT-M14.
 of the link, asked for by what sends and by TCP's segment size (`ip6_output.c`, `in6_family.c`, `tcp_input.c`), as FreeBSD does.
 
 **AT-M24.** `nd6_rs_output()` is called when the detection of an address ends; the timer's code that would repeat it asks
-for a count that nobody sets. Earlier called "only one is sent"; measured, 1 to 3 in 20 s, by the addresses the interface has.
+for a count that nobody sets. Earlier called "only one is sent"; then "1 to 3 in 20 s". **The first was right:** the second count took in the solicitations that the host at the other end of the tap sends. By sender, it is one.
 **Correction:** count and timer set with the first, stopped by an announcement.
 
 **AT-M27.** 20 prefixes on eth1, one announcement each: 15 got an address there, one place was taken before, and the
-one prefix of eth0 got **none**. Routers (8) and routes (32) by reading: the same code. **To decide:** a limit for each interface, or an old
-entry let go. Refusing in silence is wrong either way.
+one prefix of eth0 got **none**. Routers (8) and routes (32) by reading: the same code. **Decided and made:** a limit for each interface, as FreeBSD
+(`ip6_maxifprefixes`); past it a new entry is refused, counted and logged. A host on a link can still fill that link's places, not another's.
 
 **AT-M28.** Resources and service, before and after the limit:
 

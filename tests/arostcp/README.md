@@ -95,6 +95,16 @@ stack built with `fault/inventory-dump.patch` the stack prints its own list to t
 form, to compare. `routeleft.c` shows which route answers for a prefix before and after its address
 is deleted; it needs the include paths of `build-tests.sh`.
 
+## On m68k
+
+```sh
+TARGET=m68k tests/arostcp/build-tests.sh <AROS tree>            # into .work/bin-m68k
+tests/arostcp/run-m68k.sh NAME 300 ref cunit-net-tcp cunit-net-inet6
+```
+
+The central pair's image in Amiberry (68030, 64 MB), with the manifest, checks and judge of `run-guest.sh`. Loopback only: a test that needs
+an interface skips. Big-endian and 32 bits are real there; times are the emulator's and prove nothing.
+
 ## Fault injection (`fault/`)
 
 Reusable for AT-P02 and AT-P03. **The patches are for test builds only**: never commit them

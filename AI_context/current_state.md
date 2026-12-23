@@ -49,4 +49,5 @@ Local leftovers to clean by hand: `.work/runs/cnt-*` and `msmp-*` (SMP guests; c
 
 - **Found on the way:** AT-M31 (corrected with AT-M29), AT-M32 (a fragment that comes twice; open, its place in the order to be decided), AT-M33 (hop limit and Reachable Time; open), AT-T10 (a skip counted as a pass; the tools now guard against the class).
 - **Still to be qualified:** m68k and big-endian, AT-M25 with a real Rust program, reloads under load on SMP. No upstream PR was opened.
-- **Next, in the order approved:** AT-M22 with AT-M27, AT-M23 with AT-M24, m68k's characterization, then AT-P02/P03, whose architecture is open.
+- **Then AT-M22, M27, M23 and M24,** each on a branch (`claude/at-m22-ndstate`, `-m27-perlink`, `-m23-linkmtu`, `-m24-solicit`), in `claude/arostcp-integration-3` `b4d4e93ad8`: one CPU 557 of 557, SMP 556 (`AUTOSIZE`). [Evidence](../docs/arostcp/evidence/2026-12-23-m22-m27-m23-m24/README.md). Found by reading: AT-M34.
+- **Now: m68k.** There is a guest after all: Amiberry with the central pair's image, `tests/arostcp/run-m68k.sh`; the reference passes 44 tests over the loopback. The base for building our stack is `~/AROS-base-amiga-m68k-claude`. Next: the corrected stack there, the pool's measures, then the owner decides AT-P02/P03's architecture and the place of AT-M32 to M34.
