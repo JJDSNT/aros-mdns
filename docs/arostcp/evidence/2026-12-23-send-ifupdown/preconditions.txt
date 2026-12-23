@@ -1,0 +1,24 @@
+# cunit-net-ndqueue6, second test failed, right after the start (SETTLE=0), 24 boots each
+ref, without the wait: 5 of 24
+fix, without the wait: 5 of 24
+ref, with the wait: 0 of 24 failed or skipped
+fix, with the wait: 0 of 24 failed or skipped
+
+# preconditions of cunit-net-ifupdown
+noif:
+SKIP down and up under traffic: no such interface
+SKIP down and up, idle: no such interface
+SKIP down it stays down: no such interface
+SKIP one after another: no such interface
+nonb:
+SKIP down and up under traffic: the neighbour does not answer pings
+SKIP down and up, idle: the neighbour does not answer pings
+SKIP down it stays down: the neighbour does not answer pings
+SKIP one after another: the neighbour does not answer pings
+none:
+SKIP down and up under traffic: no such interface
+SKIP down and up, idle: no such interface
+SKIP down it stays down: no such interface
+SKIP one after another: no such interface
+interface left down (control):
+eth0 was down: put up for the tests

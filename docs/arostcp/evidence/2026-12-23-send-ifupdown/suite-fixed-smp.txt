@@ -1,0 +1,99 @@
+PASS       cunit-net-acd: 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-canforward: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-filter6: 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-iflist: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-localhost: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-naflags6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-netdb: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-pmtu6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-rdnss: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-sblock: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-slaac6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-sysctl: 12 run, 12 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-tcpsyn6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-udpio: 12 run, 12 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-addr6: 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-cmsg: 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-frag6: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-ifupdown: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-mcast6: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-narouter6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-nud6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-ports: 10 run, 10 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-redirect6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-scope6: 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-slaaclife: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-tcp: 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-tcpsynopt: 14 run, 14 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-udppmtu: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-addrflags6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-dnsanswer: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-hostname: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-inet6: 10 run, 10 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-mcast6if: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-nd6cache: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-pfil: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-prefix6if: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-resolver: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-sendmem: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-socket: 15 run, 15 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+FAIL       cunit-net-tcpinfo: 26 run, 24 passed, 2 failed; skipped 0 whole, 0 partly, 0 checks - failed in each run: 1, 2
+             failed: 1. testTCPINFO_AUTOSIZE:cunit-net-tcpinfo.c:802  - n1 > n0 && n1 <= snd
+PASS       cunit-net-timers: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-unreach6: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-dnsid: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-icmp6err: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-iovec: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-mcastgone: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-nd6limits: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-pktinfo: 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-protocols: 10 run, 10 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-rio6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-sendto6: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-srcaddr6: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-tcpmss6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-timestamp: 9 run, 9 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-uto: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-bindtodev6: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-dontwait: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-ifalias: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-keepalive: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-mld6: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-ndqueue6: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-pmtu4: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-raw6: 10 run, 10 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-route6: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-skip: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-synalloc: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-tcpreopen: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-udp: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-ifupdown (one interface): 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-addr6 (one interface): 8 run, 8 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-cmsg (one interface): 13 run, 13 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-arpqueue (one interface): 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-addrsig: 3 run, 3 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-adminmod: 5 run, 5 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-clockstep: 10 run, 10 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-config: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-demand: 6 run, 6 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PARTIAL    cunit-net-modlib: 6 run, 6 passed, 0 failed; skipped 1 whole, 0 partly, 1 checks
+             skipped: a module of the stack program is not unloaded: no such module in this build
+PARTIAL    cunit-net-modstop: 1 run, 1 passed, 0 failed; skipped 8 whole, 0 partly, 8 checks
+             skipped: inet6 stops when it has no socket, and starts again: inet6 has 1 user(s) in the running stack (sockets of other programs, or a module that needs it)
+             skipped: inet6's library is unloaded and loaded again: inet6 has 1 user(s) in the running stack
+             skipped: ten stop/start cycles of inet6 leave memory as it was: inet6 has 1 user(s) in the running stack
+             skipped: ten unload/load cycles of inet6 leave memory as it was: inet6 has 1 user(s) in the running stack
+             skipped: inet stops when it has no socket, and starts again: inet has 4 user(s) in the running stack (sockets of other programs, or a module that needs it)
+             skipped: inet's library is unloaded and loaded again: inet has 4 user(s) in the running stack
+             skipped: ten stop/start cycles of inet leave memory as it was: inet has 4 user(s) in the running stack
+             skipped: ten unload/load cycles of inet leave memory as it was: inet has 4 user(s) in the running stack
+PASS       cunit-net-module: 11 run, 11 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PARTIAL    cunit-net-netconfig: 2 run, 2 passed, 0 failed; skipped 1 whole, 0 partly, 1 checks
+             skipped: the reload tests: the stack's db/netdb was not found (ENV:AROSTCP/db/netdb)
+PASS       cunit-net-packetmod: 4 run, 4 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+PASS       cunit-net-resolvermod: 7 run, 7 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+
+PROGRAMS 84: 80 PASS, 3 PARTIAL, 0 SKIP, 1 FAIL, 0 UNFINISHED
+TESTS 521 planned: 511 run, 509 passed, 2 failed; skipped 10 whole, 0 partly, 10 checks, 0 of them in failed tests; 0 stopped
+QUALIFICATION: NOT PASSED: 1 programs FAIL

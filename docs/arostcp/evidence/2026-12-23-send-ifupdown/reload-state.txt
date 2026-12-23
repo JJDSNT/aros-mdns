@@ -1,0 +1,54 @@
+######## ref: before cunit-net-mcastgone
+ 0.0 s:  eth0 index 2, IPv4 flags 0  eth1 index 3, IPv4 flags 0
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:18ed:15ff:febc:2e8 flags 0x40, bind errno 0
+Routing tables
+
+Internet:
+Destination      Gateway            Flags     Refs     Use     Netif Expire
+127.0.0.1        127.0.0.1          UH          1        0       lo0
+192.168.166      192.168.166.2      U           1        0      eth0
+192.168.167      192.168.167.2      U           1        0      eth1
+
+Internet6:
+Destination      Gateway            Flags     Refs     Use     Netif Expire
+::1              ::1                UH          1        0       lo0
+fe80::           link#2             U           1        0      eth0
+######## ref: after it
+ 0.0 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 1
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x42, bind errno 49
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x42, bind errno 49
+ 1.6 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 1
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x40, bind errno 0
+ 4.6 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 0
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x40, bind errno 0
+-- netstat -rn before / at once after, before / 9 s after: differences
+######## fix: before cunit-net-mcastgone
+ 0.0 s:  eth0 index 2, IPv4 flags 0  eth1 index 3, IPv4 flags 0
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:18ed:15ff:febc:2e8 flags 0x40, bind errno 0
+Routing tables
+
+Internet:
+Destination      Gateway            Flags     Refs     Use     Netif Expire
+127.0.0.1        127.0.0.1          UH          1        0       lo0
+192.168.166      192.168.166.2      U           1        0      eth0
+192.168.167      192.168.167.2      U           1        0      eth1
+
+Internet6:
+Destination      Gateway            Flags     Refs     Use     Netif Expire
+::1              ::1                UH          1        0       lo0
+fe80::           link#2             U           1        0      eth0
+######## fix: after it
+ 0.0 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 1
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x42, bind errno 49
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x42, bind errno 49
+ 1.6 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 1
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x40, bind errno 0
+ 5.4 s:  eth0 index 2, IPv4 flags 0  eth1 index 5, IPv4 flags 0
+     eth0 fe80:0:0:0:54da:55ff:fe95:571a flags 0x40, bind errno 0
+     eth1 fe80:0:0:0:a896:6ff:fe6e:2e7b flags 0x40, bind errno 0
+-- netstat -rn before / at once after, before / 9 s after: differences

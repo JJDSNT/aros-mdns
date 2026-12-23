@@ -1,0 +1,111 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+index b79043b21d..0fe42df810 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+@@ -309,6 +309,80 @@ ULONG sana_reload_gen = 0;
+  */
+ #define SANA_POLL_BUDGET 32
+ 
++/* TEST ONLY: hold back and change the replies a test program asks for (its
++ * public port, sanafault.h of aros-mdns). Never for a normal build. */
++struct sanafault {
++    struct MsgPort port;
++    struct List list;
++    volatile LONG hold_reads, hold_online, oos, fail_reads, held, present;
++    volatile LONG total, idle, wanted, sent, events, clusters, drv_off;
++};
++
++static struct sanafault *
++sana_fault_port(void)
++{
++    struct sanafault *f;
++
++    Forbid();
++    f = (struct sanafault *)FindPort((STRPTR)"AROSTCP.sanafault");
++    Permit();
++    return f;
++}
++
++static int
++sana_fault(struct IOIPReq *io)
++{
++    struct sanafault *f = sana_fault_port();
++
++    if(f == NULL)
++        return 0;
++    if(io->ioip_Command == CMD_READ && io->ioip_Error == 0 && f->fail_reads > 0) {
++        f->fail_reads--;
++        io->ioip_Error = S2ERR_OUTOFSERVICE;
++        return 0;
++    }
++    if((io->ioip_Command == CMD_READ && io->ioip_Error == IOERR_ABORTED && f->hold_reads) ||
++            (io->ioip_Command == S2_ONEVENT && io->ioip_dispatch == sana_online &&
++             f->hold_online)) {
++        if(io->ioip_Command == CMD_READ && f->oos)
++            io->ioip_Error = S2ERR_OUTOFSERVICE;
++        AddTail(&f->list, (struct Node *)io);
++        f->held++;
++        return 1;
++    }
++    return 0;
++}
++
++static void
++sana_fault_count(void)
++{
++    struct sanafault *f = sana_fault_port();
++    struct sana_softc *ssc = ssq;
++    struct IOIPReq *r;
++    struct Node *n;
++    LONG c = 0, w = 0, i;
++
++    if(f == NULL || ssc == NULL)
++        return;
++    for(r = ssc->ss_reqs; r; r = r->ioip_next)
++        c++;
++    f->total = c;
++    c = 0;
++    for(n = ((struct List *)&ssc->ss_freereq)->lh_Head; n->ln_Succ; n = n->ln_Succ)
++        c++;
++    f->idle = c;
++    for(c = i = 0; i < SANA_PT_MAX; i++) {
++        c += ssc->ss_pt[i].sent;
++        if(sana_linktype_wanted(i))
++            w += ssc->ss_pt[i].reqno;
++    }
++    f->sent = c;
++    f->wanted = w;
++    f->events = ssc->ss_eventsent - (ssc->ss_connectreq != NULL);
++    f->clusters = mbstat.m_clusters - mbstat.m_clfree;
++    f->present = 1;
++}
++
+ BOOL
+ sana_poll(void)
+ {
+@@ -317,6 +391,8 @@ sana_poll(void)
+     int n = 0;
+ 
+     while(io = (struct IOIPReq *)GetMsg(SanaPort)) {
++        if(sana_fault(io))
++            continue;
+         /* touch the network interface */
+         GetSysTime(&io->ioip_if->ss_if.if_lastchange);
+         if(io->ioip_dispatch) {
+@@ -332,6 +408,7 @@ sana_poll(void)
+     }
+ 
+     net_poll();
++    sana_fault_count();
+ 
+     splx(s);
+ 
+@@ -1346,6 +1423,8 @@ sana_read(struct sana_softc *ssc, struct IOIPReq *req,
+             sana2perror(ssc->ss_if.if_name, (struct IOSana2Req *)req);
+ 
+             /* tell it to protocols */
++            if(sana_fault_port())
++                sana_fault_port()->drv_off++;
+             if_down((struct ifnet *)ssc);
+             sana_offline(ssc);
+ 

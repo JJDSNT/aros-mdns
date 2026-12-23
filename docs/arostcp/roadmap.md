@@ -4,6 +4,34 @@ Scope: general AROSTCP evolution, including fixes, performance, protocol complia
 
 Status: awaiting incremental recovery of existing roadmaps, patches, upstream PRs and qualification evidence. This placeholder does not replace historical milestones. Cross-reference [mDNS/DNS-SD](../mdns/roadmap.md) where relevant. AROS upstream remains the canonical integrated stack.
 
+## Status and order (2026-12-23)
+
+The [defect inventory](defects.md) holds each defect with its cause, evidence and state.
+The owner authorized the implementation on 2026-12-23; upstream PRs still need consultation:
+the [PR plan](pr-plan.md) waits for it. Every next item is qualified with
+[the tools here](../../tests/arostcp/README.md), `run-suite.sh` and `run-after.sh`.
+
+| Order | Item | State |
+|---|---|---|
+| 1 | AT-M04, AT-M07 (count), AT-M08, AT-M09, AT-M10 | corrected and qualified on hosted x86_64, on the fork's `claude/arostcp-send-iovec`; not upstream |
+| 2 | AT-M01, then AT-M02 (with AT-M03 and AT-M06), then AT-M05 | next; still present at upstream `c82f94a000` (static check). AT-M03 is partial: the name/index calls exist, `SIOCGIFNAME` does not |
+| 3 | AT-T03, AT-T05, AT-T08 | tests, open, low |
+| 3 | AT-M12, AT-M11 | stack, open; AT-M12 may touch AT-M01 (address state over a reload) |
+| 4 | AT-P02 with AT-P03 | the pool; includes what is left of AT-M07: a writer that waits for memory |
+| 5 | AT-E01 | endianness audit of the network byte-order paths, required by AGENTS.md: open, not started |
+| - | AT-P01, AT-P04 | investigations |
+
+**For AT-P02/P03, do not duplicate what exists:** #2731 bounds the reassembly queues
+(`nmbclusters / 16`) and drains the protocols on a cluster shortage; #2717 keeps the interfaces'
+reads through a shortage; `ca92f92f29` gave the pool and the socket buffers their own locks and
+hands a write over as one chain; `7330da0475` starts with a smaller pool on a small machine.
+From AT-T03, for AT-P03: on SMP the send buffer may never fill, and then does not grow, in about
+a quarter of the transfers over the loopback; whether that costs throughput was not measured. With
+one CPU 73 to 93 % of the tries to grow are refused by the pool's limits, near 400 to 490 KB of a
+ceiling of 768 KB. `fault/autosize-count.patch` counts both.
+Not found among them: a share kept for each connection, and waiting for memory. The
+[fault injection](../../tests/arostcp/README.md#fault-injection-fault) is ready for it.
+
 ## Matter-derived socket and interface compatibility gaps (2026-12-17)
 
 **Owner decision (2026-12-17): prioritize this roadmap within the AROSTCP workstream**, ahead of discretionary SANA-II observability work, using the native AROS architecture and the stack's BSD lineage as the design baseline. This supersedes the earlier planning-only priority statement. Keep the Matter Express and mDNS workstreams independent; do not interrupt active deliveries, reopen accepted milestones, or make Matter Express conditional on completing this roadmap. Reconcile historical work and current upstream before implementation. This priority decision is not authorization to submit upstream PRs or introduce an incompatible ABI.
@@ -34,13 +62,13 @@ Probes: [`mem-probe.c` and `tcp-mem.c`](https://github.com/JJDSNT/aros-websocket
 
 ### Send path, buffer pool and responsiveness: findings from the WebSockets port, W2 (2026-12-23)
 
-Registered at the owner's request. **Registration only: priorities are unchanged and no implementation is authorized.** Owner principle: correct the root cause in the infrastructure, so that workarounds in consumers do not become permanent.
+Registered at the owner's request. Registered without authorization to implement; see [Status and order](#status-and-order-2026-12-23) for what followed. Owner principle: correct the root cause in the infrastructure, so that workarounds in consumers do not become permanent.
 
 Measured on hosted x86_64 with AROS `d02e9b6ff6`; sources read at the same revision, paths under `workbench/network/stacks/AROSTCP/bsdsocket`. Consumer: aros-websockets `dfc8ae0`, libwebsockets `9710f89f8a`. Final library `e3e31d0`, complete results in the [W2 evidence](https://github.com/JJDSNT/aros-websockets/blob/main/AI_context/research/W2-evidence.md): with the workaround every transfer to 40, 80 and 110 slow readers arrived whole. No big-endian measurement was made.
 
 | ID | Subject | Classification |
 |---|---|---|
-| AT-M07 | `send()` that takes part of the data and returns `ENOBUFS` | **Defect, proven in the source.** `ENOBUFS` to the caller reproduced; the lost partial count not yet isolated in a test |
+| AT-M07 | `send()` that takes part of the data and returns `ENOBUFS` | **Defect, reproduced without chance** (2026-12-23, `fault-send:6`): -1 with errno 55 after 146,928 bytes had arrived. [Count corrected](defects.md) |
 | AT-P02 | mbuf pool: exhaustion, backpressure, sharing between connections | **Deficiency, reproduced.** Its best correction is open |
 | AT-P03 | TCP buffer sizes, the pool and the MSS | **Improvement**; effect measured, mechanism not established |
 | AT-P04 | Responsiveness under contention | **Investigation.** The stack's part is not shown |

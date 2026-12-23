@@ -1,0 +1,26 @@
+# What fails on the control (`ref`, AROS d02e9b6ff6, without the corrections):
+#   program [(one interface)] | test
+# "? test" may fail or pass: under real pressure not each of them meets the
+# defect every time, but at least one of the program's has to.
+# AT-M04
+cunit-net-iovec | UDP over IPv4
+cunit-net-iovec | UDP over IPv6
+cunit-net-iovec | TCP over IPv4
+cunit-net-iovec | TCP over IPv6
+cunit-net-iovec | partial transfers
+# AT-M07, AT-M09
+cunit-net-sendmem | ? send(): takes what it says, out of buffers
+cunit-net-sendmem | ? sendmsg(), three vectors
+cunit-net-sendmem | ? write() on the descriptor
+cunit-net-sendmem | ? send() on a blocking socket
+fault-send | returned
+# AT-M08, and what it leaves down for the programs after it
+cunit-net-ifupdown (one interface) | down and up, idle
+cunit-net-ifupdown (one interface) | down and up under traffic
+cunit-net-ifupdown (one interface) | one after another
+cunit-net-ifupdown (one interface) | down it stays down
+cunit-net-cmsg (one interface) | a multicast datagram has its ancillary data
+cunit-net-arpqueue (one interface) | a datagram fragmented while resolving leaves whole
+cunit-net-arpqueue (one interface) | ARP requests go out at most once a second
+# AT-M08, AT-M10
+fault-sana | returned

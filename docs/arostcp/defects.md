@@ -1,0 +1,171 @@
+# AROSTCP defect inventory
+
+Opened 2026-12-23. Goal set by the owner: a regression suite that passes entirely and
+reproducibly; no failure is dismissed as pre-existing. Three kinds are kept apart: defects of
+the stack, defects of the tests, and legitimate protocol behaviour that looks like a failure.
+
+Corrections are on `claude/arostcp-send-iovec` (from `d02e9b6ff6`, tip `45f9defe00`), on the
+owner's fork. **None is upstream.** [Evidence](evidence/2026-12-23-send-ifupdown/README.md);
+[how to repeat it](../../tests/arostcp/README.md).
+
+## Defects of the stack
+
+| ID | Defect | Severity | mbuf pool | State |
+|---|---|---|---|---|
+| AT-M04 | `sendmsg()`/`recvmsg()` change the caller's `iovec` | Medium: wrong data on reuse of the vector | no | corrected, `816a6bd7fa` |
+| AT-M07 | `send()` returns `ENOBUFS` after data was taken | High: data duplicated or lost by the caller | exhaustion triggers it | count corrected, `3a19293b0e`; waiting for memory stays in AT-P02 |
+| AT-M08 | Interface taken down and up at once stays offline | High: no network until a slower down/up | no | corrected, `45f9defe00` |
+| AT-M09 | TCP out of mbufs ends a stream early, or stops | High: truncation with a normal EOF | exhaustion triggers it | corrected, `e79cba0ceb` |
+| AT-M11 | With two units of one driver open, an interface taken down does not put its unit offline | Low; read in the source, effect on hardware not measured | no | **open**, not corrected: the count is the device's, not the unit's |
+| AT-M10 | Late SANA-II replies act on an interface's new state | Medium; depends on the driver | no | corrected, `45f9defe00` |
+
+| AT-M12 | A reload of the configuration takes the IPv6 link-local address of an interface that did not change out of use for about 1.7 s | Low to medium: `bind()` gives `EADDRNOTAVAIL`, what is sent from it is lost; ends by itself | no | **open**, not corrected; the same on the control |
+
+### AT-M12: IPv6 after a reload
+
+`NCMD_RELOAD` sets the interfaces up again. For IPv4 the stack remembers the addresses that were
+in use and does not probe them again (`arp_dad_reload()`, `net/sana2arp.c`). IPv6 has nothing
+like it: `nd6_dad_start()` runs for every link-local address, eth0's too when only eth1 changed.
+Seen with `ifstate` before and after `cunit-net-mcastgone`, the same on both stacks. What is
+left after that is as it should be: the addresses are ready after 1.7 s (IPv6) and about 5 s
+(IPv4 of eth1, which is new), eth1 has a new index, and the routing table is what it was. RFC
+4862 asks for detection when an address is assigned; whether a reload has to count as that is
+the question for the correction. Found by the qualification, not part of this step.
+
+### AT-M08: down and up at once
+
+- **Reproduction**, independent of `cmsg`: `ifbounce`, or `cunit-net-ifupdown`. On the control
+  16 of 16 cycles with 0 ticks between the two requests fail, idle and with traffic; none of
+  70 with 1 to 50 ticks. First seen as `cunit-net-cmsg` failing (`ENETDOWN`) after `cunit-net-addr6`.
+- **Cause.** `SIOCSIFFLAGS` called `sana_up()` only if no read was with the driver. Reads that
+  `sana_down()` aborts count until `sana_poll()` has seen their replies, so `S2_ONLINE` was
+  never sent. `IFF_UP` was set all the same, the reads went back to an offline device, failed,
+  and the interface went down.
+- **Origin.** Not AmiTCP: the 2009 import tests `IFF_UP`. `23816a56a4` (2026-03-01) replaced
+  that with `ss_ip.sent == 0`, for DHCP's early `IFF_UP`; `64d00bf2da` made it
+  `sana_reading()`. The control with the old test back passes every cycle. That shows the
+  cause; builds of the historical revisions and a bisect were not made.
+- **Earlier work.** #2806 handles the same window for the carrier event request only, and says
+  its path was checked in code only. #2717 (reads lost for want of memory), #2067 (life of the
+  event request), #2258 (`tap.device` events) and #2299 (IPv6 link-local; its test is what
+  exposed this) neither cause nor cover it.
+- **Scope.** The generic stack. The error is in the test before any driver is called. Run with
+  `tap.device` only; no other driver was run.
+- **Condition.** Shows only when the interface is the one user of its device. `sana_down()` sends
+  `S2_OFFLINE` only if `lib_OpenCnt == 1`, and that counts every unit: with eth1 on the same
+  driver the control passes all cycles. Tests that take an interface down need a guest with one
+  interface; `run-suite.sh` has both. See AT-M11.
+- **State of the interface.** `IFF_UP` is the administrative flag, set even if `S2_ONLINE` was
+  not sent. `IFF_DRV_RUNNING` says the device is configured and stays set through down/up.
+  Neither says the device is online, which is what `SSF_ONLINE` now does. Addresses are kept
+  and are not probed again after a down/up; RFC 5227 has no part in this defect.
+
+### AT-M10: late replies
+
+Audit of the requests' life (sent, aborted, replied, counted, sent again):
+
+- A read that comes back with `S2ERR_OUTOFSERVICE` after the interface is up again took it
+  down: with `fault-sana`, once for each of 260 reads. Several drivers in the tree use that
+  error for a unit that is offline; which of them give it to reads pending at `S2_OFFLINE` was
+  not established driver by driver. In AmiTCP's code too.
+- An `ONLINE` event answered before `SIOCSIFFLAGS` took the interface down still ran
+  `sana_restore()`. In AmiTCP's code too.
+- Correction: requests carry the interface's generation; an older reply only gives its request
+  back. The outcome does not depend on the order: replies before, after and half before the up,
+  oldest or last first, both errors. At rest, reads sent equal reads wanted, sent plus idle
+  equal all requests, and clusters in use are those of the start: nothing duplicated or leaked.
+- Buffers: a read's cluster is freed or given to the new read by `ioip_alloc_mbuf()`; no
+  change was needed.
+- **SMP, reproduced without chance.** With the stack on another CPU than the program, the control
+  passes `cunit-net-ifupdown`: the stack takes the replies while the program is between its two
+  requests, and the window closes. That run shows nothing about the correction. Two others do:
+  `fault-sana`, which holds the replies past the second request, fails on the control in 18 of its
+  34 cases with stack and program on CPUs 1 and 2; and with both on one CPU `cunit-net-ifupdown`
+  fails there as on UP. The corrected stack passes both. The injection is in test builds only.
+- SMP: replies are taken and handled under the spl semaphore, as is `SIOCSIFFLAGS`; the
+  generation is written and read only there. Passed with the stack and the test on different CPUs.
+
+### AT-M09: TCP without mbufs
+
+`tcp_output()` turned a failed `m_copy()` into an empty segment, and could send the FIN without
+the data before it: 146,928 bytes accepted, 130,656 delivered, then a normal end. It also could
+return with no timer running, so nothing sent the rest. `fault-send:5` shows the truncation
+each time. The stall was seen under real pressure only (`cunit-net-sendmem`).
+AT-M07 without this correction made stalls more frequent, so the order of the commits matters.
+
+## Qualification, 2026-12-23
+
+Hosted x86_64, both stacks with the same test programs; the stack built from the branch's tip is
+byte for byte the one that ran. No binary here has fault injection or counters, but the
+`fault-*` rows, which say so. [Acceptance rule](../../tests/arostcp/README.md#result-and-acceptance).
+
+| Run | Corrected | Control `d02e9b6ff6` |
+|---|---|---|
+| Suite, one CPU: 80 programs, 4 of them again with one interface | **passed**: 81 PASS, 3 PARTIAL; 511 tests run, 0 failed | as it should: 5 programs EXPECTED, no other failure |
+| Each program after a reload of the configuration (66 guests, 132 program runs) | **passed**: 132 PASS | as it should: `iovec` EXPECTED, 131 PASS |
+| `fault-sana`, `fault-send:5`, `fault-send:6` | passed | all three show their defect |
+| Suite, SMP, stack on CPU 1, tests on CPU 2 | **not passed**: 80 PASS, 3 PARTIAL, 1 FAIL (`tcpinfo`, AT-T03, as often on the control) | one interface: AT-M08 not reproduced there, see AT-M08 |
+| `fault-sana`, SMP, two CPUs | passed | shows AT-M08 and AT-M10 |
+| `cunit-net-ifupdown`, SMP, one CPU for both | passed | shows AT-M08 |
+
+The SMP suite ran before `modlib` and `netconfig` got their last SKIP lines; nothing else differs.
+The four return codes other than 0 of earlier runs (5, 5, 10, 10) were the controls of
+`fault-sana` and `fault-send` saying that they found the defect.
+
+### What is left out
+
+12 checks in 3 programs, the same on both stacks:
+
+| Program | Not made | Why |
+|---|---|---|
+| `modlib`, 1 part of a test | a module that is part of the stack program is refused for unloading | this build has none |
+| `modstop`, 8 tests | for `inet` and for `inet6`: stop and start; unload and load; ten cycles of each without losing memory | other programs of the guest hold sockets (4 and 1 users) |
+| `netconfig`, 3 tests | a reload reads `db/netdb` and drops the reader; it is refused without the reader; ten reloads leave memory as it was | no `ENV:AROSTCP/db/netdb` in the guest |
+
+## Defects of the tests
+
+| ID | Defect | State |
+|---|---|---|
+| AT-T01 | `cunit-net-arpqueue` ran while its address was being probed, and its fragment test then passed without testing | corrected, `d7f228efc3`: `st_ready_wait()` asks `SIOCGIFAFLAG_IN`; the skip is printed |
+| AT-T02 | `cunit-net-cmsg` depended on `cunit-net-addr6` leaving the interface up | resolved by AT-M08; the test had been right to fail |
+| AT-T03 | `cunit-net-tcpinfo`, autosizing, fails now and then on SMP: it needs the sender to outrun the stack | **open**, low, explained: a precondition of the test that is not always there, [see below](#at-t03-the-send-buffer-does-not-grow). Not a regression and not a failure of the growth |
+| AT-T04 | Tests left out for lack of a second interface | corrected in `run-guest.sh` (eth1) |
+| AT-T06 | Tests that send from the IPv6 link-local address took for granted that it was ready. After the start, or right after `cunit-net-mcastgone` (its reload starts detection again), 17 programs failed or skipped: `nd6limits`, `ndqueue6` and the 15 named in the commit. **Not a regression:** `ndqueue6` failed in 5 of 24 runs on the control and 5 of 24 on the corrected stack; `prefix6if` failed every time on both | corrected, `d7f228efc3`: each waits with `st_ready_wait6()`, which asks `SIOCGIFAFLAG_IN6` every 100 ms, for 10 s at most, and prints what is missing. `ndqueue6` then 0 of 48. `run-after.sh` repeats the sweep |
+| AT-T07 | 79 `CU_PASS("... skipping")` and 12 other places left a test without a line in the log | corrected, `c93b89540f`: `ST_SKIP()`, `ST_SKIP_PART()`; a 92nd place is in `cunit-net-ifupdown`, which comes with AT-M08 |
+| AT-T08 | `cunit-net-scope6` reads without a time limit: if the datagram does not come, it hangs instead of failing | **open**, low: does not happen once the address is ready; `summary.sh` reports it as UNFINISHED |
+| AT-T05 | 12 checks are not made in these guests: see [what is left out](#what-is-left-out) | **open**, low: give the guest `ENV:AROSTCP/db`; see whether the others can run |
+
+### AT-T03: the send buffer does not grow
+
+Counted inside both stacks with `fault/autosize-count.patch`, for diagnosis only
+([numbers](evidence/2026-12-23-send-ifupdown/tcpinfo-autosize-smp.txt)):
+
+- **When the test fails the condition never came up.** In the two failed first runs, one on each
+  stack, `tcp_output()` looked 4,222 and 4,266 times; the buffer was never 7/8 full, 64 and
+  61 % at most. Growth was not tried once, so it did not fail.
+- **When the condition came up the buffer grew,** in all other 18 runs, on both stacks. Of the
+  tries, part is refused after the first growths: the limits on the pool in
+  `tcp_autobuf_grow()`, which are its policy.
+- **Cause.** With the stack on another CPU it empties the buffer while the program writes. With
+  both on one CPU, the experimental control, the condition is met 78 to 202 times in 4 MB and
+  no run failed (0 of 24 on each stack). On two CPUs 8 of 32 fail on each stack. That the
+  counts are equal is not the argument; the counters are. The corrections do not touch the
+  condition or the growth.
+- **The counters** only read and add, under the lock `tcp_output()` holds already, with at most 64
+  comparisons more. The failure stayed as frequent (4 of 20 runs). Growth policy unchanged.
+- **Next:** the test has to bring the condition about, or say `ST_SKIP_PART()` when it did not come
+  up, which needs a counter it can read. SMP with separate CPUs stays in the qualification.
+
+## Legitimate behaviour
+
+| ID | Behaviour |
+|---|---|
+| AT-L01 | RFC 5227: for 3 to 7 s after the start an address is tentative; what is sent from it is dropped and `sendto()` reports success. Kept as it is |
+| AT-L02 | `ENOBUFS` with nothing taken, and a short count from a nonblocking stream, are correct answers to exhaustion |
+| AT-L03 | `ENETDOWN` while an interface is administratively down |
+
+## Not done
+
+No execution on m68k or any big-endian target; the changed files compile for m68k without new
+kinds of warnings. No second SANA-II driver. No bisect with historical builds. The injected
+late replies were run with one interface only.

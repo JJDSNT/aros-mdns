@@ -1,0 +1,67 @@
+--- a/workbench/network/common/include/sys/mbuf.h
++++ b/workbench/network/common/include/sys/mbuf.h
+@@ -226,7 +226,37 @@
+  * allocates an mbuf and initializes it to contain a packet header
+  * and internal data.
+  */
++/* TEST ONLY: fail the allocations a test program asks for (its public port,
++ * mbfault.h of aros-mdns). Never for a normal build. */
++struct mbfault {
++	struct MsgPort port;
++	struct Task *task;
++	volatile LONG armed, skip, fail, count, hits, present;
++};
++static inline int mb_fault(void)
++{
++	struct mbfault *f;
++	int r = 0;
++
++	Forbid();
++	f = (struct mbfault *)FindPort((STRPTR)"AROSTCP.mbfault");
++	if (f) {
++		f->present = 1;
++		if (f->armed && (f->task == NULL || f->task == FindTask(NULL))) {
++			LONG n = f->count++;
++
++			if (n >= f->skip && n - f->skip < f->fail) {
++				f->hits++;
++				r = 1;
++			}
++		}
++	}
++	Permit();
++	return r;
++}
++
+ #define	MGET(m, canwait, type) { \
++	if (mb_fault()) (m) = NULL; else { \
+ 	MBUF_LOCK(); \
+         (m) = mfree; \
+ 	if (m) { \
+@@ -239,7 +269,7 @@
+ 		(m)->m_flags = 0; \
+ 	} else \
+ 		(m) = m_retry((canwait), (type)); \
+-	MBUF_UNLOCK(); \
++	MBUF_UNLOCK(); } \
+ }
+ 
+ #define	MGETHDR(m, canwait, type) { \
+@@ -260,7 +290,7 @@
+  */
+ 
+ #define	MCLALLOC(p, canwait) \
+-	{ MBUF_LOCK(); \
++	{ if (mb_fault()) (p) = NULL; else { MBUF_LOCK(); \
+ 	  if (mclfree == 0) \
+ 		(void)m_clalloc(mbconfig.clusterchunk, (canwait)); \
+ 	  if ((p) = mclfree) { \
+@@ -268,7 +298,7 @@
+ 		mclfree = (p)->mcl.mcl_next; \
+ 		(p)->mcl.mcl_refcnt = 1; \
+ 	  } \
+-	  MBUF_UNLOCK(); \
++	  MBUF_UNLOCK(); } \
+ 	}
+ 
+ #define	MCLGET(m, canwait) \

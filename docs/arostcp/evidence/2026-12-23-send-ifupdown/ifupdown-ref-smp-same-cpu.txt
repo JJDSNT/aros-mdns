@@ -1,0 +1,36 @@
+eth0: 192.168.166.2 was tentative, ready after 2600 ms
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: IFUPDOWN_Suite
+  Test: down and up, idle ...
+     0 ticks: 8 of 8 cycles failed (e) 
+     1 ticks: 0 of 8 cycles failed (0) 
+     2 ticks: 0 of 8 cycles failed (0) 
+     5 ticks: 0 of 8 cycles failed (0) 
+    10 ticks: 0 of 8 cycles failed (0) 
+    50 ticks: 0 of 3 cycles failed (0) FAILED
+    1. matrix:cunit-net-ifupdown.c:177  - CU_ASSERT_EQUAL(failed,0)
+  Test: down and up under traffic ...
+     0 ticks: 7 of 8 cycles failed (e) 
+     1 ticks: 0 of 8 cycles failed (0) 
+     2 ticks: 0 of 8 cycles failed (0) 
+     5 ticks: 0 of 8 cycles failed (0) 
+    10 ticks: 0 of 8 cycles failed (0) 
+    50 ticks: 0 of 3 cycles failed (0) FAILED
+    1. matrix:cunit-net-ifupdown.c:177  - CU_ASSERT_EQUAL(failed,0)
+  Test: one after another ...FAILED
+    1. testIFUPDOWN_TIMES:cunit-net-ifupdown.c:206  - CU_ASSERT_EQUAL(cycle(0, t),0)
+  Test: down it stays down ...FAILED
+    1. testIFUPDOWN_DOWN:cunit-net-ifupdown.c:227  - CU_ASSERT_EQUAL(cycle(0, 0),0)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       99         5       n/a       n/a
+     Tests        :        4         4         0         0
+
+Elapsed Time: 74.400(s)
+

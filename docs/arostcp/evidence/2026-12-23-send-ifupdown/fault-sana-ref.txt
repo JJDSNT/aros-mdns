@@ -1,0 +1,37 @@
+eth0: 192.168.166.2 was tentative, ready after 2100 ms
+start: 10 of 10 answered, reads 260 of 260, requests 388, clusters 256
+PASS: ABORTED, oldest first, just before up (260) #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: ABORTED, oldest first, just before up (260) #1: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: ABORTED, oldest first, just before up (260) #2: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+FAIL: ABORTED, oldest first, after up (260) #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: ABORTED, oldest first, after up (260) #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: ABORTED, oldest first, after up (260) #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+PASS: ABORTED, last first, just before up (260) #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: ABORTED, last first, just before up (260) #1: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: ABORTED, last first, just before up (260) #2: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+FAIL: ABORTED, last first, after up (260) #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: ABORTED, last first, after up (260) #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: ABORTED, last first, after up (260) #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+PASS: OUTOFSERVICE, oldest first, just before up (260) #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: OUTOFSERVICE, oldest first, just before up (260) #1: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: OUTOFSERVICE, oldest first, just before up (260) #2: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+FAIL: OUTOFSERVICE, oldest first, after up (260) #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: OUTOFSERVICE, oldest first, after up (260) #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: OUTOFSERVICE, oldest first, after up (260) #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+PASS: OUTOFSERVICE, last first, just before up (260) #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: OUTOFSERVICE, last first, just before up (260) #1: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: OUTOFSERVICE, last first, just before up (260) #2: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+FAIL: OUTOFSERVICE, last first, after up (260) #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: OUTOFSERVICE, last first, after up (260) #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: OUTOFSERVICE, last first, after up (260) #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: half before, half after up #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: half before, half after up #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+FAIL: half before, half after up #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 1
+held 1 events; FAIL: ONLINE event from before the interface was taken down #0: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 0
+held 1 events; FAIL: ONLINE event from before the interface was taken down #1: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 0
+held 1 events; FAIL: ONLINE event from before the interface was taken down #2: down, 0 of 10 answered, reads 0 of 260, idle 387, events 1, requests 388, clusters 0 (256), taken down by an error 0
+held 1 events; PASS: ONLINE event after SIOCSIFFLAGS put it up #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+held 1 events; PASS: ONLINE event after SIOCSIFFLAGS put it up #1: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+held 1 events; PASS: ONLINE event after SIOCSIFFLAGS put it up #2: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+PASS: the event brings it back #0: up, 10 of 10 answered, reads 260 of 260, idle 128, events 0, requests 388, clusters 256 (256), taken down by an error 0
+18 failed

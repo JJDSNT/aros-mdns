@@ -1,0 +1,19 @@
+start: flags 41 address 0 send 0
+down, 0 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok
+down, 1 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok
+down, 2 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok
+down, 5 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok
+down, 50 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok
+down, 0 ticks, up:
+     0 ms: UP RUNNING, address 0, send errno 0
+  => ok

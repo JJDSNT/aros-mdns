@@ -1,0 +1,32 @@
+eth0: 192.168.166.2 was tentative, ready after 2500 ms
+
+
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+
+
+Suite: IFUPDOWN_Suite
+  Test: down and up, idle ...
+     0 ticks: 0 of 8 cycles failed (0) 
+     1 ticks: 0 of 8 cycles failed (0) 
+     2 ticks: 0 of 8 cycles failed (0) 
+     5 ticks: 0 of 8 cycles failed (0) 
+    10 ticks: 0 of 8 cycles failed (0) 
+    50 ticks: 0 of 3 cycles failed (0) passed
+  Test: down and up under traffic ...
+     0 ticks: 0 of 8 cycles failed (0) 
+     1 ticks: 0 of 8 cycles failed (0) 
+     2 ticks: 0 of 8 cycles failed (0) 
+     5 ticks: 0 of 8 cycles failed (0) 
+    10 ticks: 0 of 8 cycles failed (0) 
+    50 ticks: 0 of 3 cycles failed (0) passed
+  Test: one after another ...passed
+  Test: down it stays down ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       99         0       n/a       n/a
+     Tests        :        4         0         0         0
+
+Elapsed Time: 18.980(s)
+

@@ -1,0 +1,14 @@
+  close/one, allocation 64: count: returned 146928 (errno 0), arrived 130656
+  close/one, allocation 65: count: returned 146928 (errno 0), arrived 130656
+  close/one, allocation 66: count: returned 146928 (errno 0), arrived 130656
+FAIL close/one: 72 cases of 93 allocations, 72 partial, 0 refused; wrong: 8 count, 0 content, 0 stall (given up)
+FAULT-SEND FAILED
+  blocking/one, allocation 169: count: returned -1 (errno 55), arrived 146928
+  blocking/one, allocation 171: count: returned -1 (errno 55), arrived 146928
+  blocking/one, allocation 173: count: returned -1 (errno 55), arrived 146928
+FAIL blocking/one: 184 cases of 231 allocations, 1 partial, 87 refused; wrong: 8 count, 0 content, 0 stall (given up)
+  blocking/all-from, allocation 160: count: returned -1 (errno 55), arrived 146928
+  blocking/all-from, allocation 161: count: returned -1 (errno 55), arrived 146928
+  blocking/all-from, allocation 162: count: returned -1 (errno 55), arrived 146928
+FAIL blocking/all-from: 168 cases of 169 allocations, 10 partial, 158 refused; wrong: 8 count, 0 content, 0 stall (given up)
+FAULT-SEND FAILED

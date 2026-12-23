@@ -1,0 +1,35 @@
+.....................
+----------------------------------------------------------------------
+Ran 21 tests in 0.021s
+
+OK
+UNFINISHED guest sk3-0
+PASS       skipcheck-pass: 2 run, 2 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks
+SKIP       skipcheck-skip: 0 run, 0 passed, 0 failed; skipped 2 whole, 0 partly, 2 checks
+             skipped: skip one: nothing here
+             skipped: skip two: nothing here
+PARTIAL    skipcheck-part: 3 run, 3 passed, 0 failed; skipped 1 whole, 2 partly, 4 checks
+             skipped: skip one: nothing here
+             partly skipped: part one: only half here
+             partly skipped: many: first
+             partly skipped: many: second
+FAIL       skipcheck-fail: 4 run, 1 passed, 3 failed; skipped 1 whole, 3 partly, 4 checks
+             failed, and skipped: fail, then skip: gone after a failure
+             failed, and skipped: fail, then part: gone after a failure
+             failed, and skipped: part, then fail: half gone
+             skipped: skip one: nothing here
+             failed: 1. testFAIL_SKIP:/home/jaime/aros-mdns/tests/arostcp/skipcheck.c:17  - CU_ASSERT_EQUAL(1,2)
+             failed: 1. testFAIL_PART:/home/jaime/aros-mdns/tests/arostcp/skipcheck.c:18  - CU_ASSERT_EQUAL(3,4)
+             failed: 1. testPART_FAIL:/home/jaime/aros-mdns/tests/arostcp/skipcheck.c:19  - CU_ASSERT_EQUAL(5,6)
+FAIL       skipcheck-failonly: 1 run, 0 passed, 1 failed; skipped 1 whole, 1 partly, 2 checks
+             skipped: skip one: nothing here
+             failed, and skipped: fail, then skip: gone after a failure
+             failed: 1. testFAIL_SKIP:/home/jaime/aros-mdns/tests/arostcp/skipcheck.c:17  - CU_ASSERT_EQUAL(1,2)
+FAIL       skipcheck-late: 2 run, 1 passed, 1 failed; skipped 0 whole, 1 partly, 1 checks - failed in each run: 0, 1
+             partly skipped: late skip: gone meanwhile (later run only)
+UNFINISHED skipcheck-crash: 1 run, 1 passed, 0 failed; skipped 0 whole, 0 partly, 0 checks; 1 stopped - no return code of this run; stopped in "hangs", tests after it unknown
+
+PROGRAMS 7: 1 PASS, 1 PARTIAL, 1 SKIP, 3 FAIL, 1 UNFINISHED
+TESTS 19 planned: 13 run, 8 passed, 5 failed; skipped 5 whole, 7 partly, 13 checks, 4 of them in failed tests; 1 stopped
+QUALIFICATION: NOT PASSED: 3 programs FAIL, 1 programs UNFINISHED, guest sk3-0 UNFINISHED
+skipcheck: as expected

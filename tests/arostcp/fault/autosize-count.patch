@@ -1,0 +1,129 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+index d9709ec0be..8a5d9688d4 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+@@ -73,6 +73,10 @@
+ #include "tcp_compat.h"
+ #include <net/netcore_map.h>        /* always the last include */
+ 
++struct tcp_as { void *tp; u_long v[6]; };       /* TEST */
++extern struct tcp_as *tcp_as_of(void *tp);
++
++
+ #ifdef notyet
+ extern struct mbuf *m_copypack();
+ #endif
+@@ -81,6 +85,26 @@ extern struct mbuf *m_copypack();
+ /*
+  * Tcp output routine: figure out what should be sent and send it.
+  */
++/* TEST: of each connection, how often the send buffer's autosizing was
++ * looked at, had 7/8 full, the peer's window too, everything; and grew */
++struct tcp_as tcp_as[64];
++
++struct tcp_as *
++tcp_as_of(void *tp)
++{
++    int i, none = 0;
++
++    for(i = 0; i < 64; i++) {
++        if(tcp_as[i].tp == tp)
++            return &tcp_as[i];
++        if(tcp_as[i].tp == NULL)
++            none = i;
++    }
++    bzero(&tcp_as[none], sizeof(tcp_as[none]));
++    tcp_as[none].tp = tp;
++    return &tcp_as[none];
++}
++
+ int
+ tcp_output(tp)
+ register struct tcpcb *tp;
+@@ -181,12 +205,28 @@ again:
+      * it grows by TCP_AUTOSNDBUF_INC, up to tcp_autosndbuf_max, while the
+      * cluster pool has room (tcp_autobuf_grow()).
+      */
++    if((so->so_snd.sb_flags & SB_AUTOSIZE) && tp->t_state == TCPS_ESTABLISHED &&
++            so->so_snd.sb_hiwat < tcp_autosndbuf_max) {
++        u_long *v = tcp_as_of(tp)->v, pct = so->so_snd.sb_cc * 100 / so->so_snd.sb_hiwat;
++
++        v[0]++;
++        if(pct > v[5])
++            v[5] = pct;
++        if(so->so_snd.sb_cc >= so->so_snd.sb_hiwat / 8 * 7) {
++            v[1]++;
++            if(tp->snd_wnd / 4 * 5 >= so->so_snd.sb_hiwat) {
++                v[2]++;
++                if(win >= so->so_snd.sb_cc - off)
++                    v[3]++;
++            }
++        }
++    }
+     if((so->so_snd.sb_flags & SB_AUTOSIZE) && tp->t_state == TCPS_ESTABLISHED &&
+             so->so_snd.sb_hiwat < tcp_autosndbuf_max &&
+             tp->snd_wnd / 4 * 5 >= so->so_snd.sb_hiwat &&
+             so->so_snd.sb_cc >= so->so_snd.sb_hiwat / 8 * 7 &&
+             win >= so->so_snd.sb_cc - off)
+-        (void)tcp_autobuf_grow(tp, &so->so_snd, so->so_snd.sb_hiwat + TCP_AUTOSNDBUF_INC,
++        tcp_as_of(tp)->v[4] += tcp_autobuf_grow(tp, &so->so_snd, so->so_snd.sb_hiwat + TCP_AUTOSNDBUF_INC,
+                                tcp_autosndbuf_max);
+ 
+     if((taop = tcp_gettaocache(tp->t_inpcb)) == NULL) {
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+index 1e1f7b6ae5..b0d71969c1 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+@@ -80,6 +80,10 @@
+ #include <sys/synch.h>
+ #include <net/netcore_map.h>        /* always the last include */
+ 
++struct tcp_as { void *tp; u_long v[6]; };       /* TEST */
++extern struct tcp_as *tcp_as_of(void *tp);
++
++
+ u_int32_t tcp_secret_key[4];
+ 
+ /*
+@@ -837,8 +841,13 @@ register struct tcpcb *tp;
+ {
+     struct inpcb *inp = tp->t_inpcb;
+     struct socket *so = inp->inp_socket;
++    struct tcp_as *as = tcp_as_of(tp);
+ #ifdef RTV_RTT
+     register struct rtentry *rt;
++#endif
++
++    as->tp = NULL;
++#ifdef RTV_RTT
+ 
+     /*
+      * If we sent enough data to get some meaningful characteristics,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
+index bef4197365..a3f0a58016 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
+@@ -78,6 +78,10 @@
+ #include <protos/kern/uipc_socket2_protos.h>
+ #include <net/netcore_map.h>        /* always the last include */
+ 
++struct tcp_as { void *tp; u_long v[6]; };       /* TEST */
++extern struct tcp_as *tcp_as_of(void *tp);
++
++
+ /*
+  * TCP protocol interface to socket abstraction.
+  */
+@@ -829,6 +833,12 @@ struct tcpcb *
+ tcp_usrclosed(tp)
+ register struct tcpcb *tp;
+ {
++    u_long *v = tcp_as_of(tp)->v;    /* TEST */
++
++    if(v[0] > 200)
++        bug("[AUTOSIZE] looks %lu full %lu window %lu met %lu grown %lu most %lu%% hiwat %lu\n",
++            v[0], v[1], v[2], v[3], v[4], v[5], (u_long)tp->t_inpcb->inp_socket->so_snd.sb_hiwat);
++
+ 
+     switch(tp->t_state) {
+ 

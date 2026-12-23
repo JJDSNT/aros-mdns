@@ -1,0 +1,13 @@
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+index 57c477daa4..aa919a580a 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+@@ -653,7 +653,7 @@ sana_ioctl(register struct ifnet *ifp, int cmd, caddr_t data)
+          */
+         if((ifr->ifr_flags & IFF_UP) &&
+                 (ssc->ss_if.if_flags & IFF_DRV_RUNNING) &&
+-                !sana_reading(ssc)) {
++                !(ssc->ss_if.if_flags & IFF_UP)) {
+             D(bug("[AROSTCP:SANA] %s: SIFFLAGS bringing interface up .. \n", __func__));
+             sana_up(ssc);
+         }

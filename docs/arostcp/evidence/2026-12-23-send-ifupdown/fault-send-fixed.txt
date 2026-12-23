@@ -1,0 +1,5 @@
+PASS close/one: 84 cases of 100 allocations, 84 partial, 0 refused; wrong: 0 count, 0 content, 0 stall
+FAULT-SEND PASSED
+PASS blocking/one: 222 cases of 223 allocations, 1 partial, 1 refused; wrong: 0 count, 0 content, 0 stall
+PASS blocking/all-from: 222 cases of 223 allocations, 220 partial, 1 refused; wrong: 0 count, 0 content, 0 stall
+FAULT-SEND PASSED

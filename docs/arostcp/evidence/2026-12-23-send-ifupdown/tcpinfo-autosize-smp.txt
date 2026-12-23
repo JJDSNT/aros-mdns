@@ -1,0 +1,33 @@
+# AT-T03. autosize-count.patch: diagnosis only, no part of any qualified binary
+
+## stack CPU 1, test CPU 2
+cn2-ref-1: 1 x 4 MB, buffer 146988 -> 245292: grew; looked at 1434, 7/8 full 16, condition met (growth tried) 6, grew 6, at most 99% full
+cn2-ref-2: 1 x 4 MB, buffer 146988 -> 278060: grew; looked at 1407, 7/8 full 18, condition met (growth tried) 8, grew 8, at most 99% full
+cn2-ref-3: 1 x 4 MB, buffer 146988 -> 212524: grew; looked at 1427, 7/8 full 13, condition met (growth tried) 4, grew 4, at most 99% full
+cn2-ref-4: 3 x 4 MB, buffer 146988 -> 146988: DID NOT GROW; looked at 4266, 7/8 full 0, condition met (growth tried) 0, grew 0, at most 61% full
+cn2-ref-5: 3 x 4 MB, buffer 146988 -> 278060: grew; looked at 4266, 7/8 full 19, condition met (growth tried) 8, grew 8, at most 99% full
+cn2-new-1: 1 x 4 MB, buffer 146988 -> 228908: grew; looked at 1447, 7/8 full 36, condition met (growth tried) 5, grew 5, at most 99% full
+cn2-new-2: 1 x 4 MB, buffer 146988 -> 261676: grew; looked at 1407, 7/8 full 11, condition met (growth tried) 7, grew 7, at most 91% full
+cn2-new-3: 1 x 4 MB, buffer 146988 -> 294444: grew; looked at 1419, 7/8 full 18, condition met (growth tried) 9, grew 9, at most 99% full
+cn2-new-4: 3 x 4 MB, buffer 146988 -> 146988: DID NOT GROW; looked at 4222, 7/8 full 0, condition met (growth tried) 0, grew 0, at most 64% full
+cn2-new-5: 1 x 4 MB, buffer 146988 -> 458284: grew; looked at 1458, 7/8 full 101, condition met (growth tried) 35, grew 19, at most 99% full
+
+## stack and test on CPU 1
+cn1-ref-1: 1 x 4 MB, buffer 146988 -> 376364: grew; looked at 1528, 7/8 full 264, condition met (growth tried) 202, grew 14, at most 99% full
+cn1-ref-2: 1 x 4 MB, buffer 146988 -> 491052: grew; looked at 1529, 7/8 full 354, condition met (growth tried) 90, grew 21, at most 99% full
+cn1-ref-3: 1 x 4 MB, buffer 146988 -> 409132: grew; looked at 1524, 7/8 full 320, condition met (growth tried) 132, grew 16, at most 99% full
+cn1-ref-4: 1 x 4 MB, buffer 146988 -> 491052: grew; looked at 1531, 7/8 full 413, condition met (growth tried) 119, grew 21, at most 99% full
+cn1-ref-5: 1 x 4 MB, buffer 146988 -> 491052: grew; looked at 1530, 7/8 full 336, condition met (growth tried) 78, grew 21, at most 99% full
+cn1-new-1: 1 x 4 MB, buffer 146988 -> 491052: grew; looked at 1530, 7/8 full 391, condition met (growth tried) 100, grew 21, at most 99% full
+cn1-new-2: 1 x 4 MB, buffer 146988 -> 409132: grew; looked at 1527, 7/8 full 322, condition met (growth tried) 144, grew 16, at most 99% full
+cn1-new-3: 1 x 4 MB, buffer 146988 -> 409132: grew; looked at 1525, 7/8 full 271, condition met (growth tried) 123, grew 16, at most 99% full
+cn1-new-4: 1 x 4 MB, buffer 146988 -> 425516: grew; looked at 1531, 7/8 full 329, condition met (growth tried) 119, grew 17, at most 99% full
+cn1-new-5: 1 x 4 MB, buffer 146988 -> 409132: grew; looked at 1526, 7/8 full 328, condition met (growth tried) 149, grew 16, at most 99% full
+
+## Frequency of the failure, plain stacks, both taking turns (runs, two a boot)
+same CPU:
+ref: 0 of 24 runs with a failure
+new: 0 of 24 runs with a failure
+different CPUs:
+ref: 8 of 32 runs with a failure
+new: 8 of 32 runs with a failure
