@@ -36,7 +36,7 @@ Probes: [`mem-probe.c` and `tcp-mem.c`](https://github.com/JJDSNT/aros-websocket
 
 Registered at the owner's request. **Registration only: priorities are unchanged and no implementation is authorized.** Owner principle: correct the root cause in the infrastructure, so that workarounds in consumers do not become permanent.
 
-Measured on hosted x86_64 with AROS `d02e9b6ff6`; sources read at the same revision, paths under `workbench/network/stacks/AROSTCP/bsdsocket`. Consumer: aros-websockets `dfc8ae0`, libwebsockets `9710f89f8a`. To be completed when W2 closes. No big-endian measurement was made.
+Measured on hosted x86_64 with AROS `d02e9b6ff6`; sources read at the same revision, paths under `workbench/network/stacks/AROSTCP/bsdsocket`. Consumer: aros-websockets `dfc8ae0`, libwebsockets `9710f89f8a`. Final library `e3e31d0`, complete results in the [W2 evidence](https://github.com/JJDSNT/aros-websockets/blob/main/AI_context/research/W2-evidence.md): with the workaround every transfer to 40, 80 and 110 slow readers arrived whole. No big-endian measurement was made.
 
 | ID | Subject | Classification |
 |---|---|---|
