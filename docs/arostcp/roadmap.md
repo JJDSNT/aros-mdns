@@ -13,10 +13,10 @@ The items are grouped by four themes, to be read more easily. **The themes are n
 
 | Theme | Items | Done | Open |
 |---|---|---|---|
-| [1. Functional modernization](#1-functional-modernization) | interfaces and addresses, socket API, IPv6, TCP | AT-M01 to M06, M14, M18, M20 to M25, M27 to M29, M31 to M36 | AT-M13, M16 and the alias prefix (AT-M01) into the integrated stack; AT-M12, M15, M17, M19 |
+| [1. Functional modernization](#1-functional-modernization) | interfaces and addresses, socket API, IPv6, TCP | AT-M01 to M06, M08, M10, M14, M18, M20 to M25, M27 to M29, M31 to M36 | AT-M13, M16 and the alias prefix (AT-M01) into the integrated stack; AT-M11, M12, M15, M17, M19 |
 | [2. Performance and memory management](#2-performance-and-memory-management) | send path, mbuf pool, buffers | AT-M07 (count), M09, P01 | **AT-P02 with P03, architecture open**; AT-P04, M30, T03 |
 | [3. Portability and endianness](#3-portability-and-endianness) | m68k, byte order, qualification of the sum | Q1, one CPU and SMP, **but on SMP one test fails now and then (`AUTOSIZE`, AT-T03) and reloads under load were not run**; Q2, m68k, in emulation only | AT-E01 with M26; Q3 to Q5; a real Amiga |
-| [4. Evolution of the integration with SANA-II](#4-evolution-of-the-integration-with-sana-ii) | interfaces and drivers, observability | AT-M08, M10 | AT-M11; AT-S00 to S06 |
+| [4. Evolution of the integration with SANA-II](#4-evolution-of-the-integration-with-sana-ii) | observability of the interfaces | - | AT-S00 to S06, planned, not begun |
 
 **Integrated stack:** `claude/arostcp-integration-5`, `5a32868f9f`. Suite: hosted x86_64, one CPU 569 of 569; SMP 568 of 569 (`AUTOSIZE`, AT-T03); m68k, emulated, 519 of 519
 ([evidence](evidence/2026-12-23-m36-m68k/README.md)). **Upstream:** two PRs open, #2896 and #2897; the rest waits for the owner.
@@ -27,13 +27,13 @@ Decided by the owner on 2026-12-17 and 2026-12-23.
 
 | Step | What | Theme | State |
 |---|---|---|---|
-| 1, 2a to 2e | AT-M01 to AT-M10, M14, M18, M20 | 1, 2, 4 | done on the fork; AT-M04 submitted, #2897 |
+| 1, 2a to 2e | AT-M01 to AT-M10, M14, M18, M20 | 1, 2 | done on the fork; AT-M04 submitted, #2897 |
 | 2f | [Qualification](#qualification-still-owed), Q1 to Q5 | 3, 1 | Q1 and Q2 done but for what is listed there; Q3 to Q5 open |
 | 3a to 3h | AT-M25, P01, M21, M28, M29 with M31, M22, M27, M23, M24, M32 to M36 | 1, 2 | done on the fork. AT-M25 owes a real Rust program |
 | **3i** | **AT-M13, AT-M16 and the alias prefix into the integrated stack** | 1 | **open, first of the next sum** |
 | 4 | Characterization on m68k, before the pool's architecture | 3, for 2 | done in emulation. Open: a real Amiga, a second interface |
 | **5** | **AT-P02 with AT-P03, the pool** | 2 | **architecture open**; a session of its own |
-| 6 | AT-M12, M15, M17, M19, M11, M30; AT-T03, T05, T08, T09 | all | open, lower |
+| 6 | AT-M12, M15, M17, M19, M11, M30; AT-T03, T05, T08, T09 | 1, 2; T05, T08, T09 all | open, lower |
 | 7 | AT-E01, with AT-M26 | 3 | open, not started |
 | - | AT-P04, an investigation | 2 | open |
 | after AT-M | AT-S00 to AT-S06 | 4 | planned; implementation not authorized |
@@ -46,6 +46,7 @@ AT-M comes before discretionary AT-S work; a critical defect that is demonstrate
 
 - Not submitted: **interfaces and addresses** (AT-M01 to M03, M05, M06, M14, M18, M20, M21, M25): one inventory inside the stack, read by all, with public `getifaddrs()`,
   names and indices, the routing sysctl and `ioctl()`; **IPv6** (AT-M22 to M24, M27 to M29, M31 to M35): state and limits for each interface, reassembly, options; **TCP** (AT-M36): the timeout, a regression of ours.
+- Not submitted, **interfaces and their drivers**, which touch SANA-II: AT-M08, an interface down and up at once; AT-M10, late replies that acted on its new state. Seen only with `tap.device`.
 - Submitted, waiting for review (#2897): AT-M04, the caller's `iovec` left alone.
 
 **Open**
@@ -53,6 +54,7 @@ AT-M comes before discretionary AT-S work; a critical defect that is demonstrate
 | Step | Item | Accepted when |
 |---|---|---|
 | 3i | AT-M13, AT-M16, alias prefix: qualified only by themselves, **missing in the integrated stack**. AT-M13 is memory corruption, High. First of the next sum | none recorded |
+| 6 | AT-M11: with two units of one driver open, one taken down does not put its unit offline. By reading; effect on hardware not measured | none recorded |
 | 6 | AT-M12: a configuration reload takes an unchanged interface's IPv6 link-local address out of use for about 1.7 s | open question: [does a reload count as an assignment](defects.md#at-m12-ipv6-after-a-reload) (RFC 4862)? |
 | 6 | AT-M15: address and interface lists read without a lock. By reading, not reproduced | API lock and `spl` around the readers ([contract](address-inventory.md#locks)) |
 | 6 | AT-M17: the routing socket's address messages in another order than the BSDs'. By reading, not reproduced | none recorded |
@@ -114,15 +116,10 @@ The tests' own open defects, step 6: AT-T05 (12 checks not made in these guests)
 
 How AROSTCP uses SANA-II, not a redesign of the specification: the use, in the stack, of the statistics and diagnostics SANA-II already has: the gap is in the stack, not in the specification. A driver's limitations are a separate matter.
 
-**Done**
-
-- AT-M08, an interface down and up at once; AT-M10, late replies that acted on its new state. Seen only with `tap.device`.
-
 **Open**
 
 | Step | Item | Accepted when |
 |---|---|---|
-| 6 | AT-M11: with two units of one driver open, one taken down does not put its unit offline. By reading; effect on hardware not measured | none recorded |
 | after AT-M | AT-S00: inventory of counters and statistics, reproduced | gates and acceptance of each in [SANA-II observability](sana2-observability.md#proposed-delivery-gates) |
 | | AT-S01: the stack's own counters right (`netstat -i`) | |
 | | AT-S02, S03: the driver's statistics, by type of packet and global | |
