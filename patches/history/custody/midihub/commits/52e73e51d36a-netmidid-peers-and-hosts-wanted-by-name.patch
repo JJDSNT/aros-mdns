@@ -1,0 +1,538 @@
+From 52e73e51d36a330c62e382829aeff8ba55dec950 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 01:45:55 -0300
+Subject: netmidid: peers and Hosts wanted by name
+
+A peer the configuration names by its session's name (peer_name) is
+invited wherever it is advertised as _apple-midi._udp, and again when
+it comes back; a Network MIDI 2.0 Host named by its endpoint
+(midi2_peer_name) is found as _midi2._udp the same way and the service
+becomes its Client.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Rsgy84QZpdU4vZ2u1yGBNg
+---
+ workbench/network/netmidi/netmidid/config.c   |  13 ++
+ .../network/netmidi/netmidid/discovery.c      | 137 ++++++++++++++++++
+ .../network/netmidi/netmidid/discovery.h      |  36 +++++
+ .../netmidi/netmidid/include/netmidi/config.h |   6 +
+ workbench/network/netmidi/netmidid/main.c     |  92 ++++++++++++
+ .../netmidi/netmidid/services.d/netmidi       |  11 +-
+ 6 files changed, 290 insertions(+), 5 deletions(-)
+
+diff --git a/workbench/network/netmidi/netmidid/config.c b/workbench/network/netmidi/netmidid/config.c
+index 8feff82f8470d293b61f1981eef2dd8b2ac3c8e4..9b2eb81927a273a590f1e51c32946d868e8c5291 100644
+--- a/workbench/network/netmidi/netmidid/config.c
++++ b/workbench/network/netmidi/netmidid/config.c
+@@ -89,6 +89,8 @@ int netmidi_config_save(const char *path,
+     if (config->peer_ip[0])
+         fprintf(file, "peer_ip=%s\npeer_port=%u\n", config->peer_ip,
+                 (unsigned)config->peer_port);
++    if (config->peer_name[0])
++        fprintf(file, "peer_name=%s\n", config->peer_name);
+     if (config->max_peers)
+         fprintf(file, "max_peers=%d\n", config->max_peers);
+     if (config->latency_ms)
+@@ -100,6 +102,8 @@ int netmidi_config_save(const char *path,
+     if (config->midi2_peer_ip[0])
+         fprintf(file, "midi2_peer_ip=%s\nmidi2_peer_port=%u\n",
+                 config->midi2_peer_ip, (unsigned)config->midi2_peer_port);
++    if (config->midi2_peer_name[0])
++        fprintf(file, "midi2_peer_name=%s\n", config->midi2_peer_name);
+     for (port = 0; port < 16; ++port) {
+         if (config->port_name[port][0])
+             fprintf(file, "applemidi.port.%d=%s\n", port,
+@@ -157,6 +161,9 @@ int netmidi_config_load(const char *path, struct netmidi_network_config *config)
+             if (!*value || take(next.session_name, sizeof(next.session_name), value))
+                 goto done;
+             next.session_name_given = 1;
++        } else if (strcmp(key, "peer_name") == 0) {
++            if (!*value || take(next.peer_name, sizeof(next.peer_name), value))
++                goto done;
+         } else if (strcmp(key, "max_peers") == 0) {
+             char *end;
+             unsigned long peers;
+@@ -187,6 +194,10 @@ int netmidi_config_load(const char *path, struct netmidi_network_config *config)
+         } else if (strcmp(key, "midi2_peer_ip") == 0) {
+             if (!*value || take(next.midi2_peer_ip, sizeof(next.midi2_peer_ip), value))
+                 goto done;
++        } else if (strcmp(key, "midi2_peer_name") == 0) {
++            if (!*value || take(next.midi2_peer_name,
++                                sizeof(next.midi2_peer_name), value))
++                goto done;
+         } else if (strncmp(key, "networkmidi2.port.", 18) == 0) {
+             if (port_name(key + 18, value, next.midi2_port_name))
+                 goto done;
+@@ -201,6 +212,8 @@ int netmidi_config_load(const char *path, struct netmidi_network_config *config)
+     if ((!!next.midi2_peer_ip[0] != !!next.midi2_peer_port) ||
+         (next.midi2_peer_ip[0] && !next.midi2_port))
+         goto done;
++    if (next.midi2_peer_name[0] && !next.midi2_port)
++        goto done;
+     *config = next;
+     result = 0;
+ done:
+diff --git a/workbench/network/netmidi/netmidid/discovery.c b/workbench/network/netmidi/netmidid/discovery.c
+index caf12f43c632fed3803f78da910d36bbd984ec12..adceb36aa401ee68726e96a7c4a4a4535efe9e19 100644
+--- a/workbench/network/netmidi/netmidid/discovery.c
++++ b/workbench/network/netmidi/netmidid/discovery.c
+@@ -6,9 +6,11 @@
+ 
+ #include <string.h>
+ 
++#include <aros/asmcall.h>
+ #include <exec/libraries.h>
+ #include <exec/memory.h>
+ #include <proto/exec.h>
++#include <utility/hooks.h>
+ #include <proto/bonami.h>
+ #include <bonami/mdns.h>
+ 
+@@ -80,8 +82,105 @@ int netmidi_discovery_item(char *text, unsigned long size, const char *key,
+     return 0;
+ }
+ 
++int netmidi_discovery_browse(struct netmidi_discovery *discovery,
++                             const char *type)
++{
++    if (!discovery || !type ||
++        discovery->browses == NETMIDI_DISCOVERY_BROWSES)
++        return -1;
++    discovery->browse[discovery->browses].type = type;
++    return discovery->browses++;
++}
++
++int netmidi_discovery_next(struct netmidi_discovery *discovery,
++                           struct netmidi_discovered *event)
++{
++    if (!discovery || !event || discovery->read == discovery->written)
++        return 0;
++    /* overtaken: the oldest ones are lost, the newest kept */
++    if (discovery->written - discovery->read > NETMIDI_DISCOVERY_EVENTS)
++        discovery->read = discovery->written - NETMIDI_DISCOVERY_EVENTS;
++    *event = discovery->event[discovery->read % NETMIDI_DISCOVERY_EVENTS];
++    ++discovery->read;
++    return 1;
++}
+ 
+ 
++/* Called in mdnsd's process, not ours: it may only copy what it is given.
++ * The program looks at the ring from its own loop. */
++AROS_UFH3(static IPTR, browse_hook,
++    AROS_UFHA(struct Hook *, hook, A0),
++    AROS_UFHA(APTR, object, A2),
++    AROS_UFHA(struct MDNSBrowseMsg *, message, A1))
++{
++    AROS_USERFUNC_INIT
++
++    struct netmidi_discovery *discovery = hook->h_Data;
++    struct netmidi_discovered *event;
++    unsigned int i;
++
++    (void)object;
++    if (message->bm_Code == MEVENT_ADD &&
++        (!message->bm_Instance.si_HostAddr || !message->bm_Instance.si_Port))
++        return 0;                   /* not resolved yet: it will come again */
++    if (message->bm_Code != MEVENT_ADD && message->bm_Code != MEVENT_REMOVE)
++        return 0;
++    Forbid();
++    event = &discovery->event[discovery->written % NETMIDI_DISCOVERY_EVENTS];
++    for (i = 0; i + 1 < sizeof(event->name) &&
++                message->bm_Instance.si_Name[i]; ++i)
++        event->name[i] = message->bm_Instance.si_Name[i];
++    event->name[i] = 0;
++    /* the address arrives in network order */
++    {
++        const UBYTE *b = (const UBYTE *)&message->bm_Instance.si_HostAddr;
++        event->address = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
++                         ((uint32_t)b[2] << 8) | b[3];
++    }
++    event->port = message->bm_Instance.si_Port;
++    event->present = message->bm_Code == MEVENT_ADD;
++    event->browse = (int)(IPTR)hook->h_SubEntry;
++    /* The text record comes as its items with a space between, a space
++       inside an item with a backslash before it. */
++    event->endpoint[0] = 0;
++    {
++        static const char key[] = "UMPEndpointName=";
++        const char *text = (const char *)message->bm_Instance.si_TXT;
++        unsigned int length = message->bm_Instance.si_TXTLength;
++        unsigned int at = 0, out;
++
++        while (at < length) {
++            unsigned int k = 0;
++
++            while (k < sizeof(key) - 1 && at + k < length &&
++                   text[at + k] == key[k])
++                ++k;
++            if (k == sizeof(key) - 1) {
++                at += k;
++                for (out = 0; at < length && text[at] != ' ' &&
++                              out + 1 < sizeof(event->endpoint); ++at) {
++                    if (text[at] == '\\' && at + 1 < length)
++                        ++at;
++                    event->endpoint[out++] = text[at];
++                }
++                event->endpoint[out] = 0;
++                break;
++            }
++            /* to the next item: past the next space that is not escaped */
++            while (at < length && text[at] != ' ') {
++                if (text[at] == '\\' && at + 1 < length)
++                    ++at;
++                ++at;
++            }
++            ++at;
++        }
++    }
++    ++discovery->written;
++    Permit();
++    return 0;
++
++    AROS_USERFUNC_EXIT
++}
+ 
+ /* The service went away: what it held for us went with it. */
+ static void forget(struct netmidi_discovery *discovery)
+@@ -92,6 +191,8 @@ static void forget(struct netmidi_discovery *discovery)
+     discovery->engine = 0;
+     for (i = 0; i < discovery->count; ++i)
+         discovery->service[i].reference = NULL;
++    for (i = 0; i < discovery->browses; ++i)
++        discovery->browse[i].reference = NULL;
+ }
+ 
+ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+@@ -108,6 +209,9 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+         else
+             ++pending;
+     }
++    for (i = 0; i < discovery->browses; ++i)
++        if (!discovery->browse[i].reference)
++            ++pending;
+     if (!pending ||
+         (discovery->last_attempt && now - discovery->last_attempt < 100000))
+         return registered;
+@@ -157,6 +261,28 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+             return 0;
+         }
+     }
++    for (i = 0; i < discovery->browses; ++i) {
++        struct TagItem tags[] = {
++            { MDNS_BrowseRef, (IPTR)&discovery->browse[i].reference },
++            { TAG_DONE, 0 }
++        };
++        struct Hook *hook = discovery->browse[i].hook;
++
++        if (discovery->browse[i].reference)
++            continue;
++        if (!hook) {
++            hook = AllocMem(sizeof(*hook), MEMF_PUBLIC | MEMF_CLEAR);
++            if (!hook)
++                return registered;
++            hook->h_Entry = (HOOKFUNC)(APTR)AROS_ASMSYMNAME(browse_hook);
++            hook->h_Data = discovery;
++            hook->h_SubEntry = (APTR)(IPTR)i;       /* which search */
++            discovery->browse[i].hook = hook;
++        }
++        if (BrowseServiceTypeA((STRPTR)discovery->browse[i].type, hook,
++                               tags) != MDNS_OK)
++            discovery->browse[i].reference = NULL;
++    }
+     return registered;
+ }
+ 
+@@ -167,6 +293,12 @@ void netmidi_discovery_close(struct netmidi_discovery *discovery)
+     if (!discovery || !discovery->library)
+         return;
+     BonamiBase = discovery->library;
++    /* the search first: after this the service calls the hook no more */
++    for (i = 0; i < discovery->browses; ++i) {
++        if (discovery->browse[i].reference)
++            StopBrowse(discovery->browse[i].reference);
++        discovery->browse[i].reference = NULL;
++    }
+     for (i = 0; i < discovery->count; ++i) {
+         if (discovery->service[i].reference)
+             DeregisterService(discovery->service[i].reference);
+@@ -178,5 +310,10 @@ void netmidi_discovery_close(struct netmidi_discovery *discovery)
+     CloseLibrary(discovery->library);
+     discovery->library = NULL;
+     BonamiBase = NULL;
++    for (i = 0; i < discovery->browses; ++i) {
++        if (discovery->browse[i].hook)
++            FreeMem(discovery->browse[i].hook, sizeof(struct Hook));
++        discovery->browse[i].hook = NULL;
++    }
+ }
+ 
+diff --git a/workbench/network/netmidi/netmidid/discovery.h b/workbench/network/netmidi/netmidid/discovery.h
+index c1971e7922a694a1e3c37cca8a3611528afef2a1..0da717c694f1ca50aaa56b3cf1b91fa4b49c19ca 100644
+--- a/workbench/network/netmidi/netmidid/discovery.h
++++ b/workbench/network/netmidi/netmidid/discovery.h
+@@ -14,6 +14,20 @@
+  * so. */
+ 
+ #define NETMIDI_DISCOVERY_SERVICES 2
++#define NETMIDI_DISCOVERY_EVENTS 16
++#define NETMIDI_DISCOVERY_BROWSES 2
++
++/* A service instance someone else advertises, as it came or went. */
++struct netmidi_discovered {
++    char name[64];
++    uint32_t address;               /* IPv4, host order; 0 when not known */
++    uint16_t port;
++    int present;                    /* 1 it is there, 0 it left */
++    int browse;                     /* which search found it: what
++                                       netmidi_discovery_browse returned */
++    char endpoint[64];              /* the UMPEndpointName of its text
++                                       record, or empty */
++};
+ 
+ struct netmidi_discovery {
+     void *library;                  /* bonami.library, opened */
+@@ -29,6 +43,16 @@ struct netmidi_discovery {
+     } service[NETMIDI_DISCOVERY_SERVICES];
+     int count;
+     uint64_t last_attempt;
++    struct {
++        const char *type;           /* what to look for, or NULL */
++        void *reference;            /* the search, or NULL */
++        void *hook;
++    } browse[NETMIDI_DISCOVERY_BROWSES];
++    int browses;
++    /* written by the service's process, read by ours */
++    struct netmidi_discovered event[NETMIDI_DISCOVERY_EVENTS];
++    volatile unsigned long written;
++    unsigned long read;
+ };
+ 
+ void netmidi_discovery_init(struct netmidi_discovery *discovery);
+@@ -55,6 +79,18 @@ int netmidi_discovery_item(char *text, unsigned long size, const char *key,
+  * now, -1 where there is no service to ask. */
+ int netmidi_discovery_poll(struct netmidi_discovery *discovery,
+                            uint64_t now);
++/* Asks for instances of type to be looked for. Like a registration, the
++ * search begins at the next poll at which the service answers. Returns
++ * the number events of this search carry in their browse field, -1 when
++ * there is no room for another. */
++int netmidi_discovery_browse(struct netmidi_discovery *discovery,
++                             const char *type);
++/* The next instance that appeared or left, 1, or 0 when there is none
++ * waiting. An instance is reported as present only once its address and
++ * port are known, and may be reported so more than once. Our own
++ * registrations come back here too; the caller knows its own name. */
++int netmidi_discovery_next(struct netmidi_discovery *discovery,
++                           struct netmidi_discovered *event);
+ /* Withdraws everything, with the goodbye the service sends for it. */
+ void netmidi_discovery_close(struct netmidi_discovery *discovery);
+ 
+diff --git a/workbench/network/netmidi/netmidid/include/netmidi/config.h b/workbench/network/netmidi/netmidid/include/netmidi/config.h
+index 5aea03e5f13702e79d90b3c5711ec68e49c71cb4..91d84ec1f7c0fa6c7f67b795c92a21f961f989f0 100644
+--- a/workbench/network/netmidi/netmidid/include/netmidi/config.h
++++ b/workbench/network/netmidi/netmidid/include/netmidi/config.h
+@@ -28,6 +28,12 @@ struct netmidi_network_config {
+      * and "midi2_peer_port". It needs midi2_port. */
+     char midi2_peer_ip[64];
+     uint16_t midi2_peer_port;
++    /* "midi2_peer_name": the Host to invite is the one advertised whose
++     * endpoint is called that, wherever it is. It needs midi2_port. */
++    char midi2_peer_name[64];
++    /* "peer_name": a peer to invite wherever it is advertised under that
++     * session name. */
++    char peer_name[64];
+     /* "latency_ms": added to the time each received event is due, 0 to
+      * 2000. "accept": anyone, nobody, or a list of addresses and session
+      * names with commas between. */
+diff --git a/workbench/network/netmidi/netmidid/main.c b/workbench/network/netmidi/netmidid/main.c
+index d968e8f0c1080da97f6455008f19687d0d82ba47..0e48780ba04daf501f1476777ad184adacf8dd2b 100644
+--- a/workbench/network/netmidi/netmidid/main.c
++++ b/workbench/network/netmidi/netmidid/main.c
+@@ -74,6 +74,11 @@ struct runtime {
+     /* Added to the time every received event is due, in ten-thousandths of
+        a second: room for the network's unevenness, paid for in delay. */
+     uint32_t latency;
++    /* a peer to invite wherever it is advertised, by its session's name */
++    char wanted[64];
++    int wanted_present;
++    uint64_t wanted_tried;
++    uint64_t wanted_wait;
+     char session_name[64];
+     struct applemidi_peers peers;
+     struct stream stream[APPLEMIDI_PEERS_MAX];
+@@ -99,12 +104,15 @@ struct runtime {
+     /* A Host to invite, as its Client */
+     int midi2_host;                 /* its address and port are known */
+     uint64_t midi2_host_key;
++    char midi2_wanted[64];          /* or one advertised under this name */
+     uint64_t midi2_tried;
+     uint64_t midi2_wait;
+     struct netmidi_port_counts midi2_count[NETMIDI2_SESSIONS_MAX];
+     uint64_t published;             /* when the counts were last told */
+     unsigned long unknown_commands; /* AppleMIDI commands not used */
++    int browse_apple;               /* which of discovery's searches */
+     char product_id[PRODUCT_ID_MAX + 1];
++    int browse_midi2;
+     unsigned long midi2_timed;
+     unsigned long midi2_late;
+     struct netmidi_camd_runtime camd;
+@@ -1311,11 +1319,78 @@ static void periodic(struct runtime *rt, uint64_t now)
+     /* The system's mDNS service may come up after us, or again. */
+     {
+         int registered = netmidi_discovery_poll(&rt->discovery, now);
++        struct netmidi_discovered seen;
+ 
+         if (registered > rt->discovered)
+             puts(TAG "advertised by the system mDNS service");
+         if (registered >= 0)
+             rt->discovered = registered;
++        while (netmidi_discovery_next(&rt->discovery, &seen)) {
++            int ours = strcmp(seen.name, rt->session_name) == 0;
++            int wanted = rt->wanted[0] && strcmp(seen.name, rt->wanted) == 0;
++            if (ours)
++                continue;           /* our own registration, come back */
++            if (seen.browse == rt->browse_midi2) {
++                /* a Network MIDI 2.0 Host: known to its user by its
++                   endpoint's name, to the network by its instance's */
++                if (seen.present)
++                    printf(TAG "MIDI 2.0 host \"%s\" (\"%s\") found at %u.%u.%u.%u port %u\n",
++                           seen.endpoint, seen.name,
++                           (unsigned int)(seen.address >> 24),
++                           (unsigned int)((seen.address >> 16) & 255),
++                           (unsigned int)((seen.address >> 8) & 255),
++                           (unsigned int)(seen.address & 255),
++                           (unsigned int)seen.port);
++                else
++                    printf(TAG "MIDI 2.0 host \"%s\" is gone\n", seen.name);
++                if (rt->midi2_wanted[0] &&
++                    (strcmp(seen.endpoint, rt->midi2_wanted) == 0 ||
++                     strcmp(seen.name, rt->midi2_wanted) == 0)) {
++                    if (seen.present) {
++                        rt->midi2_host_key =
++                            ((uint64_t)seen.address << 16) | seen.port;
++                        if (!rt->midi2_host)
++                            rt->midi2_tried = rt->midi2_wait = 0;
++                    }
++                    rt->midi2_host = seen.present;
++                }
++                continue;
++            }
++            if (seen.present)
++                printf(TAG "session \"%s\" found at %u.%u.%u.%u port %u\n",
++                       seen.name, (unsigned int)(seen.address >> 24),
++                       (unsigned int)((seen.address >> 16) & 255),
++                       (unsigned int)((seen.address >> 8) & 255),
++                       (unsigned int)(seen.address & 255),
++                       (unsigned int)seen.port);
++            else
++                printf(TAG "session \"%s\" is gone\n", seen.name);
++            if (!wanted)
++                continue;
++            if (seen.present) {
++                rt->configured = 1;
++                rt->configured_address = seen.address;
++                rt->configured_port = seen.port;
++                if (!rt->wanted_present) {
++                    rt->wanted_wait = 0;        /* newly there: at once */
++                    rt->wanted_tried = 0;
++                }
++            }
++            rt->wanted_present = seen.present;
++        }
++        /* The peer we want is advertised and we have no session with it:
++           invite it, and again more slowly while it does not answer. */
++        if (rt->wanted_present && configured_index(rt) < 0 &&
++            (!rt->wanted_tried ||
++             elapsed_ticks(now, rt->wanted_tried) >= rt->wanted_wait)) {
++            printf(TAG "inviting \"%s\"\n", rt->wanted);
++            invite_configured(rt, now);
++            rt->wanted_tried = now ? now : 1;
++            rt->wanted_wait = rt->wanted_wait ? rt->wanted_wait * 2 :
++                              APPLEMIDI_WANTED_FIRST_WAIT;
++            if (rt->wanted_wait > APPLEMIDI_WANTED_LONGEST_WAIT)
++                rt->wanted_wait = APPLEMIDI_WANTED_LONGEST_WAIT;
++        }
+     }
+     /* The Host we are to be a Client of is known and we have no session
+        with it: invite it, and again more slowly while it does not answer. */
+@@ -1390,6 +1465,7 @@ static int run(void)
+     uint16_t local_port;
+     uint16_t peer_port;
+     uint16_t midi2_port = 0;
++    const char *peer_name = NULL;
+     const char *accept_rule = NULL;
+     int latency_ms = 0;
+     struct netmidi_network_config config;
+@@ -1421,6 +1497,8 @@ static int run(void)
+     latency_ms = config.latency_ms;
+     if (config.accept[0])
+         accept_rule = config.accept;
++    if (config.peer_name[0])
++        peer_name = config.peer_name;
+     local_port = config.local_port;
+     peer_port = config.peer_port;
+     peer_ip = config.peer_ip;
+@@ -1530,6 +1608,9 @@ static int run(void)
+     /* An AppleMIDI session is found under its control port. */
+     netmidi_discovery_add(&rt.discovery, rt.session_name, "_apple-midi._udp",
+                           local_port);
++    rt.browse_apple = netmidi_discovery_browse(&rt.discovery,
++                                               "_apple-midi._udp");
++    rt.browse_midi2 = -1;
+     if (rt.midi2_enabled && config.midi2_peer_ip[0]) {
+         struct in_addr address;
+         address.s_addr = inet_addr(config.midi2_peer_ip);
+@@ -1539,6 +1620,12 @@ static int run(void)
+             rt.midi2_host = 1;
+         }
+     }
++    if (rt.midi2_enabled && config.midi2_peer_name[0]) {
++        snprintf(rt.midi2_wanted, sizeof(rt.midi2_wanted), "%s",
++                 config.midi2_peer_name);
++        rt.browse_midi2 = netmidi_discovery_browse(&rt.discovery,
++                                                   "_midi2._udp");
++    }
+     if (rt.midi2_enabled) {
+         /* A Network MIDI 2.0 Host is found as _midi2._udp, with the two
+            strings it also gives in its Invitation Reply, and its records
+@@ -1555,6 +1642,8 @@ static int run(void)
+         netmidi_discovery_add_text(&rt.discovery, rt.session_name,
+                                    "_midi2._udp", midi2_port, midi2_text, 60);
+     }
++    if (peer_name)
++        snprintf(rt.wanted, sizeof(rt.wanted), "%s", peer_name);
+     if (netmidi_discovery_poll(&rt.discovery, now) < 0)
+         puts(TAG "no system mDNS service: not advertised");
+     if (rt.configured && invite_configured(&rt, now) != 0)
+@@ -1612,6 +1701,9 @@ static int run(void)
+             midi2_release(&rt, now_ticks());
+         netmidi_camd_poll(&rt.camd, send_midi, &rt);
+         flush_midi(&rt);
++        /* one wanted by name is invited when it is advertised */
++        if (rt.wanted[0])
++            continue;
+         /* The peer given by its address is invited again when there is no
+            session with it, be it that it never answered or that it left:
+            more slowly each time, up to once a minute, and from the start
+diff --git a/workbench/network/netmidi/netmidid/services.d/netmidi b/workbench/network/netmidi/netmidid/services.d/netmidi
+index e9cb0615b1b478f18cbba6e25a2c6ab64ec958ff..6aa6c10a602a9a2994192e9d24ff2a862d885ba0 100644
+--- a/workbench/network/netmidi/netmidid/services.d/netmidi
++++ b/workbench/network/netmidi/netmidid/services.d/netmidi
+@@ -3,11 +3,12 @@
+ #
+ # AppleMIDI (RTP-MIDI) sessions on UDP 5004 and 5005, and Network MIDI 2.0
+ # sessions on the port its configuration gives, if it gives one. It
+-# answers invitations, invites the peers it is configured to, and
+-# advertises itself through the mDNS service. CAMD clients reach its peers
+-# through the ports of the drivers DEVS:Midi/applemidi and
+-# DEVS:Midi/networkmidi2. It takes no arguments: what it does is in its
+-# configuration, ENV:NetMIDI.
++# answers invitations, invites the peers it is configured to, by address
++# or wherever one is advertised under the name given, and advertises
++# itself through the mDNS service. CAMD clients reach its peers through
++# the ports of the drivers DEVS:Midi/applemidi and DEVS:Midi/networkmidi2.
++# It takes no arguments: what it does is in its configuration,
++# ENV:NetMIDI.
+ #
+ #   Path    - the daemon executable
+ #   Order   - bring-up priority hint (higher starts earlier): after mDNS

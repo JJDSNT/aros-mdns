@@ -1,2 +1,0 @@
-# claude/at-m36-rtobackoff, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-5d5b6397507e-arostcp-the-retransmission-timeout-doubles-from-it.patch

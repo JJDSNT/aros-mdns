@@ -1,2 +1,0 @@
-# claude/at-m27-perlink, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-a2e50719a828-arostcp-ipv6-s-limits-on-what-routers-announce-are.patch

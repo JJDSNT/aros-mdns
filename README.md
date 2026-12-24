@@ -1,34 +1,44 @@
-# AROS mDNS
+# AROSTCP and mDNS/DNS-SD for AROS
 
-Native multicast DNS (mDNS) and DNS Service Discovery (DNS-SD) infrastructure for AROS.
+The engineering workspace for two parts of [AROS](https://github.com/aros-development-team/AROS): its TCP/IP stack **AROSTCP** (`bsdsocket.library`), being
+modernized, and its **mDNS/DNS-SD** (`mdnsd`, `dnssd.library`). They share this repository for convenience; neither depends on the other's roadmap.
 
-This repository consolidates the existing AROS mDNS/DNS-SD engineering work, its history, qualification evidence and future evolution. It is not a new competing implementation of `dnssd.library` or `mdnsd`. AROS upstream remains the intended home of native system integration.
+The product is the upstream's: what is accepted lives there. Here is **what is not there yet** (corrections as patches), and why, how it was tested, and what comes next.
 
-## Project origins
+## Where we are (2026-12-24)
 
-The project originated as a port of [Bonami](https://github.com/amigazen/Bonami), the mDNS/DNS-SD implementation for Amiga developed by [amigazen](https://github.com/amigazen). That work evolved toward the native `dnssd.library` and `mdnsd` infrastructure and the migration of consumers away from Bonami. This repository preserves that lineage and consolidates its subsequent development. The exact historical revisions, attribution, licensing and migration milestones will be recovered during consolidation.
-
-## Consolidation
-
-The initial task is to recover and organize existing work before implementing new features. See [agent instructions](AGENTS.md) and the [consolidation plan](docs/consolidation-plan.md).
-
-Consumers include AROS Matter, MIDIHub, MCP, Agents and AROSTCP. Generic discovery belongs here; application-specific discovery policy belongs with each consumer.
-
-Status: repository bootstrap; historical implementation and qualification records have not yet been imported.
-
-## AROSTCP evolution
-
-By owner decision, this repository also serves as the central engineering workspace for AROSTCP evolution, including improvements unrelated to mDNS/DNS-SD. This is an organizational choice to avoid a separate AROSTCP repository, not a technical dependency or expansion of the mDNS protocol scope. Maintain distinct mDNS/DNS-SD and AROSTCP workstreams. AROS upstream remains the canonical integrated stack.
-
-## Repository organization
-
-Two independent engineering workstreams share this repository for organizational convenience:
-
-| Workstream | Scope | Dedicated roadmap |
+| | AROSTCP | mDNS/DNS-SD |
 |---|---|---|
-| mDNS/DNS-SD | dnssd.library, mdnsd, discovery, resolution and protocol compliance | [mDNS roadmap](docs/mdns/roadmap.md) |
-| AROSTCP | General TCP/IP stack evolution, fixes, performance, standards and interoperability, whether related to discovery or not | [AROSTCP roadmap](docs/arostcp/roadmap.md) |
+| Goal | a stack that is right by the RFCs, compatible with BSD programs, and dependable on small and large machines | discovery any AROS program can count on, right by RFC 6762 and 6763 |
+| **In the upstream** | [60 PRs merged](docs/arostcp/contributions.md#merged) | [23 PRs merged](docs/mdns/contributions.md#merged) |
+| **Submitted, waiting** | [2 PRs](docs/arostcp/contributions.md#submitted-waiting-for-review) | [1 PR](docs/mdns/contributions.md#submitted-waiting-for-review) |
+| **Ready, not submitted** | [the corrections of 2026-12-23](docs/arostcp/contributions.md#ready-not-submitted), waiting for the owner's word | nothing |
+| **Integrated and qualified** | `claude/arostcp-integration-5`: hosted x86_64, one CPU 569 of 569 tests, SMP 568; m68k, emulated, 519 of 519 | hosted x86_64, for the open PR |
+| **Known, open** | [defects](docs/arostcp/defects.md); the memory pool's architecture | an audit against the RFCs, not started |
+| **What comes next** | [roadmap](docs/arostcp/roadmap.md#status-and-order-2026-12-23) | [roadmap](docs/mdns/roadmap.md) |
 
-Keep research, patches, tests and evidence identifiable by workstream. Cross-link shared dependencies instead of duplicating records. Migration is incremental across all relevant AROS repositories (including Matter and MIDIHub), whenever ongoing work encounters mDNS/DNS-SD or AROSTCP material. It is not restricted to Matter Express and is not a prerequisite or separate blocking milestone for any consumer project.
+## Where to find what
 
-For the initial bounded recovery pass (MIDIHub first, then Matter), see [source inventory and initial consolidation](docs/initial-consolidation-pass.md).
+| To | Read |
+|---|---|
+| pick up the work | [current state](AI_context/current_state.md), then the roadmap; [agents' rules](AGENTS.md) |
+| know what happened to a contribution | contributions: [AROSTCP](docs/arostcp/contributions.md), [mDNS](docs/mdns/contributions.md) |
+| get the code back, without any fork | [patches](patches/README.md) |
+| run the tests | [tests/arostcp](tests/arostcp/README.md); mDNS's are in [recovered](recovered/README.md) |
+| see what a claim rests on | [evidence](docs/arostcp/evidence/) |
+| read a design, or why something was refused | `docs/arostcp/`, and [recovered](recovered/README.md) for the work done in aros-matter and aros-midihub |
+
+| Directory | |
+|---|---|
+| `docs/arostcp`, `docs/mdns` | roadmap, contributions, designs, evidence, each its own |
+| `patches/arostcp`, `patches/mdns` | **active**: finished or submitted, not in the upstream |
+| `patches/history` | prototypes and earlier versions that may still be of use. No pending contribution is there |
+| `patches/external`, `patches/custody` | other projects': what the evidence was built on, and what waits for its own repository |
+| `tests/arostcp` | probes, runners, the rules of a valid run |
+| `tools/preserve` | [export, rebuild, check](tools/preserve/README.md); knows nothing of this project, meant for aros-sdk |
+| `recovered` | mDNS and AROSTCP work done in other projects, as it was there |
+
+## Origins
+
+mDNS began as a port of [Bonami](https://github.com/amigazen/Bonami) by [amigazen](https://github.com/amigazen), and became `mdnsd` and `dnssd.library`; `bonami.library` was
+retired in #2264. AROSTCP comes from AmiTCP/IP and 4.3BSD Net/2, with IPv6 from KAME. Every patch keeps its author; the code is under the licenses of the AROS tree.

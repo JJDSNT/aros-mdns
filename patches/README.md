@@ -1,14 +1,17 @@
 # The corrections as patches, and the way back to the branches
 
-This repository is the permanent record. The AROS fork is a tool, for integration, qualification and upstream submissions, and may be
-deleted: **everything its branches held for AROSTCP and mDNS is here**, and only the upstream's repository is needed beside it.
+This repository is the permanent record. The AROS fork is a tool, for integration, qualification and submissions, and may be deleted:
+**all of our work on AROSTCP and mDNS that the upstream does not have is here**, and only the upstream's repository is needed beside it.
+What the upstream has is not copied: the PRs and commits are in the contributions pages, [AROSTCP](../docs/arostcp/contributions.md) and
+[mDNS](../docs/mdns/contributions.md), which also say where each patch here stands.
 
 ## Rebuild
 
 ```sh
 git clone --bare https://github.com/aros-development-team/AROS.git aros.git        # about 300 MB
-patches/rebuild.py aros.git                                                        # every branch, a minute: aros.git's rebuilt/...
-patches/rebuild.py aros.git claude/arostcp-integration-5                           # or one; --group arostcp, a group
+T=tools/preserve C=patches/preserve.toml
+$T/rebuild.py $C aros.git                                       # every branch, under a minute: rebuilt/... in aros.git
+$T/rebuild.py $C aros.git claude/arostcp-integration-5          # or one; --group arostcp, a part; --leftovers, the bundles too
 git -C aros.git worktree add ../aros-tree rebuilt/claude/arostcp-integration-5
 ```
 
@@ -19,31 +22,27 @@ Without the tool, `git am`, which gives the same code under other commit IDs:
 ```sh
 REPO=...                       # this repository; from an AROS working tree
 git switch --detach aae1127b75
-grep -v '^#' $REPO/patches/series/arostcp/claude_arostcp-integration-5.txt | sed "s#^#$REPO/patches/commits/#" | xargs git am -k --keep-cr
+awk -v p=$REPO/patches/ '!/^#/{print p $0}' $REPO/patches/arostcp/series/current/claude_arostcp-integration-5.txt | xargs git am -k --keep-cr
 git rev-parse HEAD^{tree}      # the tree in branches.tsv
 ```
 
-**Shown 2026-12-23** on a fresh clone of the upstream (`8ccf1f6826`) that has none of our commits: 93 of 93 branches with the same ID, 470 commits;
-`git am`, 37 patches, tree `7b5b99c08f` as recorded; a patch with one byte changed is refused. [Output](verification-2026-12-23.txt).
+**Shown 2026-12-24** on a fresh clone of the upstream (`8ccf1f6826`) that never had our commits: [output](verification-2026-12-24.txt).
 
 ## What is here
 
 | | |
 |---|---|
-| `commits/`, `commits.tsv` | one mail patch per commit, kept once; its parent, tree, committer |
-| `branches.tsv` | each branch: base in the upstream, tip, tree |
-| `series/GROUP/BRANCH.txt` | the patches of a branch, in order |
-| `refs.txt` | which branches are taken, and into what group |
-| `export.py TREE` | adds what is new in a clone; removes nothing |
+| `arostcp/`, `mdns/` | **active**: finished, not in the upstream, submitted or not. Group `current` |
+| `history/arostcp/`, `history/mdns/` | `prototypes` that may be taken up again; `evidence`, commits that some evidence was built from; `leftovers.bundle`, what no branch had and is not contained in anything kept. **No pending contribution is only here** |
+| `external/hosted-smp/` | the hosted SMP kernel the SMP runs used. Its home is **aros-hostedSMP** |
+| `custody/` | [other projects' work](custody/README.md), kept for a while |
 
-| Group | |
-|---|---|
-| `arostcp` | the corrections and tests of 2026-12-23, and their sums |
-| `evidence` | nine commits that **no branch had**: earlier versions some evidence was built from |
-| `earlier-arostcp`, `earlier-mdns` | work of earlier sessions as it was left: drafts, backups, superseded versions. What the upstream has since taken in another form was **not** gone through one by one |
-| `host-smp` | not AROSTCP: the hosted SMP kernel of the SMP runs. Its own record is the `aros-hostedSMP` repository, which has `RunOn.c` too |
+Each has `commits/` (one mail patch per commit, kept once), `commits.tsv`, `branches.tsv` (base, tip, tree) and `series/GROUP/BRANCH.txt` (its patches in order, from
+this directory). Of the whole: `refs.txt`, what is taken; `not-integrated.txt`, finished corrections the sum lacks; `superseded.txt`, what was judged of no
+more use, with the reason; `preserve.toml`, the project's settings for [the tools](../tools/preserve/README.md).
 
-Not here: the MIDIHub branches (`netmidi*`, `m2-check`) and Bellatrix's, which belong to other projects; `pr2714`, another author's.
+Left out on 2026-12-24: 443 ends of branches and drafts, among them the states of merged PRs before review. All but those in `superseded.txt` have fewer
+than ten lines that are nowhere else. They are in this repository's commit `41e1c62` as far as they were branches.
 
 ## Revisions of the upstream that count
 
@@ -59,7 +58,7 @@ All are in `aros-development-team/AROS`'s `master`.
 
 ## Order and dependencies
 
-"Needs" is what has to be applied first; a branch of `series/arostcp/` has it in front already. Those that need nothing are independent in
+"Needs" is what has to be applied first; a branch of `arostcp/series/current/` has it in front already. Those that need nothing are independent in
 function, but most add a line to the tests' `mmakefile.src`, where two of them meet: keep both lines.
 
 | | Branch | Needs | In integration-5 |
@@ -97,7 +96,8 @@ function, but most add a line to the tests' `mmakefile.src`, where two of them m
 | AT-T12 | `at-t12-sockwait` | | 35 |
 | AT-T13 | in the sum only | M02 for one half | 37 |
 
-**Two corrections are not in the integrated stack:** parts 1 and 2 of AT-M01. They were qualified by themselves and as `arostcp-at-m01`, with part 3.
+**Not in the integrated stack:** parts 1 and 2 of AT-M01, by oversight, and the TCP keys of #2462. `composition.py` finds such cases; `not-integrated.txt` has the reasons.
+The two parts were qualified by themselves and as `arostcp-at-m01`, with part 3.
 Part 2 does not apply on the sum as it is (`net/if.c`). See [AT-M13](../docs/arostcp/defects.md).
 
 ## Build and test the integrated stack
@@ -123,5 +123,5 @@ The branch gives the code. To build and run it, from the rebuilt tree `T` and an
 
 ## Keep it so
 
-At the end of a session: new branches into `refs.txt`, `export.py`, then `rebuild.py` on a clone that has only the upstream. **Commit IDs of
-the fork are not a record**; one that evidence names has to be in `commits.tsv`.
+New branches into `refs.txt`, `export.py`, then `tools/preserve/closing.py`: [AGENTS.md](../AGENTS.md#permanent-record-required). **Commit IDs of the fork are not a
+record**; one that evidence names has to be in a `commits.tsv`.

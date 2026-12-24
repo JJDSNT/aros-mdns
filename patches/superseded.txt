@@ -1,0 +1,30 @@
+# Versions not kept, by judgement: COMMIT NAME WHY. leftovers.py takes these and what they stand on as answered for. The count of lines
+# points to what has to be looked at; whether it is still of use is decided by reading.
+4c561cadb22204683273d8df672359e3260d58b8 backup/arostcp-recovery-preA accepted in its final form: #2208
+e91d5cd4cf11ba7790c02077e4263d462c4bf47b review/arostcp-dns-answer accepted in its final form: #2456
+6ec8f1d506c0d244a867d3808daec3b8260da4f1 review/arostcp-hostname-change accepted in its final form: #2304
+ad99a0e13d79daef8005aa04c09afaa9b84a528f review/arostcp-ipv4-iface accepted in its final form: #2218
+091d3900826912640824bbe9a6c8ac8743f48b54 review/arostcp-ipv6-fixes accepted in its final form: #2193
+f16bbd4f8f156cc7bd9cf9caa45c2a2d350a611d review/arostcp-ipv6-rfc4191 accepted in its final form: #1976
+11df4517eac6d12dc5eb915f661cbdb0779346f1 review/arostcp-nd6-ifcache accepted in its final form: #2218
+93f86111d5c5ac73af41223a7097715d577aeff0 review/arostcp-robust accepted in its final form: #2208
+08827377679e3024b3a65a695f62da49680683d8 review/arostcp-tcp6-mtudisc accepted in its final form: #2005
+7323d26abdeb57409cec7b5a8fda1642699b697b review/network-c-ipv4-aliases accepted in its final form: #2284
+9d7945b5402b4ee6863e088354baf1296f3a674d review/tcp-timewait accepted in its final form: #2449
+1beac520fd4777d4e0c61cc6239c3f8433adbb48 backup/b-wip accepted in its final form: #2264
+9879b9ae88f8ae8f326bc7137892abec0435b124 backup/b79-pre-rebase accepted in its final form: #2445
+68b0ef59b37dc4b9e48068170f8fc671c53477ba backup/mdns-before-rebase-283 accepted in its final form: #2264
+1dcdbdc3cb3bfc5470000e80614c29d23f7233ae backup/mdnsd-canonical-links-pre-rebase-1115 accepted in its final form: #2264
+5fc25bc8c4bc1a6516fd0344b405f513cbf82621 backup/pending-before-bump-move accepted in its final form: #2264
+60a074e22220ab704a4125deb041acded91138cb backup/pending-before-master-rebase accepted in its final form: #2264
+e48f2ecbabf72c6f01e9455170e014a78177900d backup/pending-before-review3b accepted in its final form: #2264
+3d10452483475801f384d166c56d43e15588dd4c backup/pr2304-pre-review2 accepted in its final form: #2304
+ff487f14ad734dae4321f78eee1638ccba5f83cb backup/pr2332-pre-review accepted in its final form: #2332
+500248641e1472ebacc83f654aca807abaee8ea8 review/mdnsd-canonical-links-precleanup accepted in its final form: #2264
+4bb7fcfd3e513cadf362984ee29a08df7e6f46e9 review/mdnsd-own-any-link accepted in its final form: #2264
+a7510d4fb895b7841ddfe054350930940aba2127 review/mdnsd-record-lifecycle accepted in its final form: #2307
+c37bc0bb05ddf4ff9898f11721c8b16d2819c05f pr2714 another author's, accepted: #2714
+f19b85d5d48a3c99000227d211daf855cae384cc audit/2014 another author's pull request, read for review
+86cb30694faaad1ca40a65f747ba1c0b616223e1 audit/2025 another author's pull request, read for review
+aa73d4f6520cdf2c5fb66a8d63079a75828d910d - draft of 45f9defe00, AT-M08 and AT-M10, in arostcp/current
+9f0738af10f76423382ff359dc765d0ba190d497 - draft of AT-M09, in arostcp/current

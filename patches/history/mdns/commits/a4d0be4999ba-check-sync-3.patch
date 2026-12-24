@@ -1,0 +1,39 @@
+From a4d0be4999ba285432b12437e4af956272c7f7d0 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 14:48:19 -0300
+Subject: check: sync 3
+
+---
+ workbench/network/mdns/mdns_reg.c | 4 ++--
+ workbench/network/mdns/mdnsd.h    | 3 ++-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index b52d2c69f16ebedaf3a493d433f254c5b5fe237e..33ac2c2afce21c717bde7ed10157a85d36dfb8ed 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -65,8 +65,8 @@ type_fqdn(const struct MDNSRegisteredService *rs, char *buf, LONG size)
+ /* The host an instance is on: this one, under the name it has now, or the
+  * one its client named. */
+ static void
+-target_fqdn(const struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+-    char *buf, LONG size)
++target_fqdn(const struct MDNSDaemon *md,
++    const struct MDNSRegisteredService *rs, char *buf, LONG size)
+ {
+     if (rs->rs_Proxy) {
+         mdnsTextCopy(buf, size, rs->rs_HostTarget);
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index f0ed3ba431a2cc107536ff324244e0da6b75590c..ee6394e57ba3cbaa6f127b7fdfe0a38849c92cd7 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -199,7 +199,8 @@ void mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+ void mdnsRegHandleProbe(const struct MDNSDaemon *md,
+     const struct MDNSRecord *theirs, LONG count, const UBYTE *pkt,
+     LONG pktlen);
+-void mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r);
++void mdnsRegHandleRecord(const struct MDNSDaemon *md,
++    const struct MDNSRecord *r);
+ 
+ /* mdns_client.c */
+ void mdnsClientMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);

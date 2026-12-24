@@ -1,0 +1,36 @@
+From 54c916889df5d65d44b7bd650e36473531d13d43 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 14:46:54 -0300
+Subject: check: sync
+
+---
+ workbench/network/mdns/mdns_reg.c | 2 +-
+ workbench/network/mdns/mdnsd.h    | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index ab0806918f2b48eedcd4d72c67430601a4439956..f710eb4e37aefad759844366aefa24b5b2f5bb42 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -566,7 +566,7 @@ probe_compare(UWORD classA, UWORD typeA, const UBYTE *a, LONG lenA,
+  * equal first record and more behind it makes the other set the later one.
+  */
+ void
+-mdnsRegHandleProbe(struct MDNSDaemon *md, const struct MDNSRecord *theirs,
++mdnsRegHandleProbe(const struct MDNSDaemon *md, const struct MDNSRecord *theirs,
+     LONG count, const UBYTE *pkt, LONG pktlen)
+ {
+     /* mdnsd has one task */
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index e4a97c89f05448331a77d7ef2868ca44e23bbd93..f0ed3ba431a2cc107536ff324244e0da6b75590c 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -196,7 +196,7 @@ void mdnsRegAnnounceAll(struct MDNSDaemon *md);
+ void mdnsRegGoodbyeAll(struct MDNSDaemon *md);
+ void mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+     char (*known)[256], LONG knownCount);
+-void mdnsRegHandleProbe(struct MDNSDaemon *md,
++void mdnsRegHandleProbe(const struct MDNSDaemon *md,
+     const struct MDNSRecord *theirs, LONG count, const UBYTE *pkt,
+     LONG pktlen);
+ void mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r);

@@ -1,2 +1,0 @@
-# review/arostcp-dns-answer, on upstream d62cf1f62482f144df062543777140e32af8f107
-e91d5cd4cf11-arostcp-a-dns-answer-is-one-to-the-question-asked.patch

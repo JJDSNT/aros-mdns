@@ -1,0 +1,1390 @@
+From d01d4ed2e5f73885ced6d17cfc48bdebdcded89e Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 00:30:05 -0300
+Subject: network: AppleMIDI sessions in the rtpmidi library
+
+The session protocol RTP-MIDI is carried in on most machines:
+invitations and their answers, the table of peers and who may join,
+which port of a driver a peer is given, and the clock exchange.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Rsgy84QZpdU4vZ2u1yGBNg
+---
+ workbench/network/netmidi/rtpmidi/applemidi.c | 188 ++++++++++++
+ workbench/network/netmidi/rtpmidi/clock.c     | 119 ++++++++
+ .../rtpmidi/include/rtpmidi/applemidi.h       |  81 +++++
+ .../netmidi/rtpmidi/include/rtpmidi/clock.h   |  84 ++++++
+ .../netmidi/rtpmidi/include/rtpmidi/peers.h   | 151 ++++++++++
+ .../netmidi/rtpmidi/include/rtpmidi/ports.h   |  42 +++
+ .../netmidi/rtpmidi/include/rtpmidi/session.h |  64 ++++
+ .../network/netmidi/rtpmidi/mmakefile.src     |  13 +-
+ workbench/network/netmidi/rtpmidi/peers.c     | 282 ++++++++++++++++++
+ workbench/network/netmidi/rtpmidi/ports.c     |  97 ++++++
+ workbench/network/netmidi/rtpmidi/session.c   | 162 ++++++++++
+ 11 files changed, 1278 insertions(+), 5 deletions(-)
+ create mode 100644 workbench/network/netmidi/rtpmidi/applemidi.c
+ create mode 100644 workbench/network/netmidi/rtpmidi/clock.c
+ create mode 100644 workbench/network/netmidi/rtpmidi/include/rtpmidi/applemidi.h
+ create mode 100644 workbench/network/netmidi/rtpmidi/include/rtpmidi/clock.h
+ create mode 100644 workbench/network/netmidi/rtpmidi/include/rtpmidi/peers.h
+ create mode 100644 workbench/network/netmidi/rtpmidi/include/rtpmidi/ports.h
+ create mode 100644 workbench/network/netmidi/rtpmidi/include/rtpmidi/session.h
+ create mode 100644 workbench/network/netmidi/rtpmidi/peers.c
+ create mode 100644 workbench/network/netmidi/rtpmidi/ports.c
+ create mode 100644 workbench/network/netmidi/rtpmidi/session.c
+
+diff --git a/workbench/network/netmidi/rtpmidi/applemidi.c b/workbench/network/netmidi/rtpmidi/applemidi.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..15902b54545086ff10671e17c217615bb613d0f6
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/applemidi.c
+@@ -0,0 +1,188 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "rtpmidi/applemidi.h"
++
++#include <string.h>
++
++static uint16_t read16(const uint8_t *p)
++{
++    return (uint16_t)(((uint16_t)p[0] << 8) | p[1]);
++}
++
++static uint32_t read32(const uint8_t *p)
++{
++    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
++           ((uint32_t)p[2] << 8) | p[3];
++}
++
++static uint64_t read64(const uint8_t *p)
++{
++    return ((uint64_t)read32(p) << 32) | read32(p + 4);
++}
++
++static void write16(uint8_t *p, uint16_t value)
++{
++    p[0] = (uint8_t)(value >> 8);
++    p[1] = (uint8_t)value;
++}
++
++static void write32(uint8_t *p, uint32_t value)
++{
++    p[0] = (uint8_t)(value >> 24);
++    p[1] = (uint8_t)(value >> 16);
++    p[2] = (uint8_t)(value >> 8);
++    p[3] = (uint8_t)value;
++}
++
++static void write64(uint8_t *p, uint64_t value)
++{
++    write32(p, (uint32_t)(value >> 32));
++    write32(p + 4, (uint32_t)value);
++}
++
++static int exchange_command(uint16_t command)
++{
++    return command == APPLEMIDI_IN || command == APPLEMIDI_OK ||
++           command == APPLEMIDI_NO || command == APPLEMIDI_BY;
++}
++
++uint32_t applemidi_feedback_field(uint16_t sequence)
++{
++    return (uint32_t)sequence << 16;
++}
++
++uint16_t applemidi_feedback_acked(uint32_t field, uint16_t last_sent)
++{
++    uint16_t first = (uint16_t)(field >> 16);
++    uint16_t last = (uint16_t)field;
++
++    return (uint16_t)(last_sent - first) <= (uint16_t)(last_sent - last) ?
++           first : last;
++}
++
++size_t applemidi_name_fit(const uint8_t *name, size_t length, size_t limit)
++{
++    size_t cut = limit;
++    unsigned back;
++
++    if (!name || length <= limit)
++        return length;
++    /* a continuation byte is 10xxxxxx: step back to the byte that begins
++       the character the limit falls inside, at most three such bytes */
++    for (back = 0; back < 3 && cut && (name[cut] & 0xc0) == 0x80; ++back)
++        --cut;
++    if ((name[cut] & 0xc0) == 0x80)
++        return limit;           /* not UTF-8: nothing to keep whole */
++    return cut;
++}
++
++size_t applemidi_text_length(const char *text, size_t limit)
++{
++    size_t length = 0;
++
++    while (length <= limit && text[length])
++        ++length;
++    return length;
++}
++
++int applemidi_decode(const uint8_t *data, size_t length,
++                    struct applemidi_packet *packet)
++{
++    uint16_t command;
++    size_t i;
++
++    if (!data || !packet || length < 4 || read16(data) != 0xffff)
++        return APPLEMIDI_NOT_APPLEMIDI;
++    command = read16(data + 2);
++    memset(packet, 0, sizeof(*packet));
++    packet->command = (enum applemidi_command)command;
++    if (exchange_command(command)) {
++        if (length < 16)
++            return APPLEMIDI_TRUNCATED;
++        if (read32(data + 4) != 2)
++            return APPLEMIDI_BAD_VERSION;
++        packet->token = read32(data + 8);
++        packet->ssrc = read32(data + 12);
++        if (length == 16)
++            return APPLEMIDI_DECODED;
++        for (i = 16; i < length && data[i]; ++i) {}
++        packet->name = data + 16;
++        packet->name_length = i - 16;
++        return APPLEMIDI_DECODED;
++    }
++    if (command == APPLEMIDI_CK) {
++        if (length < 36)
++            return APPLEMIDI_TRUNCATED;
++        if (data[8] > 2)
++            return APPLEMIDI_MALFORMED;
++        packet->ssrc = read32(data + 4);
++        packet->sync_count = data[8];
++        for (i = 0; i < 3; ++i)
++            packet->timestamps[i] = read64(data + 12 + i * 8);
++        return APPLEMIDI_DECODED;
++    }
++    if (command == APPLEMIDI_RS) {
++        if (length < 12)
++            return APPLEMIDI_TRUNCATED;
++        packet->ssrc = read32(data + 4);
++        packet->feedback_sequence = read32(data + 8);
++        return APPLEMIDI_DECODED;
++    }
++    return APPLEMIDI_UNKNOWN_COMMAND;
++}
++
++int applemidi_encode(const struct applemidi_packet *packet, uint8_t *data,
++                    size_t capacity, size_t *length)
++{
++    size_t total;
++    size_t i;
++
++    if (!packet || !data || !length)
++        return -1;
++    if (exchange_command((uint16_t)packet->command)) {
++        if (packet->name_length && !packet->name)
++            return -1;
++        if (packet->name_length > SIZE_MAX - 17)
++            return -1;
++        total = 16 + (packet->name ? packet->name_length + 1 : 0);
++        if (capacity < total)
++            return -1;
++        for (i = 0; i < packet->name_length; ++i)
++            if (!packet->name[i])
++                return -1;
++        write16(data, 0xffff);
++        write16(data + 2, (uint16_t)packet->command);
++        write32(data + 4, 2);
++        write32(data + 8, packet->token);
++        write32(data + 12, packet->ssrc);
++        if (packet->name) {
++            memcpy(data + 16, packet->name, packet->name_length);
++            data[16 + packet->name_length] = 0;
++        }
++    } else if (packet->command == APPLEMIDI_CK) {
++        if (capacity < 36 || packet->sync_count > 2)
++            return -1;
++        total = 36;
++        write16(data, 0xffff);
++        write16(data + 2, APPLEMIDI_CK);
++        write32(data + 4, packet->ssrc);
++        data[8] = packet->sync_count;
++        memset(data + 9, 0, 3);
++        for (i = 0; i < 3; ++i)
++            write64(data + 12 + i * 8, packet->timestamps[i]);
++    } else if (packet->command == APPLEMIDI_RS) {
++        if (capacity < 12)
++            return -1;
++        total = 12;
++        write16(data, 0xffff);
++        write16(data + 2, APPLEMIDI_RS);
++        write32(data + 4, packet->ssrc);
++        write32(data + 8, packet->feedback_sequence);
++    } else {
++        return -1;
++    }
++    *length = total;
++    return 0;
++}
+diff --git a/workbench/network/netmidi/rtpmidi/clock.c b/workbench/network/netmidi/rtpmidi/clock.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4a50366590da63dc50d77f80fe089c45bc38d2c
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/clock.c
+@@ -0,0 +1,119 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "rtpmidi/clock.h"
++
++#include <string.h>
++
++#include "rtpmidi/timing.h"
++
++void applemidi_clock_init(struct applemidi_clock *clock, int initiator,
++                          uint64_t now)
++{
++    memset(clock, 0, sizeof(*clock));
++    clock->initiator = initiator;
++    clock->heard = now;
++}
++
++/* An exchange came to its end: keeps it, and takes the offset of the
++ * quickest among those kept, the newest of them when several took as
++ * long. */
++static void exchange_done(struct applemidi_clock *clock, uint64_t round_trip,
++                          int64_t offset)
++{
++    unsigned int i;
++    unsigned int best;
++
++    clock->kept[clock->kept_next].round_trip = round_trip;
++    clock->kept[clock->kept_next].offset = offset;
++    best = clock->kept_next;
++    clock->kept_next = (clock->kept_next + 1) % APPLEMIDI_CLOCK_KEPT;
++    if (clock->kept_count < APPLEMIDI_CLOCK_KEPT)
++        ++clock->kept_count;
++    for (i = 0; i < clock->kept_count; ++i)
++        if (clock->kept[i].round_trip < clock->kept[best].round_trip)
++            best = i;
++    clock->peer_to_local = clock->kept[best].offset;
++    clock->synchronized = 1;
++    ++clock->completed;
++}
++
++int applemidi_clock_poll(struct applemidi_clock *clock, uint32_t local_ssrc,
++                         uint64_t now, struct applemidi_packet *out)
++{
++    uint64_t interval;
++
++    if (!clock || !out || !clock->initiator)
++        return 0;
++    interval = clock->early < APPLEMIDI_CLOCK_FIRST_EXCHANGES ?
++               APPLEMIDI_CLOCK_FIRST_INTERVAL : APPLEMIDI_CLOCK_INTERVAL;
++    if (clock->started && now - clock->sent < interval)
++        return 0;
++    memset(out, 0, sizeof(*out));
++    out->command = APPLEMIDI_CK;
++    out->ssrc = local_ssrc;
++    out->timestamps[0] = now;
++    clock->started = 1;
++    clock->outstanding = 1;
++    clock->sent = now;
++    return 1;
++}
++
++int applemidi_clock_receive(struct applemidi_clock *clock,
++                            uint32_t local_ssrc,
++                            const struct applemidi_packet *in, uint64_t now,
++                            struct applemidi_packet *out)
++{
++    if (!clock || !in || !out || in->command != APPLEMIDI_CK)
++        return 0;
++    if (in->sync_count == 0 && !clock->initiator) {
++        clock->heard = now;
++        *out = *in;
++        out->ssrc = local_ssrc;
++        out->sync_count = 1;
++        out->timestamps[1] = now;
++        clock->peer_time = in->timestamps[0];
++        clock->own_time = now;
++        clock->answered = 1;
++        return 1;
++    }
++    if (in->sync_count == 1 && clock->initiator && clock->outstanding &&
++        in->timestamps[0] == clock->sent) {
++        *out = *in;
++        out->ssrc = local_ssrc;
++        out->sync_count = 2;
++        out->timestamps[2] = now;
++        {
++            int64_t offset;
++
++            if (rtpmidi_clock_offset(out->timestamps, 1, &offset) == 0) {
++                clock->outstanding = 0;
++                if (clock->early < APPLEMIDI_CLOCK_FIRST_EXCHANGES)
++                    ++clock->early;
++                exchange_done(clock, now - clock->sent, offset);
++            }
++        }
++        return 1;
++    }
++    if (in->sync_count == 2 && !clock->initiator && clock->answered &&
++        in->timestamps[0] == clock->peer_time &&
++        in->timestamps[1] == clock->own_time) {
++        int64_t offset;
++
++        /* the round trip is the peer's to measure: its two times */
++        if (rtpmidi_clock_offset(in->timestamps, 0, &offset) == 0) {
++            clock->answered = 0;
++            exchange_done(clock, in->timestamps[2] - in->timestamps[0],
++                          offset);
++        }
++    }
++    return 0;
++}
++
++int applemidi_clock_expired(const struct applemidi_clock *clock,
++                            uint64_t now)
++{
++    return clock && !clock->initiator &&
++           now - clock->heard >= APPLEMIDI_CLOCK_TIMEOUT;
++}
+diff --git a/workbench/network/netmidi/rtpmidi/include/rtpmidi/applemidi.h b/workbench/network/netmidi/rtpmidi/include/rtpmidi/applemidi.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1a3fb49e29866989845ce9736d8c408585d4e89
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/include/rtpmidi/applemidi.h
+@@ -0,0 +1,81 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef APPLEMIDI_H
++#define APPLEMIDI_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++/* Apple MIDI Network Driver Protocol, version 2. All integers are big-endian
++ * on the wire. Names are UTF-8 byte strings, without an embedded NUL. */
++enum applemidi_command {
++    APPLEMIDI_IN = 0x494e,
++    APPLEMIDI_OK = 0x4f4b,
++    APPLEMIDI_NO = 0x4e4f,
++    APPLEMIDI_BY = 0x4259,
++    APPLEMIDI_CK = 0x434b,
++    APPLEMIDI_RS = 0x5253
++};
++
++struct applemidi_packet {
++    enum applemidi_command command;
++    uint32_t token;
++    uint32_t ssrc;
++    const uint8_t *name;
++    size_t name_length;
++    uint8_t sync_count;
++    uint64_t timestamps[3];
++    uint32_t feedback_sequence;     /* the RS packet's four bytes, as sent */
++};
++
++/* What an RS packet acknowledges is the 16-bit sequence number of an RTP
++ * packet, in a field of four bytes that implementations fill in two ways.
++ * Apple's has the number in the first two bytes and nothing in the last
++ * two: Wireshark's dissector reads it so, and node-rtpmidi writes it so.
++ * rtpmidid writes a 32-bit extended sequence number, which has it in the
++ * last two.
++ *
++ * We send Apple's form. On receiving, the field is read both ways and the
++ * reading that lies closer behind the last sequence number we sent is
++ * taken, since an acknowledgement is of something sent. Just after our
++ * sequence number wraps the two readings can come within a few packets of
++ * each other and the wrong one be taken; the journal is then a few
++ * packets shorter than it should be until the next RS. */
++uint32_t applemidi_feedback_field(uint16_t sequence);
++uint16_t applemidi_feedback_acked(uint32_t field, uint16_t last_sent);
++
++/* Why a packet was not taken. All are negative, so a caller that only
++ * wants to know tests for zero. */
++enum applemidi_decode_result {
++    APPLEMIDI_DECODED = 0,
++    APPLEMIDI_NOT_APPLEMIDI = -1,   /* no FF FF in front: RTP, or noise */
++    APPLEMIDI_UNKNOWN_COMMAND = -2, /* one this code has no use for */
++    APPLEMIDI_TRUNCATED = -3,
++    APPLEMIDI_BAD_VERSION = -4,     /* not protocol version 2 */
++    APPLEMIDI_MALFORMED = -5
++};
++
++/* Decoding takes the fields it uses and nothing else: bytes after a name's
++ * terminator, a name that runs to the end of the packet without one, and
++ * whatever stands in a CK packet's three unused bytes are all accepted.
++ * This protocol has no specification to hold a peer to.
++ * Encoding returns 0 for success, -1 for invalid data or insufficient
++ * capacity. */
++/* How much of a name of length bytes fits in limit bytes without cutting a
++ * UTF-8 character in two: limit, or a few bytes less. A name is whatever a
++ * peer sent, so bytes that are no UTF-8 at all are cut where limit falls. */
++size_t applemidi_name_fit(const uint8_t *name, size_t length, size_t limit);
++
++/* The length of a string that ends in a zero byte, looked for in its
++ * first limit + 1 bytes: limit + 1 when there is none there, which a
++ * caller takes for "too long". */
++size_t applemidi_text_length(const char *text, size_t limit);
++
++int applemidi_decode(const uint8_t *data, size_t length,
++                    struct applemidi_packet *packet);
++int applemidi_encode(const struct applemidi_packet *packet, uint8_t *data,
++                    size_t capacity, size_t *length);
++
++#endif
+diff --git a/workbench/network/netmidi/rtpmidi/include/rtpmidi/clock.h b/workbench/network/netmidi/rtpmidi/include/rtpmidi/clock.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..86141a9a8afc7a154f7f24b1f511e739b81646cf
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/include/rtpmidi/clock.h
+@@ -0,0 +1,84 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef APPLEMIDI_CLOCK_H
++#define APPLEMIDI_CLOCK_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "rtpmidi/applemidi.h"
++
++/* The clock exchange of one AppleMIDI session. The side that sent the
++ * invitation starts each exchange with a CK that has its own time; the
++ * other side answers with its time; the first answers again with its time
++ * at that moment. Each side then knows the other's clock against its own.
++ * Times are in the session's unit, a ten-thousandth of a second. The
++ * caller owns the socket and the clock; no OS calls occur here. */
++
++/* An exchange a second for the first three, then one in ten seconds; a
++ * session whose inviter has sent no CK for a minute is taken for dead.
++ * Ten seconds is what the other implementations read do: node-rtpmidi
++ * 1.0.0 (Stream.js) and Benoit Bouchez's RTP-MIDI class (RTP_MIDI.cpp)
++ * both begin with exchanges 1.5 seconds apart and go on with one in ten
++ * seconds, and the second gives up a session after four of its timer's
++ * turns, about forty seconds, without one. A longer interval than that
++ * would lose us such a peer. The first three a second apart, and the
++ * minute, are ours. */
++#define APPLEMIDI_CLOCK_FIRST_EXCHANGES 3
++#define APPLEMIDI_CLOCK_FIRST_INTERVAL 10000u
++#define APPLEMIDI_CLOCK_INTERVAL 100000u
++#define APPLEMIDI_CLOCK_TIMEOUT 600000u
++/* Of this many exchanges, the last ones, the one with the shortest round
++ * trip gives the offset: a CK held up on its way says less about the
++ * clocks than one that was not. */
++#define APPLEMIDI_CLOCK_KEPT 8
++
++struct applemidi_clock {
++    int initiator;              /* this side sent the invitation */
++    int synchronized;           /* peer_to_local is known */
++    int64_t peer_to_local;      /* add to a time of the peer's */
++    unsigned int completed;     /* exchanges brought to their end */
++    /* initiator */
++    int started;                /* a first CK went out */
++    int outstanding;            /* its answer has not come */
++    uint64_t sent;              /* the time in the CK awaited */
++    unsigned int early;         /* of the first exchanges, how many done */
++    /* the other side */
++    int answered;               /* a CK was answered and awaits its third */
++    uint64_t peer_time;         /* the time it carried */
++    uint64_t own_time;          /* the time we answered with */
++    uint64_t heard;             /* when the peer last began an exchange */
++    /* the last exchanges: how long each took and what offset it gave */
++    struct {
++        uint64_t round_trip;
++        int64_t offset;
++    } kept[APPLEMIDI_CLOCK_KEPT];
++    unsigned int kept_count;
++    unsigned int kept_next;
++};
++
++/* At the moment the session is connected. */
++void applemidi_clock_init(struct applemidi_clock *clock, int initiator,
++                          uint64_t now);
++
++/* Call regularly. Returns 1 when out is a CK to send on the data port: the
++ * first at once, then by the intervals above. The other side never sends
++ * of its own accord. */
++int applemidi_clock_poll(struct applemidi_clock *clock, uint32_t local_ssrc,
++                         uint64_t now, struct applemidi_packet *out);
++
++/* A CK from the session's peer; the caller has checked its SSRC. Returns 1
++ * when out is the answer to send on the data port. A packet that belongs
++ * to no exchange in progress is ignored. */
++int applemidi_clock_receive(struct applemidi_clock *clock,
++                            uint32_t local_ssrc,
++                            const struct applemidi_packet *in, uint64_t now,
++                            struct applemidi_packet *out);
++
++/* Whether the peer that should be starting exchanges has gone silent. */
++int applemidi_clock_expired(const struct applemidi_clock *clock,
++                            uint64_t now);
++
++#endif
+diff --git a/workbench/network/netmidi/rtpmidi/include/rtpmidi/peers.h b/workbench/network/netmidi/rtpmidi/include/rtpmidi/peers.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff734fa98545f8e0e9ba766af806b3cd22568a44
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/include/rtpmidi/peers.h
+@@ -0,0 +1,151 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef APPLEMIDI_PEERS_H
++#define APPLEMIDI_PEERS_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "rtpmidi/session.h"
++
++/* Several AppleMIDI sessions at once, one per peer, so that a Mac and an
++ * iPad can both be connected. Each peer is one session (session.h) found
++ * by its address: the peer's control port, its data port being the next
++ * one. The caller owns the sockets and the clock and decodes and encodes
++ * the packets; no OS calls occur here. */
++
++#define APPLEMIDI_PEERS_MAX 8
++#define APPLEMIDI_PEER_NAME_MAX 63
++#define APPLEMIDI_ALLOWED_MAX 8
++
++/* Whose invitations are taken: what Apple's own setup calls "who may
++ * connect to me". It says nothing of whom we invite. */
++enum applemidi_accept {
++    APPLEMIDI_ACCEPT_NOBODY,
++    APPLEMIDI_ACCEPT_ANYONE,
++    APPLEMIDI_ACCEPT_LISTED     /* those of the list below */
++};
++
++/* One who may connect: by address, or by the name its invitation carries.
++ * A name is whatever the peer says it is, so it keeps out mistakes, not
++ * anyone who means to come in. */
++struct applemidi_allowed {
++    uint32_t address;           /* IPv4, host order; 0 for none */
++    char name[APPLEMIDI_PEER_NAME_MAX + 1];     /* empty for none */
++};
++
++struct applemidi_peer {
++    int used;
++    uint32_t address;           /* IPv4, host order */
++    uint16_t control_port;      /* the peer's; data is control_port + 1 */
++    struct applemidi_session session;
++    char name[APPLEMIDI_PEER_NAME_MAX + 1];
++    uint32_t last_seen_ms;
++    int connected_reported;
++};
++
++enum applemidi_peer_event {
++    APPLEMIDI_PEER_NONE,
++    APPLEMIDI_PEER_CONNECTED,          /* the session reached the data port */
++    APPLEMIDI_PEER_LEFT,               /* BY received, refused or expired */
++    APPLEMIDI_PEER_RESTARTED           /* it invited again without BY: what
++                                          was kept for it has to go, and
++                                          CONNECTED follows as for a new one */
++};
++
++struct applemidi_peers {
++    struct applemidi_peer peer[APPLEMIDI_PEERS_MAX];
++    uint32_t local_ssrc;
++    uint8_t name[64];
++    size_t name_length;
++    int accept;                 /* enum applemidi_accept; anyone at first */
++    struct applemidi_allowed allowed[APPLEMIDI_ALLOWED_MAX];
++    int allowed_count;
++    unsigned int refused;       /* invitations answered with NO by the rule
++                                   or for want of room */
++    unsigned int ssrc_collisions;   /* peers refused for having our SSRC */
++    int limit;                  /* peers at once: APPLEMIDI_PEERS_MAX after
++                                   applemidi_peers_init, or fewer when the
++                                   caller says so; one more is refused
++                                   with NO and counted in refused */
++};
++
++/* How long a caller waits, in the session's unit, a ten-thousandth of a
++ * second. The table keeps no time itself; these are for whoever runs it,
++ * so that every runtime waits alike.
++ *
++ * An invitation is sent again every second, twelve times, and then given
++ * up: what Benoit Bouchez's RTP-MIDI class does (RTP_MIDI.cpp), and close
++ * to node-rtpmidi's 1.5 seconds, forty times (Stream.js). */
++#define APPLEMIDI_INVITE_INTERVAL 10000u
++#define APPLEMIDI_INVITE_TRIES 12
++/* A peer that invited us on the control port and never does on the data
++ * port is forgotten after twelve seconds: as long as we would go on
++ * inviting it ourselves. */
++#define APPLEMIDI_DATA_INVITE_TIMEOUT 120000u
++/* A peer wanted by name that does not answer is invited again after five
++ * seconds, then after twice as long each time, up to a minute: it is
++ * advertised, so it is there, and may be refusing us on purpose. */
++#define APPLEMIDI_WANTED_FIRST_WAIT 50000u
++#define APPLEMIDI_WANTED_LONGEST_WAIT 600000u
++
++int applemidi_peers_init(struct applemidi_peers *peers, uint32_t local_ssrc,
++                  const uint8_t *name, size_t name_length);
++
++/* Adds one who may connect under APPLEMIDI_ACCEPT_LISTED, by address
++ * (name NULL) or by name (address 0). Returns -1 when the list is full or
++ * neither is given. */
++int applemidi_peers_allow(struct applemidi_peers *peers, uint32_t address,
++                          const char *name);
++
++/* Handles an AppleMIDI control packet from address:port, which is the
++ * peer's control port or, with on_data_port, its data port. When a reply
++ * is due, out is filled and *out_data_port says which local port sends
++ * it; the function returns 1. It returns 0 when nothing is to be sent,
++ * -1 for invalid input. *index is the peer concerned (-1 when none) and
++ * *event what happened to it. A new peer is accepted when there is room
++ * and accept is set; otherwise its invitation is answered with NO. */
++int applemidi_peers_receive(struct applemidi_peers *peers, uint32_t address, uint16_t port,
++                     int on_data_port, const struct applemidi_packet *in,
++                     uint32_t now_ms, struct applemidi_packet *out,
++                     int *out_data_port, int *index, enum applemidi_peer_event *event);
++
++/* Invites address:control_port. Returns the peer index, -1 when the table
++ * is full or the peer is already known. out is the IN to send on the
++ * local control port. */
++int applemidi_peers_invite(struct applemidi_peers *peers, uint32_t address, uint16_t control_port,
++                    uint32_t token, uint32_t now_ms, struct applemidi_packet *out);
++
++/* Rebuilds the outstanding IN for a peer whose invitation timed out.
++ * out_data_port identifies whether it belongs on the data socket. */
++int applemidi_peers_retry(const struct applemidi_peers *peers, int index,
++                   struct applemidi_packet *out, int *out_data_port);
++
++/* The peer whose control port is address:control_port, in any phase, or
++ * -1. */
++int applemidi_peers_find_control(const struct applemidi_peers *peers,
++                                 uint32_t address, uint16_t control_port);
++/* Another SSRC for this side. Every session carries the one SSRC, so this
++ * is only possible while the table is empty; -1 otherwise. */
++int applemidi_peers_renew(struct applemidi_peers *peers, uint32_t local_ssrc);
++/* The connected peer that sends RTP from address:data_port, or -1. */
++int applemidi_peers_find_data(const struct applemidi_peers *peers, uint32_t address,
++                       uint16_t data_port);
++/* The peer with this SSRC, or -1. */
++int applemidi_peers_find_ssrc(const struct applemidi_peers *peers, uint32_t ssrc);
++
++/* Records that the peer was heard from (CK, RTP). */
++void applemidi_peers_seen(struct applemidi_peers *peers, int index, uint32_t now_ms);
++
++/* Ends one peer: out is the BY to send on the local control port.
++ * Returns -1 when the index is not in use. */
++int applemidi_peers_end(struct applemidi_peers *peers, int index, struct applemidi_packet *out);
++
++/* The first peer silent for timeout_ms, which the caller then ends with
++ * applemidi_peers_end(), or -1. */
++int applemidi_peers_expired(const struct applemidi_peers *peers, uint32_t now_ms,
++                     uint32_t timeout_ms);
++
++#endif
+diff --git a/workbench/network/netmidi/rtpmidi/include/rtpmidi/ports.h b/workbench/network/netmidi/rtpmidi/include/rtpmidi/ports.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a16e0f683d0f881b6330e3883c3377131e1f08a4
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/include/rtpmidi/ports.h
+@@ -0,0 +1,42 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef APPLEMIDI_PORTS_H
++#define APPLEMIDI_PORTS_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++/* Which port of a driver a session's peer is given. A port may be kept
++ * for a peer by the name its invitation carries: that peer is given it
++ * every time, so that what a user connected to "the iPad" finds it again
++ * after it left and came back. A peer nobody named takes the first port
++ * that is kept for no one and free. Portable C: no OS calls. */
++
++#define APPLEMIDI_PORTS_MAX 16
++#define APPLEMIDI_PORT_NAME_MAX 63
++
++struct applemidi_ports {
++    int count;                                      /* ports there are */
++    char kept[APPLEMIDI_PORTS_MAX][APPLEMIDI_PORT_NAME_MAX + 1];
++    int owner[APPLEMIDI_PORTS_MAX];                 /* 0 for none */
++};
++
++void applemidi_ports_init(struct applemidi_ports *ports, int count);
++/* Keeps port for the peer called name. Returns -1 for a port that is not
++ * there or is kept already, a name kept elsewhere, or one too long. */
++int applemidi_ports_keep(struct applemidi_ports *ports, int port,
++                         const char *name);
++/* A peer has connected: owner is whatever the caller knows it by, not 0.
++ * Returns its port, or -1 when the one kept for its name is taken by
++ * another of that name, or none is free. */
++int applemidi_ports_take(struct applemidi_ports *ports, const uint8_t *name,
++                         size_t name_length, int owner);
++/* The port owner has, or -1. */
++int applemidi_ports_of(const struct applemidi_ports *ports, int owner);
++/* The owner of port, or 0. */
++int applemidi_ports_owner(const struct applemidi_ports *ports, int port);
++void applemidi_ports_release(struct applemidi_ports *ports, int owner);
++
++#endif
+diff --git a/workbench/network/netmidi/rtpmidi/include/rtpmidi/session.h b/workbench/network/netmidi/rtpmidi/include/rtpmidi/session.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..8c34938ec67612f55b06a5115d5e4831a0c6b0d3
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/include/rtpmidi/session.h
+@@ -0,0 +1,64 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef APPLEMIDI_SESSION_H
++#define APPLEMIDI_SESSION_H
++
++#include "rtpmidi/applemidi.h"
++
++/* One peer per session. The caller owns UDP sockets, peer address validation,
++ * random token generation, retries and timeouts. No OS calls occur here. */
++enum applemidi_session_phase {
++    APPLEMIDI_SESSION_IDLE,
++    APPLEMIDI_SESSION_INVITING_CONTROL,
++    APPLEMIDI_SESSION_INVITING_DATA,
++    APPLEMIDI_SESSION_WAITING_DATA,
++    APPLEMIDI_SESSION_CONNECTED
++};
++
++struct applemidi_session {
++    enum applemidi_session_phase phase;
++    uint32_t local_ssrc;
++    uint32_t peer_ssrc;
++    uint32_t token;
++    uint8_t name[64];
++    size_t name_length;
++    /* Counted for the caller, which compares before and after a call. */
++    unsigned int restarts;          /* the peer began again: see below */
++    unsigned int ssrc_collisions;   /* the peer has this side's SSRC */
++};
++
++/* The output packet points to session-owned name storage. The caller may
++ * immediately pass it to applemidi_encode(). */
++int applemidi_session_init(struct applemidi_session *session, uint32_t local_ssrc,
++                    const uint8_t *name, size_t name_length);
++int applemidi_session_invite(struct applemidi_session *session, uint32_t token,
++                      struct applemidi_packet *out);
++int applemidi_session_retry(const struct applemidi_session *session,
++                     struct applemidi_packet *out, int *out_data_port);
++
++/* Returns 1 when an outgoing packet is ready, 0 when no reply is needed,
++ * -1 for invalid input. out_data_port selects N+1 rather than control N.
++ *
++ * A peer that went away without BY and comes back invites again with a new
++ * token. Such an invitation on the control port, in a session that the
++ * peer's side had reached, ends that session and begins the new one:
++ * restarts is counted and the phase is APPLEMIDI_SESSION_WAITING_DATA
++ * again. Whatever the caller kept for the old session has to go.
++ *
++ * A peer whose SSRC is this side's is refused, with NO for an invitation
++ * and BY for an acceptance, and ssrc_collisions is counted. The caller
++ * then takes another SSRC with applemidi_session_renew(). */
++int applemidi_session_receive(struct applemidi_session *session, int on_data_port,
++                       const struct applemidi_packet *in,
++                       struct applemidi_packet *out, int *out_data_port);
++
++/* Another SSRC for this side, in an idle session only. */
++int applemidi_session_renew(struct applemidi_session *session,
++                            uint32_t local_ssrc);
++
++/* Emits BY on control port and resets the local state. */
++int applemidi_session_end(struct applemidi_session *session, struct applemidi_packet *out);
++
++#endif
+diff --git a/workbench/network/netmidi/rtpmidi/mmakefile.src b/workbench/network/netmidi/rtpmidi/mmakefile.src
+index f3bfb74970f4fcff0fad3921438aaf7acee2fb6c..7e1826022d342e7423d5ce11260843301f2e5bc5 100644
+--- a/workbench/network/netmidi/rtpmidi/mmakefile.src
++++ b/workbench/network/netmidi/rtpmidi/mmakefile.src
+@@ -1,12 +1,15 @@
+ 
+ include $(SRCDIR)/config/aros.cfg
+ 
+-# The RTP-MIDI payload (RFC 6295) as a link library: the command section,
+-# the recovery journal, a sender's and a receiver's state, and the timing
+-# of delivery. Portable C that calls nothing of the system: whoever links
+-# it owns the sockets and the clock.
++# RTP-MIDI (RFC 6295) and the AppleMIDI session protocol around it, as a
++# link library. The payload: the command section, the recovery journal, a
++# sender's and a receiver's state, and the timing of delivery. The
++# sessions: invitations, the table of peers, which port of a driver a peer
++# is given, the clock exchange. Portable C that calls nothing of the
++# system: whoever links it owns the sockets and the clock.
+ 
+-FILES := rtpmidi sender receiver timing
++FILES := rtpmidi sender receiver timing \
++         applemidi session peers ports clock
+ 
+ USER_INCLUDES := -I$(SRCDIR)/$(CURDIR)/include
+ 
+diff --git a/workbench/network/netmidi/rtpmidi/peers.c b/workbench/network/netmidi/rtpmidi/peers.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5cab2ed864522390aa233f42d5bc9112b5cd695
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/peers.c
+@@ -0,0 +1,282 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "rtpmidi/peers.h"
++
++#include <string.h>
++
++int applemidi_peers_init(struct applemidi_peers *peers, uint32_t local_ssrc,
++                  const uint8_t *name, size_t name_length)
++{
++    if (!peers || (!name && name_length) || name_length >= sizeof(peers->name))
++        return -1;
++    memset(peers, 0, sizeof(*peers));
++    peers->local_ssrc = local_ssrc;
++    if (name_length)
++        memcpy(peers->name, name, name_length);
++    peers->name_length = name_length;
++    peers->accept = APPLEMIDI_ACCEPT_ANYONE;
++    peers->limit = APPLEMIDI_PEERS_MAX;
++    return 0;
++}
++
++int applemidi_peers_allow(struct applemidi_peers *peers, uint32_t address,
++                          const char *name)
++{
++    struct applemidi_allowed *entry;
++    size_t length = name ?
++        applemidi_text_length(name, APPLEMIDI_PEER_NAME_MAX) : 0;
++
++    if (!peers || peers->allowed_count == APPLEMIDI_ALLOWED_MAX ||
++        (!address && !length) || length > APPLEMIDI_PEER_NAME_MAX)
++        return -1;
++    entry = &peers->allowed[peers->allowed_count++];
++    memset(entry, 0, sizeof(*entry));
++    entry->address = address;
++    if (length)
++        memcpy(entry->name, name, length);
++    return 0;
++}
++
++/* Whether the rule lets this invitation in. */
++static int may_connect(const struct applemidi_peers *peers, uint32_t address,
++                       const struct applemidi_packet *in)
++{
++    int i;
++
++    if (peers->accept == APPLEMIDI_ACCEPT_ANYONE)
++        return 1;
++    if (peers->accept != APPLEMIDI_ACCEPT_LISTED)
++        return 0;
++    for (i = 0; i < peers->allowed_count; ++i) {
++        const struct applemidi_allowed *entry = &peers->allowed[i];
++        size_t length = applemidi_text_length(entry->name,
++                                              APPLEMIDI_PEER_NAME_MAX);
++        if (entry->address && entry->address == address)
++            return 1;
++        if (length && in->name && in->name_length == length &&
++            memcmp(in->name, entry->name, length) == 0)
++            return 1;
++    }
++    return 0;
++}
++
++static int find(const struct applemidi_peers *peers, uint32_t address, uint16_t control_port)
++{
++    int i;
++    for (i = 0; i < APPLEMIDI_PEERS_MAX; ++i)
++        if (peers->peer[i].used && peers->peer[i].address == address &&
++            peers->peer[i].control_port == control_port)
++            return i;
++    return -1;
++}
++
++static int allocate(struct applemidi_peers *peers, uint32_t address, uint16_t control_port,
++                    uint32_t now_ms)
++{
++    int i;
++    int used = 0;
++    for (i = 0; i < APPLEMIDI_PEERS_MAX; ++i)
++        used += peers->peer[i].used;
++    if (used >= peers->limit)
++        return -1;
++    for (i = 0; i < APPLEMIDI_PEERS_MAX; ++i) {
++        struct applemidi_peer *peer = &peers->peer[i];
++        if (peer->used)
++            continue;
++        memset(peer, 0, sizeof(*peer));
++        if (applemidi_session_init(&peer->session, peers->local_ssrc,
++                            peers->name, peers->name_length))
++            return -1;
++        peer->used = 1;
++        peer->address = address;
++        peer->control_port = control_port;
++        peer->last_seen_ms = now_ms;
++        return i;
++    }
++    return -1;
++}
++
++static void release(struct applemidi_peers *peers, int index)
++{
++    memset(&peers->peer[index], 0, sizeof(peers->peer[index]));
++}
++
++static void remember_name(struct applemidi_peer *peer, const struct applemidi_packet *in)
++{
++    size_t length = in->name_length;
++    if (!in->name || !length)
++        return;
++    length = applemidi_name_fit(in->name, length, APPLEMIDI_PEER_NAME_MAX);
++    memcpy(peer->name, in->name, length);
++    peer->name[length] = 0;
++}
++
++int applemidi_peers_receive(struct applemidi_peers *peers, uint32_t address, uint16_t port,
++                     int on_data_port, const struct applemidi_packet *in,
++                     uint32_t now_ms, struct applemidi_packet *out,
++                     int *out_data_port, int *index, enum applemidi_peer_event *event)
++{
++    uint16_t control_port;
++    int i, result;
++    unsigned int restarts, collisions;
++    struct applemidi_peer *peer;
++
++    if (!peers || !in || !out || !out_data_port || !index || !event ||
++        (on_data_port != 0 && on_data_port != 1) || (on_data_port && port == 0))
++        return -1;
++    *index = -1;
++    *event = APPLEMIDI_PEER_NONE;
++    *out_data_port = 0;
++    control_port = (uint16_t)(on_data_port ? port - 1 : port);
++
++    i = find(peers, address, control_port);
++    if (i < 0) {
++        /* Only an invitation on the control port starts a peer. */
++        if (in->command != APPLEMIDI_IN || on_data_port)
++            return 0;
++        if (!may_connect(peers, address, in) ||
++            (i = allocate(peers, address, control_port, now_ms)) < 0) {
++            ++peers->refused;
++            memset(out, 0, sizeof(*out));
++            out->command = APPLEMIDI_NO;
++            out->token = in->token;
++            out->ssrc = peers->local_ssrc;
++            return 1;
++        }
++    }
++    peer = &peers->peer[i];
++    *index = i;
++    peer->last_seen_ms = now_ms;
++    if (in->command == APPLEMIDI_IN || in->command == APPLEMIDI_OK)
++        remember_name(peer, in);
++
++    restarts = peer->session.restarts;
++    collisions = peer->session.ssrc_collisions;
++    result = applemidi_session_receive(&peer->session, on_data_port, in, out, out_data_port);
++    if (result < 0)
++        return -1;
++    if (peer->session.ssrc_collisions != collisions) {
++        /* refused: it has our SSRC, which every session of ours carries */
++        ++peers->ssrc_collisions;
++        *event = peer->connected_reported ? APPLEMIDI_PEER_LEFT :
++                                            APPLEMIDI_PEER_NONE;
++        release(peers, i);
++        *index = *event == APPLEMIDI_PEER_NONE ? -1 : i;
++        return result;
++    }
++    if (peer->session.restarts != restarts) {
++        peer->connected_reported = 0;
++        *event = APPLEMIDI_PEER_RESTARTED;
++        return result;
++    }
++
++    if (peer->session.phase == APPLEMIDI_SESSION_CONNECTED && !peer->connected_reported) {
++        peer->connected_reported = 1;
++        *event = APPLEMIDI_PEER_CONNECTED;
++    } else if (peer->session.phase == APPLEMIDI_SESSION_IDLE &&
++               (in->command == APPLEMIDI_BY || in->command == APPLEMIDI_NO)) {
++        *event = peer->connected_reported || in->command == APPLEMIDI_NO ?
++                 APPLEMIDI_PEER_LEFT : APPLEMIDI_PEER_NONE;
++        release(peers, i);
++        if (*event == APPLEMIDI_PEER_NONE)
++            *event = APPLEMIDI_PEER_LEFT;
++    }
++    return result;
++}
++
++int applemidi_peers_invite(struct applemidi_peers *peers, uint32_t address, uint16_t control_port,
++                    uint32_t token, uint32_t now_ms, struct applemidi_packet *out)
++{
++    int i;
++
++    if (!peers || !out || find(peers, address, control_port) >= 0)
++        return -1;
++    i = allocate(peers, address, control_port, now_ms);
++    if (i < 0)
++        return -1;
++    if (applemidi_session_invite(&peers->peer[i].session, token, out)) {
++        release(peers, i);
++        return -1;
++    }
++    return i;
++}
++
++int applemidi_peers_retry(const struct applemidi_peers *peers, int index,
++                   struct applemidi_packet *out, int *out_data_port)
++{
++    if (!peers || !out || !out_data_port || index < 0 ||
++        index >= APPLEMIDI_PEERS_MAX || !peers->peer[index].used)
++        return -1;
++    return applemidi_session_retry(&peers->peer[index].session, out, out_data_port);
++}
++
++int applemidi_peers_find_control(const struct applemidi_peers *peers,
++                                 uint32_t address, uint16_t control_port)
++{
++    return peers ? find(peers, address, control_port) : -1;
++}
++
++int applemidi_peers_renew(struct applemidi_peers *peers, uint32_t local_ssrc)
++{
++    int i;
++    if (!peers)
++        return -1;
++    for (i = 0; i < APPLEMIDI_PEERS_MAX; ++i)
++        if (peers->peer[i].used)
++            return -1;
++    peers->local_ssrc = local_ssrc;
++    return 0;
++}
++
++int applemidi_peers_find_data(const struct applemidi_peers *peers, uint32_t address,
++                       uint16_t data_port)
++{
++    int i;
++    if (!peers || data_port == 0)
++        return -1;
++    i = find(peers, address, (uint16_t)(data_port - 1));
++    if (i >= 0 && peers->peer[i].session.phase != APPLEMIDI_SESSION_CONNECTED)
++        return -1;
++    return i;
++}
++
++int applemidi_peers_find_ssrc(const struct applemidi_peers *peers, uint32_t ssrc)
++{
++    int i;
++    for (i = 0; peers && i < APPLEMIDI_PEERS_MAX; ++i)
++        if (peers->peer[i].used && peers->peer[i].session.phase != APPLEMIDI_SESSION_IDLE &&
++            peers->peer[i].session.peer_ssrc == ssrc)
++            return i;
++    return -1;
++}
++
++void applemidi_peers_seen(struct applemidi_peers *peers, int index, uint32_t now_ms)
++{
++    if (peers && index >= 0 && index < APPLEMIDI_PEERS_MAX && peers->peer[index].used)
++        peers->peer[index].last_seen_ms = now_ms;
++}
++
++int applemidi_peers_end(struct applemidi_peers *peers, int index, struct applemidi_packet *out)
++{
++    int result = 0;
++
++    if (!peers || !out || index < 0 || index >= APPLEMIDI_PEERS_MAX || !peers->peer[index].used)
++        return -1;
++    if (peers->peer[index].session.phase == APPLEMIDI_SESSION_IDLE ||
++        applemidi_session_end(&peers->peer[index].session, out))
++        result = -1;        /* nothing was established: no BY to send */
++    release(peers, index);
++    return result;
++}
++
++int applemidi_peers_expired(const struct applemidi_peers *peers, uint32_t now_ms,
++                     uint32_t timeout_ms)
++{
++    int i;
++    for (i = 0; peers && i < APPLEMIDI_PEERS_MAX; ++i)
++        if (peers->peer[i].used && now_ms - peers->peer[i].last_seen_ms >= timeout_ms)
++            return i;
++    return -1;
++}
+diff --git a/workbench/network/netmidi/rtpmidi/ports.c b/workbench/network/netmidi/rtpmidi/ports.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..597fb4a7056e908a0e3b10f45fe8e4b6fb30fb61
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/ports.c
+@@ -0,0 +1,97 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "rtpmidi/ports.h"
++#include "rtpmidi/applemidi.h"
++
++#include <string.h>
++
++void applemidi_ports_init(struct applemidi_ports *ports, int count)
++{
++    memset(ports, 0, sizeof(*ports));
++    ports->count = count < 0 ? 0 :
++                   count > APPLEMIDI_PORTS_MAX ? APPLEMIDI_PORTS_MAX : count;
++}
++
++static int kept_for(const struct applemidi_ports *ports, const uint8_t *name,
++                    size_t length)
++{
++    int port;
++
++    if (!name || !length)
++        return -1;
++    for (port = 0; port < ports->count; ++port)
++        if (applemidi_text_length(ports->kept[port],
++                                  APPLEMIDI_PORT_NAME_MAX) == length &&
++            memcmp(ports->kept[port], name, length) == 0)
++            return port;
++    return -1;
++}
++
++int applemidi_ports_keep(struct applemidi_ports *ports, int port,
++                         const char *name)
++{
++    size_t length;
++
++    if (!ports || !name || port < 0 || port >= ports->count)
++        return -1;
++    length = applemidi_text_length(name, APPLEMIDI_PORT_NAME_MAX);
++    if (!length || length > APPLEMIDI_PORT_NAME_MAX || ports->kept[port][0] ||
++        kept_for(ports, (const uint8_t *)name, length) >= 0)
++        return -1;
++    memcpy(ports->kept[port], name, length + 1);
++    return 0;
++}
++
++int applemidi_ports_take(struct applemidi_ports *ports, const uint8_t *name,
++                         size_t name_length, int owner)
++{
++    int port;
++
++    if (!ports || !owner)
++        return -1;
++    port = applemidi_ports_of(ports, owner);
++    if (port >= 0)
++        return port;
++    port = kept_for(ports, name, name_length);
++    if (port >= 0) {
++        if (ports->owner[port])
++            return -1;
++        ports->owner[port] = owner;
++        return port;
++    }
++    for (port = 0; port < ports->count; ++port)
++        if (!ports->kept[port][0] && !ports->owner[port]) {
++            ports->owner[port] = owner;
++            return port;
++        }
++    return -1;
++}
++
++int applemidi_ports_of(const struct applemidi_ports *ports, int owner)
++{
++    int port;
++
++    if (!ports || !owner)
++        return -1;
++    for (port = 0; port < ports->count; ++port)
++        if (ports->owner[port] == owner)
++            return port;
++    return -1;
++}
++
++int applemidi_ports_owner(const struct applemidi_ports *ports, int port)
++{
++    if (!ports || port < 0 || port >= ports->count)
++        return 0;
++    return ports->owner[port];
++}
++
++void applemidi_ports_release(struct applemidi_ports *ports, int owner)
++{
++    int port = applemidi_ports_of(ports, owner);
++
++    if (port >= 0)
++        ports->owner[port] = 0;
++}
+diff --git a/workbench/network/netmidi/rtpmidi/session.c b/workbench/network/netmidi/rtpmidi/session.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..bcdee82b19cdaed7e16b821051db398a34046685
+--- /dev/null
++++ b/workbench/network/netmidi/rtpmidi/session.c
+@@ -0,0 +1,162 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "rtpmidi/session.h"
++
++#include <string.h>
++
++static void make_packet(const struct applemidi_session *session,
++                        enum applemidi_command command,
++                        struct applemidi_packet *out)
++{
++    memset(out, 0, sizeof(*out));
++    out->command = command;
++    out->token = session->token;
++    out->ssrc = session->local_ssrc;
++    if (command != APPLEMIDI_NO && command != APPLEMIDI_BY) {
++        out->name = session->name;
++        out->name_length = session->name_length;
++    }
++}
++
++int applemidi_session_init(struct applemidi_session *session, uint32_t local_ssrc,
++                    const uint8_t *name, size_t name_length)
++{
++    if (!session || (!name && name_length) || name_length >= sizeof(session->name))
++        return -1;
++    memset(session, 0, sizeof(*session));
++    session->local_ssrc = local_ssrc;
++    if (name_length)
++        memcpy(session->name, name, name_length);
++    session->name_length = name_length;
++    return 0;
++}
++
++int applemidi_session_invite(struct applemidi_session *session, uint32_t token,
++                      struct applemidi_packet *out)
++{
++    if (!session || !out || session->phase != APPLEMIDI_SESSION_IDLE)
++        return -1;
++    session->token = token;
++    session->phase = APPLEMIDI_SESSION_INVITING_CONTROL;
++    make_packet(session, APPLEMIDI_IN, out);
++    return 0;
++}
++
++int applemidi_session_retry(const struct applemidi_session *session,
++                     struct applemidi_packet *out, int *out_data_port)
++{
++    if (!session || !out || !out_data_port ||
++        (session->phase != APPLEMIDI_SESSION_INVITING_CONTROL &&
++         session->phase != APPLEMIDI_SESSION_INVITING_DATA))
++        return -1;
++    make_packet(session, APPLEMIDI_IN, out);
++    *out_data_port = session->phase == APPLEMIDI_SESSION_INVITING_DATA;
++    return 0;
++}
++
++int applemidi_session_receive(struct applemidi_session *session, int on_data_port,
++                       const struct applemidi_packet *in,
++                       struct applemidi_packet *out, int *out_data_port)
++{
++    if (!session || !in || !out || !out_data_port ||
++        (on_data_port != 0 && on_data_port != 1))
++        return -1;
++    *out_data_port = 0;
++
++    if (in->command == APPLEMIDI_BY) {
++        if (session->phase != APPLEMIDI_SESSION_IDLE &&
++            in->ssrc == session->peer_ssrc && in->token == session->token)
++            session->phase = APPLEMIDI_SESSION_IDLE;
++        return 0;
++    }
++
++    if ((in->command == APPLEMIDI_IN || in->command == APPLEMIDI_OK) &&
++        in->ssrc == session->local_ssrc) {
++        /* Two ends of a stream cannot share an SSRC. */
++        if (in->command == APPLEMIDI_OK &&
++            (session->phase != APPLEMIDI_SESSION_INVITING_CONTROL &&
++             session->phase != APPLEMIDI_SESSION_INVITING_DATA))
++            return 0;
++        if (in->command == APPLEMIDI_OK && in->token != session->token)
++            return 0;
++        ++session->ssrc_collisions;
++        memset(out, 0, sizeof(*out));
++        out->command = in->command == APPLEMIDI_IN ? APPLEMIDI_NO :
++                                                     APPLEMIDI_BY;
++        out->token = in->token;
++        out->ssrc = session->local_ssrc;
++        if (in->command == APPLEMIDI_OK)
++            session->phase = APPLEMIDI_SESSION_IDLE;
++        return 1;
++    }
++    if (in->command == APPLEMIDI_IN) {
++        if (!on_data_port && session->phase == APPLEMIDI_SESSION_IDLE) {
++            session->token = in->token;
++            session->peer_ssrc = in->ssrc;
++            session->phase = APPLEMIDI_SESSION_WAITING_DATA;
++        } else if (!on_data_port &&
++                   (session->phase == APPLEMIDI_SESSION_WAITING_DATA ||
++                    session->phase == APPLEMIDI_SESSION_CONNECTED) &&
++                   (in->token != session->token ||
++                    in->ssrc != session->peer_ssrc)) {
++            /* The peer began again without saying goodbye. */
++            session->token = in->token;
++            session->peer_ssrc = in->ssrc;
++            session->phase = APPLEMIDI_SESSION_WAITING_DATA;
++            ++session->restarts;
++        } else if (in->token != session->token ||
++                   in->ssrc != session->peer_ssrc ||
++                   !((!on_data_port && session->phase == APPLEMIDI_SESSION_WAITING_DATA) ||
++                     (on_data_port && (session->phase == APPLEMIDI_SESSION_WAITING_DATA ||
++                                       session->phase == APPLEMIDI_SESSION_CONNECTED)))) {
++            return 0;
++        }
++        if (on_data_port)
++            session->phase = APPLEMIDI_SESSION_CONNECTED;
++        make_packet(session, APPLEMIDI_OK, out);
++        *out_data_port = on_data_port;
++        return 1;
++    }
++
++    if (in->command == APPLEMIDI_NO &&
++        (session->phase == APPLEMIDI_SESSION_INVITING_CONTROL ||
++         session->phase == APPLEMIDI_SESSION_INVITING_DATA) &&
++        in->token == session->token) {
++        session->phase = APPLEMIDI_SESSION_IDLE;
++        return 0;
++    }
++
++    if (in->command != APPLEMIDI_OK || in->token != session->token)
++        return 0;
++    if (!on_data_port && session->phase == APPLEMIDI_SESSION_INVITING_CONTROL) {
++        session->peer_ssrc = in->ssrc;
++        session->phase = APPLEMIDI_SESSION_INVITING_DATA;
++        make_packet(session, APPLEMIDI_IN, out);
++        *out_data_port = 1;
++        return 1;
++    }
++    if (on_data_port && session->phase == APPLEMIDI_SESSION_INVITING_DATA &&
++        in->ssrc == session->peer_ssrc)
++        session->phase = APPLEMIDI_SESSION_CONNECTED;
++    return 0;
++}
++
++int applemidi_session_renew(struct applemidi_session *session,
++                            uint32_t local_ssrc)
++{
++    if (!session || session->phase != APPLEMIDI_SESSION_IDLE)
++        return -1;
++    session->local_ssrc = local_ssrc;
++    return 0;
++}
++
++int applemidi_session_end(struct applemidi_session *session, struct applemidi_packet *out)
++{
++    if (!session || !out || session->phase == APPLEMIDI_SESSION_IDLE)
++        return -1;
++    make_packet(session, APPLEMIDI_BY, out);
++    session->phase = APPLEMIDI_SESSION_IDLE;
++    return 0;
++}

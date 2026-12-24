@@ -1,0 +1,59 @@
+From 50c62ad63417043a928c29bf1f0d18524881d67d Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 12 Oct 2026 23:31:02 -0300
+Subject: camd: look for a driver's MidiDeviceData at aligned addresses
+
+OpenMidiDevice() steps through a loaded driver's hunks in units of the
+pointer alignment, starting right after the hunk's header. The header
+is twelve bytes on 64-bit targets, so the walk began at an unaligned
+address and never met the structure, which the compiler places at an
+aligned one: the driver was loaded, not recognised, and unloaded
+again. Start at the first aligned address of each hunk.
+
+On hosted x86-64 no driver in DEVS:Midi was found: a program listing
+CAMD's clusters saw none, neither debugdriver's nor hostmidi's. With
+this change it sees debugdriver.in.0 to .3, debugdriver.out.0 to .3,
+hostmidi.in.0 and hostmidi.out.0.
+---
+ workbench/libs/camd/openmididevice.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/libs/camd/openmididevice.c b/workbench/libs/camd/openmididevice.c
+index 97be73f3293f4b6352209b3671d2711c627b4a33..57db0243bba6f66dbf051e8573ba3fec20c1fa34 100644
+--- a/workbench/libs/camd/openmididevice.c
++++ b/workbench/libs/camd/openmididevice.c
+@@ -66,6 +66,7 @@ BOOL isPointerInSeglist(APTR pointer,BPTR seglist,ULONG minsize);
+ 
+ 	STRPTR addr;
+ 	ULONG size;
++	ULONG skip;
+ 
+ 	seg=seglist=LoadSeg(name);
+ 
+@@ -86,9 +87,24 @@ BOOL isPointerInSeglist(APTR pointer,BPTR seglist,ULONG minsize);
+ 			continue;
+ 		}
+ 
++		addr+=sizeof(BPTR)+sizeof(ULONG);
++		size-=sizeof(BPTR)+sizeof(ULONG);
++
++		/* MidiDeviceData is aligned in memory, but a hunk's data need not
++		   start aligned: the hunk header is 12 bytes on 64-bit targets,
++		   and the arena container's data holds sections placed at aligned
++		   addresses. Stepping from an unaligned start would never meet
++		   the structure, so start at the first aligned address. */
++		skip=(AROS_PTRALIGN-((IPTR)addr&(AROS_PTRALIGN-1)))&(AROS_PTRALIGN-1);
++		if(size<skip){
++			seg=*(BPTR *)BADDR(seg);
++			continue;
++		}
++		addr+=skip;
++		size-=skip;
++
+ 		for(
+-			addr+=sizeof(BPTR)+sizeof(ULONG),
+-			  size-=sizeof(BPTR)+sizeof(ULONG);		// Is this a bug? (- -> + ?)
++			;
+ 			size>=sizeof(struct MidiDeviceData);
+ 			size-=AROS_PTRALIGN,addr+=AROS_PTRALIGN
+ 		){

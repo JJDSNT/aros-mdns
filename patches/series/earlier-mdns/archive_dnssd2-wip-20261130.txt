@@ -1,5 +1,0 @@
-# archive/dnssd2-wip-20261130, on upstream b6dcaeeaa2724bbe4f6d9510c1ada4b8f69789fb
-898f18a539d3-mdns-tools-the-large-buffers-off-the-stack.patch
-73f4f61bef2e-mdns-tools-in-the-user-s-language-one-catalog-for.patch
-852fd73a4631-netservices-a-commodity-to-find-reach-and-share-se.patch
-1807220e78ab-wip-dnssd-library-2-dnssd-finda-text-helpers-netmi.patch

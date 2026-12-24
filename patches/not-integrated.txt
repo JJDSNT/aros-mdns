@@ -1,0 +1,6 @@
+# Finished corrections that the newest integrated stack does not have, and why. composition.py reads it.
+claude/at-m01-1-prefix6 left out of every sum since the first by oversight, found 2026-12-23; roadmap 3i
+claude/at-m01-2-ifconf AT-M13 (High) and AT-M16; left out by the same oversight; conflicts in net/if.c; roadmap 3i
+claude/arostcp-at-m01 the sum of the two above and part 3, which is in
+review/netmidid-find mDNS and MIDI, PR #2732: not of the stack
+review/arostcp-tcp-keys PR #2462, closed to come back rebased when #2449 was in, which it is: to be rebased, qualified and submitted again; roadmap 3j

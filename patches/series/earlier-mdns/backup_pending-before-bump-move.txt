@@ -1,9 +1,0 @@
-# backup/pending-before-bump-move, on upstream 64d00bf2daa56870b93f7daa1c0e28d35a701c12
-2cab546b25ef-arostcp-ipv4-address-conflict-detection-rfc-5227-i.patch
-45414d3107ee-dhclient-decline-an-address-another-host-uses-rfc.patch
-3e633650bc94-arostcp-ipv4-neighbour-reachability-as-ipv6-s-nud.patch
-415ef2b17674-arostcp-ip-recvif-on-ipv4-datagram-sockets.patch
-35123fdd8d12-arostcp-leave-a-socket-s-groups-on-an-interface-th.patch
-c868f43aa715-arostcp-give-an-interface-s-receive-buffers-back-w.patch
-5ea3ea051b8b-arostcp-ipv6-neighbour-cache-per-interface-address.patch
-5fc25bc8c4bc-arostcp-ip-pktinfo-on-ipv4-datagram-sockets.patch

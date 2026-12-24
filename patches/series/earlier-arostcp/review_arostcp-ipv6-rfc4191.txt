@@ -1,6 +1,0 @@
-# review/arostcp-ipv6-rfc4191, on upstream 42cb8e8f340a77a55804c595b1fc176a2340dddd
-03d3d50071fd-tests-ipv6-multicast-reaches-the-host-s-own-group.patch
-cc3078ad5305-arostcp-an-ipv6-group-is-accepted-where-the-host-j.patch
-8b40ddab73b8-arostcp-every-udp-ipv6-socket-on-a-group-s-port-ge.patch
-b5fa27929984-arostcp-an-ipv6-group-datagram-is-looped-back-to-l.patch
-f16bbd4f8f15-wip-rfc-4191-router-preferences-and-route-informat.patch

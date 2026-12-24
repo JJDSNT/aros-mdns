@@ -1,0 +1,410 @@
+From 5c64116bdab119683085bb910a8c926c35c84bf3 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 01:45:55 -0300
+Subject: netmidid: advertised through the system's mDNS service
+
+The service asks bonami.library to advertise its AppleMIDI session as
+_apple-midi._udp and, when it runs Network MIDI 2.0, itself as a Host
+as _midi2._udp, with the endpoint name and product instance id in the
+text record and records that live a minute. It holds no socket on port
+5353: mdnsd answers for it, and takes the names off the network when
+the service stops. The mDNS service may start after it or come back:
+it registers again when it finds it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Rsgy84QZpdU4vZ2u1yGBNg
+---
+ .../network/netmidi/netmidid/discovery.c      | 182 ++++++++++++++++++
+ .../network/netmidi/netmidid/discovery.h      |  61 ++++++
+ workbench/network/netmidi/netmidid/main.c     |  35 ++++
+ .../network/netmidi/netmidid/mmakefile.src    |   6 +-
+ .../netmidi/netmidid/services.d/netmidi       |  11 +-
+ 5 files changed, 288 insertions(+), 7 deletions(-)
+ create mode 100644 workbench/network/netmidi/netmidid/discovery.c
+ create mode 100644 workbench/network/netmidi/netmidid/discovery.h
+
+diff --git a/workbench/network/netmidi/netmidid/discovery.c b/workbench/network/netmidi/netmidid/discovery.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..caf12f43c632fed3803f78da910d36bbd984ec12
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/discovery.c
+@@ -0,0 +1,182 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include "discovery.h"
++
++#include <string.h>
++
++#include <exec/libraries.h>
++#include <exec/memory.h>
++#include <proto/exec.h>
++#include <proto/bonami.h>
++#include <bonami/mdns.h>
++
++/* The library's calls take their base from this name. */
++struct Library *BonamiBase;
++
++void netmidi_discovery_init(struct netmidi_discovery *discovery)
++{
++    memset(discovery, 0, sizeof(*discovery));
++}
++
++int netmidi_discovery_add_text(struct netmidi_discovery *discovery,
++                               const char *name, const char *type,
++                               uint16_t port, const char *text,
++                               uint32_t seconds)
++{
++    if (!discovery || !name || !type || !port ||
++        discovery->count == NETMIDI_DISCOVERY_SERVICES)
++        return -1;
++    discovery->service[discovery->count].name = name;
++    discovery->service[discovery->count].type = type;
++    discovery->service[discovery->count].port = port;
++    discovery->service[discovery->count].text = text;
++    discovery->service[discovery->count].seconds = seconds;
++    discovery->service[discovery->count].reference = NULL;
++    ++discovery->count;
++    return 0;
++}
++
++int netmidi_discovery_add(struct netmidi_discovery *discovery,
++                          const char *name, const char *type, uint16_t port)
++{
++    return netmidi_discovery_add_text(discovery, name, type, port, NULL, 0);
++}
++
++int netmidi_discovery_item(char *text, unsigned long size, const char *key,
++                           const char *value)
++{
++    unsigned long start, out;
++    const char *part[3];
++    int p;
++
++    if (!text || !size || !key || !value)
++        return -1;
++    for (start = 0; start < size && text[start]; ++start)
++        ;
++    if (start == size)
++        return -1;
++    out = start;
++    part[0] = key;
++    part[1] = "=";
++    part[2] = value;
++    if (out && out + 1 < size)
++        text[out++] = ' ';
++    for (p = 0; p < 3; ++p) {
++        const char *c;
++
++        for (c = part[p]; *c; ++c) {
++            if (out + 3 > size) {
++                text[start] = 0;
++                return -1;
++            }
++            if (*c == ' ' || *c == '\\')
++                text[out++] = '\\';
++            text[out++] = *c;
++        }
++    }
++    text[out] = 0;
++    return 0;
++}
++
++
++
++
++/* The service went away: what it held for us went with it. */
++static void forget(struct netmidi_discovery *discovery)
++{
++    int i;
++    if (discovery->engine)
++        CloseMDNSEngine();
++    discovery->engine = 0;
++    for (i = 0; i < discovery->count; ++i)
++        discovery->service[i].reference = NULL;
++}
++
++int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
++{
++    int registered = 0;
++    int pending = 0;
++    int i;
++
++    if (!discovery)
++        return -1;
++    for (i = 0; i < discovery->count; ++i) {
++        if (discovery->service[i].reference)
++            ++registered;
++        else
++            ++pending;
++    }
++    if (!pending ||
++        (discovery->last_attempt && now - discovery->last_attempt < 100000))
++        return registered;
++    discovery->last_attempt = now ? now : 1;
++
++    if (!discovery->library) {
++        discovery->library = OpenLibrary((CONST_STRPTR)"bonami.library", 40);
++        BonamiBase = discovery->library;
++        if (!discovery->library)
++            return -1;
++    }
++    if (!discovery->engine) {
++        if (OpenMDNSEngine() != MDNS_OK)
++            return registered;      /* mdnsd is not running, yet */
++        discovery->engine = 1;
++    }
++    for (i = 0; i < discovery->count; ++i) {
++        /* the service writes the registration where the tag says */
++        struct TagItem tags[] = {
++            { MDNS_ServiceName, (IPTR)discovery->service[i].name },
++            { MDNS_ServiceType, (IPTR)discovery->service[i].type },
++            { MDNS_Port, (IPTR)discovery->service[i].port },
++            { MDNS_RegisterRef, (IPTR)&discovery->service[i].reference },
++            { TAG_IGNORE, 0 },
++            { TAG_IGNORE, 0 },
++            { TAG_DONE, 0 }
++        };
++        LONG result;
++
++        if (discovery->service[i].reference)
++            continue;
++        if (discovery->service[i].text) {
++            tags[4].ti_Tag = MDNS_TXTRecord;
++            tags[4].ti_Data = (IPTR)discovery->service[i].text;
++        }
++        if (discovery->service[i].seconds) {
++            tags[5].ti_Tag = MDNS_TimeToLive;
++            tags[5].ti_Data = (IPTR)discovery->service[i].seconds;
++        }
++        result = RegisterServiceA(tags);
++        if (result != MDNS_OK)
++            discovery->service[i].reference = NULL;
++        if (discovery->service[i].reference) {
++            ++registered;
++        } else if (result == MDNSERR_NOENGINE) {
++            forget(discovery);
++            return 0;
++        }
++    }
++    return registered;
++}
++
++void netmidi_discovery_close(struct netmidi_discovery *discovery)
++{
++    int i;
++
++    if (!discovery || !discovery->library)
++        return;
++    BonamiBase = discovery->library;
++    for (i = 0; i < discovery->count; ++i) {
++        if (discovery->service[i].reference)
++            DeregisterService(discovery->service[i].reference);
++        discovery->service[i].reference = NULL;
++    }
++    if (discovery->engine)
++        CloseMDNSEngine();
++    discovery->engine = 0;
++    CloseLibrary(discovery->library);
++    discovery->library = NULL;
++    BonamiBase = NULL;
++}
++
+diff --git a/workbench/network/netmidi/netmidid/discovery.h b/workbench/network/netmidi/netmidid/discovery.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1971e7922a694a1e3c37cca8a3611528afef2a1
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/discovery.h
+@@ -0,0 +1,61 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef NETMIDI_DISCOVERY_H
++#define NETMIDI_DISCOVERY_H
++
++#include <stdint.h>
++
++/* Our name on the network, through the system's mDNS service:
++ * bonami.library and mdnsd. We hold no socket on port 5353 and answer no
++ * question ourselves; the service does, for every program on the machine.
++ * Where there is no such service nothing is advertised and the calls say
++ * so. */
++
++#define NETMIDI_DISCOVERY_SERVICES 2
++
++struct netmidi_discovery {
++    void *library;                  /* bonami.library, opened */
++    int engine;                     /* the service answered */
++    struct {
++        const char *name;
++        const char *type;
++        uint16_t port;
++        const char *text;           /* its text record, or NULL */
++        uint32_t seconds;           /* its records' time to live, 0 for
++                                       the service's own choice */
++        void *reference;            /* the registration, or NULL */
++    } service[NETMIDI_DISCOVERY_SERVICES];
++    int count;
++    uint64_t last_attempt;
++};
++
++void netmidi_discovery_init(struct netmidi_discovery *discovery);
++/* Asks for an instance of type on port to be advertised under name. The
++ * strings have to last as long as the program. Nothing is sent here. */
++int netmidi_discovery_add(struct netmidi_discovery *discovery,
++                          const char *name, const char *type, uint16_t port);
++/* The same with a text record and a time to live for the instance's
++ * records. text is the items with a space between, a space or backslash
++ * inside an item written with a backslash before it; netmidi_discovery_item
++ * writes one so. */
++int netmidi_discovery_add_text(struct netmidi_discovery *discovery,
++                               const char *name, const char *type,
++                               uint16_t port, const char *text,
++                               uint32_t seconds);
++/* Appends "key=value" to text as one item. Returns -1, with text as it
++ * was, when it does not fit in size. */
++int netmidi_discovery_item(char *text, unsigned long size, const char *key,
++                           const char *value);
++/* Registers what is not yet registered. The service may start after the
++ * program, or stop and start again with the network, so this is called
++ * regularly; it tries at most once in ten seconds. now is in
++ * ten-thousandths of a second. Returns the number of services registered
++ * now, -1 where there is no service to ask. */
++int netmidi_discovery_poll(struct netmidi_discovery *discovery,
++                           uint64_t now);
++/* Withdraws everything, with the goodbye the service sends for it. */
++void netmidi_discovery_close(struct netmidi_discovery *discovery);
++
++#endif
+diff --git a/workbench/network/netmidi/netmidid/main.c b/workbench/network/netmidi/netmidid/main.c
+index c78e176e492f86100fa5b50220cf1f448417debd..d968e8f0c1080da97f6455008f19687d0d82ba47 100644
+--- a/workbench/network/netmidi/netmidid/main.c
++++ b/workbench/network/netmidi/netmidid/main.c
+@@ -17,6 +17,7 @@
+ #include <rtpmidi/sender.h>
+ #include <rtpmidi/timing.h>
+ #include "camd.h"
++#include "discovery.h"
+ #include "network.h"
+ 
+ #include <arpa/inet.h>
+@@ -62,6 +63,8 @@ struct stream {
+ 
+ struct runtime {
+     struct netmidi_network_runtime network;
++    struct netmidi_discovery discovery;
++    int discovered;             /* services the system advertises for us */
+     int configured;             /* a peer was named to invite */
+     uint32_t configured_address;
+     uint16_t configured_port;
+@@ -1305,6 +1308,15 @@ static void periodic(struct runtime *rt, uint64_t now)
+     publish_counts(rt, now);
+     int index;
+ 
++    /* The system's mDNS service may come up after us, or again. */
++    {
++        int registered = netmidi_discovery_poll(&rt->discovery, now);
++
++        if (registered > rt->discovered)
++            puts(TAG "advertised by the system mDNS service");
++        if (registered >= 0)
++            rt->discovered = registered;
++    }
+     /* The Host we are to be a Client of is known and we have no session
+        with it: invite it, and again more slowly while it does not answer. */
+     if (rt->midi2_enabled && rt->midi2_host &&
+@@ -1415,6 +1427,7 @@ static int run(void)
+     memset(&rt, 0, sizeof(rt));
+     netmidi_network_init(&rt.network);
+     rt.latency = (uint32_t)latency_ms * 10;
++    netmidi_discovery_init(&rt.discovery);
+     rt.configured = *peer_ip != 0;
+ 
+     if (netmidi_network_platform_open(&rt.network) != 0) {
+@@ -1514,6 +1527,9 @@ static int run(void)
+             }
+         }
+     }
++    /* An AppleMIDI session is found under its control port. */
++    netmidi_discovery_add(&rt.discovery, rt.session_name, "_apple-midi._udp",
++                          local_port);
+     if (rt.midi2_enabled && config.midi2_peer_ip[0]) {
+         struct in_addr address;
+         address.s_addr = inet_addr(config.midi2_peer_ip);
+@@ -1523,6 +1539,24 @@ static int run(void)
+             rt.midi2_host = 1;
+         }
+     }
++    if (rt.midi2_enabled) {
++        /* A Network MIDI 2.0 Host is found as _midi2._udp, with the two
++           strings it also gives in its Invitation Reply, and its records
++           live a minute at most, so that one that vanished is forgotten
++           (M2-124-UM sections 4.4 and 4.6). */
++        static char midi2_text[256];
++
++        midi2_text[0] = 0;
++
++        netmidi_discovery_item(midi2_text, sizeof(midi2_text),
++                               "UMPEndpointName", rt.session_name);
++        netmidi_discovery_item(midi2_text, sizeof(midi2_text),
++                               "ProductInstanceId", rt.product_id);
++        netmidi_discovery_add_text(&rt.discovery, rt.session_name,
++                                   "_midi2._udp", midi2_port, midi2_text, 60);
++    }
++    if (netmidi_discovery_poll(&rt.discovery, now) < 0)
++        puts(TAG "no system mDNS service: not advertised");
+     if (rt.configured && invite_configured(&rt, now) != 0)
+         goto cleanup;
+     rt.again_tried = now;
+@@ -1603,6 +1637,7 @@ static int run(void)
+     result = 0;
+ 
+ cleanup:
++    netmidi_discovery_close(&rt.discovery);
+     for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index)
+         if (rt.peers.peer[index].used)
+             drop_peer(&rt, index, now_ticks());
+diff --git a/workbench/network/netmidi/netmidid/mmakefile.src b/workbench/network/netmidi/netmidid/mmakefile.src
+index be49b2b87753ff0a79ef448b08f839ac50a01077..bbf39342f529a75e5c5fe3884bdf9ce604ff2a47 100644
+--- a/workbench/network/netmidi/netmidid/mmakefile.src
++++ b/workbench/network/netmidi/netmidid/mmakefile.src
+@@ -10,9 +10,11 @@ include $(SRCDIR)/config/aros.cfg
+ # DEVS:Midi/applemidi and DEVS:Midi/networkmidi2, whose adapters it
+ # attaches to, a peer to a port. The protocols are the link libraries
+ # rtpmidi's and netmidi2's; here are the sockets, the clock and the
+-# configuration, ENV:NetMIDI.
++# configuration, ENV:NetMIDI. It is advertised by the system's mDNS
++# service, which it asks through bonami.library: it holds no socket on
++# port 5353 itself.
+ 
+-FILES := main adapters network config
++FILES := main adapters network config discovery
+ 
+ USER_INCLUDES := -I$(SRCDIR)/$(CURDIR)/include \
+     -I$(SRCDIR)/$(CURDIR)/../rtpmidi/include \
+diff --git a/workbench/network/netmidi/netmidid/services.d/netmidi b/workbench/network/netmidi/netmidid/services.d/netmidi
+index 3c4e9fef38cb6b27e76cd61c71a0e370ecfacb26..e9cb0615b1b478f18cbba6e25a2c6ab64ec958ff 100644
+--- a/workbench/network/netmidi/netmidid/services.d/netmidi
++++ b/workbench/network/netmidi/netmidid/services.d/netmidi
+@@ -3,13 +3,14 @@
+ #
+ # AppleMIDI (RTP-MIDI) sessions on UDP 5004 and 5005, and Network MIDI 2.0
+ # sessions on the port its configuration gives, if it gives one. It
+-# answers invitations and invites the peers it is configured to. CAMD
+-# clients reach its peers through the ports of the drivers
+-# DEVS:Midi/applemidi and DEVS:Midi/networkmidi2. It takes no arguments:
+-# what it does is in its configuration, ENV:NetMIDI.
++# answers invitations, invites the peers it is configured to, and
++# advertises itself through the mDNS service. CAMD clients reach its peers
++# through the ports of the drivers DEVS:Midi/applemidi and
++# DEVS:Midi/networkmidi2. It takes no arguments: what it does is in its
++# configuration, ENV:NetMIDI.
+ #
+ #   Path    - the daemon executable
+-#   Order   - bring-up priority hint (higher starts earlier)
++#   Order   - bring-up priority hint (higher starts earlier): after mDNS
+ #   StopSig - signal bit sent to stop it (12 = CTRL-C)
+ #   Policy  - restart: across a reconfiguration of the stack it is stopped
+ #             and started again, and its sessions with it

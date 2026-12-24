@@ -1,0 +1,4 @@
+# claude/at-m34-resolicit, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
+arostcp/commits/ae92bc10664d-arostcp-ipv6-keeps-each-interface-s-state-by-the-i.patch
+arostcp/commits/dfac6215814c-arostcp-ipv6-asks-for-routers-up-to-three-times.patch
+arostcp/commits/fab002e7fde4-arostcp-an-interface-that-comes-up-again-asks-for.patch

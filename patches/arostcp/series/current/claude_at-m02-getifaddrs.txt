@@ -1,0 +1,4 @@
+# claude/at-m02-getifaddrs, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
+arostcp/commits/46c3d1e53661-arostcp-the-stack-s-list-of-interfaces-and-address.patch
+arostcp/commits/e08509ea4851-arostcp-answer-the-net-rt-iflist-sysctl.patch
+arostcp/commits/132ca22a64b1-net-lib-getifaddrs-and-freeifaddrs.patch

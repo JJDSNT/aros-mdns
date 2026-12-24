@@ -1,2 +1,0 @@
-# review/arostcp-tcp-keys-per-use, on upstream d62cf1f62482f144df062543777140e32af8f107
-06810f25bf89-arostcp-a-tcp-key-for-each-use-the-syn-cookies-ren.patch

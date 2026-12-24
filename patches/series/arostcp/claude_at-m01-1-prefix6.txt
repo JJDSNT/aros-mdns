@@ -1,2 +1,0 @@
-# claude/at-m01-1-prefix6, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-df4c2bd35025-arostcp-an-ipv6-alias-s-prefix-and-destination-are.patch

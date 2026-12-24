@@ -1,3 +1,0 @@
-# backup/pr2332-pre-review, on upstream b6dcaeeaa2724bbe4f6d9510c1ada4b8f69789fb
-ab4b01b12040-arostcp-the-modules-depend-on-core-linklibs.patch
-ff487f14ad73-configure-with-mesagl-no-builds-nothing-from-mesa.patch

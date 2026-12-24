@@ -1,6 +1,0 @@
-# proposal/dnssd-canonical-model, on upstream 8e32af0a425aea427fb5f85c8e849acea6fb890e
-e812bd5be9c3-mdnsd-add-a-native-dns-sd-model-canary.patch
-86a8e7cdc998-mdnsd-add-canonical-link-inventory-canary.patch
-0b64c38bb0f4-mdnsd-collect-complete-arostcp-link-snapshots.patch
-bb6b138b3170-mdnsd-make-canonical-links-authoritative.patch
-d18246e86450-mdnsd-publish-canonical-link-addresses.patch

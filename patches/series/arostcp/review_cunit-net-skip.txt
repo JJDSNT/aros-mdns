@@ -1,2 +1,0 @@
-# review/cunit-net-skip, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-2cce68b2cac6-tests-net-socket-a-test-that-skips-says-so-in-its.patch

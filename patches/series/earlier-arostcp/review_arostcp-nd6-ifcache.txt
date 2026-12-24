@@ -1,2 +1,0 @@
-# review/arostcp-nd6-ifcache, on upstream 994fc8c9df80c293f0333dd2e887c0bec7df8403
-11df4517eac6-arostcp-ipv6-neighbour-cache-per-interface-address.patch

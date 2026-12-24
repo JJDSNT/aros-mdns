@@ -1,9 +1,0 @@
-# backup/pending-before-master-rebase, on upstream 64d00bf2daa56870b93f7daa1c0e28d35a701c12
-144e83a7df0d-arostcp-ipv4-address-conflict-detection-rfc-5227-i.patch
-63ae14798b3d-dhclient-decline-an-address-another-host-uses-rfc.patch
-c5cb6abfc59f-arostcp-ipv4-neighbour-reachability-as-ipv6-s-nud.patch
-675bade18c62-arostcp-ip-recvif-on-ipv4-datagram-sockets.patch
-4b2dd950eeb3-arostcp-leave-a-socket-s-groups-on-an-interface-th.patch
-1dbe1d149437-arostcp-give-an-interface-s-receive-buffers-back-w.patch
-a5b241dbe582-arostcp-ipv6-neighbour-cache-per-interface-address.patch
-60a074e22220-arostcp-ip-pktinfo-on-ipv4-datagram-sockets.patch

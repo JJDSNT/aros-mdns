@@ -1,0 +1,2 @@
+# claude/at-p01-tcp-header, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
+arostcp/commits/507604755d62-arostcp-a-tcp-header-is-made-from-the-pcb-not-from.patch

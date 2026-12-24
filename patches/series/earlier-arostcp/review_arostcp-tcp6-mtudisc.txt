@@ -1,2 +1,0 @@
-# review/arostcp-tcp6-mtudisc, on upstream aa24b084793b09a6ed3d76ef3265cfe43d98fcc6
-08827377679e-wip-tcp-over-ipv6-reacts-to-packet-too-big-p3.patch

@@ -1,0 +1,7 @@
+# claude/arostcp-send-iovec, on upstream d02e9b6ff6995d89244e7621ce4c677b41a05307
+arostcp/commits/c93b89540fe7-tests-net-socket-a-test-that-skips-says-so-in-its.patch
+arostcp/commits/d7f228efc3f1-tests-net-socket-wait-for-an-address-that-is-being.patch
+arostcp/commits/816a6bd7faf7-arostcp-sendmsg-and-recvmsg-leave-the-caller-s-vec.patch
+arostcp/commits/e79cba0cebe7-arostcp-tcp-out-of-mbufs-neither-ends-a-stream-ear.patch
+arostcp/commits/3a19293b0e21-arostcp-send-out-of-mbufs-returns-what-it-took.patch
+arostcp/commits/45f9defe0018-arostcp-an-interface-taken-down-and-up-at-once-com.patch

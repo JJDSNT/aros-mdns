@@ -1,0 +1,2369 @@
+From f045e5b97a1e9adbd7d6a0ebd4cd1b0af323dca4 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 00:30:06 -0300
+Subject: network: netmidid, MIDI over the network as a service of the stack
+
+AppleMIDI (RTP-MIDI) sessions on UDP 5004 and 5005: the service answers
+invitations, invites the peer its configuration names by address, and
+keeps the clocks. It is no client of camd.library: CAMD clients reach
+its peers through the ports of DEVS:Midi/applemidi, whose adapters it
+attaches to, a peer to a port. What it is told is in ENV:NetMIDI.
+
+Its service file is installed with Enabled=no, as sshd's is: it listens
+on the network and takes the invitation of whoever sends one unless
+told otherwise.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Rsgy84QZpdU4vZ2u1yGBNg
+---
+ workbench/network/netmidi/netmidid/adapters.c |  412 ++++++
+ workbench/network/netmidi/netmidid/camd.h     |   80 ++
+ workbench/network/netmidi/netmidid/config.c   |  186 +++
+ .../netmidi/netmidid/include/netmidi/config.h |   42 +
+ workbench/network/netmidi/netmidid/main.c     | 1178 +++++++++++++++++
+ .../network/netmidi/netmidid/mmakefile.src    |   28 +
+ .../network/netmidi/netmidid/netmidi_status.h |   50 +
+ workbench/network/netmidi/netmidid/network.c  |  199 +++
+ workbench/network/netmidi/netmidid/network.h  |   55 +
+ .../netmidi/netmidid/services.d/mmakefile.src |    7 +
+ .../netmidi/netmidid/services.d/netmidi       |   24 +
+ 11 files changed, 2261 insertions(+)
+ create mode 100644 workbench/network/netmidi/netmidid/adapters.c
+ create mode 100644 workbench/network/netmidi/netmidid/camd.h
+ create mode 100644 workbench/network/netmidi/netmidid/config.c
+ create mode 100644 workbench/network/netmidi/netmidid/include/netmidi/config.h
+ create mode 100644 workbench/network/netmidi/netmidid/main.c
+ create mode 100644 workbench/network/netmidi/netmidid/mmakefile.src
+ create mode 100644 workbench/network/netmidi/netmidid/netmidi_status.h
+ create mode 100644 workbench/network/netmidi/netmidid/network.c
+ create mode 100644 workbench/network/netmidi/netmidid/network.h
+ create mode 100644 workbench/network/netmidi/netmidid/services.d/mmakefile.src
+ create mode 100644 workbench/network/netmidi/netmidid/services.d/netmidi
+
+diff --git a/workbench/network/netmidi/netmidid/adapters.c b/workbench/network/netmidi/netmidid/adapters.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a02c9880c99721970bcfaf0cd979662a0c954d11
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/adapters.c
+@@ -0,0 +1,412 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++/* The service's side of the CAMD drivers DEVS:Midi/applemidi and
++ * DEVS:Midi/networkmidi2: what camd.h declares, answered through the
++ * drivers' adapters. The service is no client of camd.library. A driver
++ * may be loaded after the service starts, or not at all: until its
++ * adapters are found, what arrives from the network for its ports is
++ * dropped. Each port is one peer's: which, the caller decides. The ports
++ * are numbered through: the first driver's from 0, the second's from
++ * NETMIDI_CAMD_MIDI2. */
++
++#include "camd.h"
++
++#include <proto/exec.h>
++#include <exec/memory.h>
++
++#include <stdio.h>
++#include <string.h>
++
++#include "netmidi_camd.h"
++#include "netmidi_status.h"
++#include "rtpmidi/rtpmidi.h"
++
++int netmidi_camd_open(struct netmidi_camd_runtime *runtime)
++{
++    if (!runtime)
++        return -1;
++    memset(runtime, 0, sizeof(*runtime));
++    runtime->sysex_port = -1;
++    runtime->signal_bit = AllocSignal(-1);
++    runtime->sysex = AllocMem(RTPMIDI_SYSEX_MAX, MEMF_ANY);
++    if (runtime->signal_bit < 0 || !runtime->sysex) {
++        netmidi_camd_close(runtime);
++        return -1;
++    }
++    /* what we say about ourselves, for whoever asks */
++    {
++        static char status_name[] = NETMIDI_STATUS_NAME;
++        struct NetMidiStatus *status =
++            AllocMem(sizeof(*status), MEMF_PUBLIC | MEMF_CLEAR);
++
++        if (status) {
++            status->ns_Version = NETMIDI_STATUS_VERSION;
++            InitSemaphore(&status->ns_Semaphore);
++            status->ns_Semaphore.ss_Link.ln_Name = status_name;
++            Forbid();
++            /* one service: a second's is not made public */
++            if (FindSemaphore((STRPTR)NETMIDI_STATUS_NAME)) {
++                Permit();
++                FreeMem(status, sizeof(*status));
++            } else {
++                AddSemaphore(&status->ns_Semaphore);
++                Permit();
++                runtime->status = status;
++            }
++        }
++    }
++    runtime->opened = 1;
++    return 0;
++}
++
++void netmidi_camd_publish(struct netmidi_camd_runtime *runtime,
++                          const char *session, unsigned long refused,
++                          const struct netmidi_port_counts *counts,
++                          int count)
++{
++    struct NetMidiStatus *status = runtime ? runtime->status : NULL;
++    int port;
++    size_t i;
++
++    if (!status)
++        return;
++    ObtainSemaphore(&status->ns_Semaphore);
++    for (i = 0; i + 1 < sizeof(status->ns_Session) && session && session[i];
++         ++i)
++        status->ns_Session[i] = session[i];
++    status->ns_Session[i] = 0;
++    status->ns_Refused = refused;
++    for (port = 0; port < NETMIDI_STATUS_PORTS; ++port) {
++        struct NetMidiPortStatus *to = &status->ns_Port[port];
++
++        memset(to, 0, sizeof(*to));
++        if (port >= count || !counts[port].present)
++            continue;
++        to->ps_Present = 1;
++        memcpy(to->ps_Name, counts[port].name, sizeof(to->ps_Name) - 1);
++        to->ps_PacketsIn = counts[port].packets_in;
++        to->ps_PacketsOut = counts[port].packets_out;
++        to->ps_PacketsLost = counts[port].packets_lost;
++        to->ps_MessagesIn = counts[port].messages_in;
++        to->ps_MessagesOut = counts[port].messages_out;
++        to->ps_Timed = counts[port].timed;
++        to->ps_Late = counts[port].late;
++        to->ps_SysExDropped = counts[port].sysex_dropped;
++        to->ps_JournalsOmitted = counts[port].journals_omitted;
++        to->ps_Undefined = counts[port].undefined;
++    }
++    ReleaseSemaphore(&status->ns_Semaphore);
++}
++
++static const char *const driver_name[NETMIDI_CAMD_DRIVERS] = {
++    APPLEMIDI_ADAPTERS_NAME, NETWORKMIDI2_ADAPTERS_NAME
++};
++
++static struct NetMidiAdapter *port_of(struct netmidi_camd_runtime *runtime,
++                                      int number)
++{
++    struct NetMidiAdapters *adapters;
++
++    if (number < 0 || number >= NETMIDI_CAMD_PORTS * NETMIDI_CAMD_DRIVERS)
++        return NULL;
++    adapters = runtime->adapters[number / NETMIDI_CAMD_PORTS];
++    return adapters ? &adapters->aa_Port[number % NETMIDI_CAMD_PORTS] : NULL;
++}
++
++/* Has the port's driver send what CAMD holds for it. The interrupt is the
++ * driver's code, which camd.library may have unloaded: a driver that went
++ * says so in aa_Version, and with task switching forbidden it cannot go
++ * between the look and the call. */
++static void wake_driver(struct netmidi_camd_runtime *runtime, int number)
++{
++    struct NetMidiAdapters *adapters =
++        runtime->adapters[number / NETMIDI_CAMD_PORTS];
++    struct NetMidiAdapter *port;
++
++    if (!adapters)
++        return;
++    port = &adapters->aa_Port[number % NETMIDI_CAMD_PORTS];
++    Forbid();
++    if (adapters->aa_Version == NETMIDI_ADAPTERS_VERSION && port->ad_IsOpen)
++        Cause(&port->ad_CAMDTXFunc);
++    Permit();
++}
++
++/* Looks for a driver's adapters and takes its ports; lets go of those of a
++ * driver that camd.library unloaded, which may be followed by another. */
++static void attach(struct netmidi_camd_runtime *runtime, int driver)
++{
++    struct NetMidiAdapters *adapters;
++    struct NetMidiAdapter *port;
++    int number;
++    int other = 0;
++    int went = 0;
++
++    Forbid();
++    adapters = (struct NetMidiAdapters *)
++        FindSemaphore((STRPTR)driver_name[driver]);
++    /* a driver of another layout is left alone */
++    if (adapters && (adapters->aa_Version != NETMIDI_ADAPTERS_VERSION ||
++                     adapters->aa_Ports < NETMIDI_CAMD_PORTS)) {
++        adapters = NULL;
++        other = 1;
++    }
++    if (runtime->adapters[driver] && runtime->adapters[driver] != adapters) {
++        /* ours is on the list no more: its driver went */
++        went = 1;
++        runtime->adapters[driver] = NULL;
++        for (number = 0; number < NETMIDI_CAMD_PORTS; ++number)
++            memset(&runtime->stream[driver * NETMIDI_CAMD_PORTS + number], 0,
++                   sizeof(runtime->stream[0]));
++        if (runtime->sysex_port / NETMIDI_CAMD_PORTS == driver)
++            runtime->sysex_port = -1;
++    }
++    if (adapters && !runtime->adapters[driver]) {
++        runtime->adapters[driver] = adapters;
++        for (number = 0; number < NETMIDI_CAMD_PORTS; ++number) {
++            port = &adapters->aa_Port[number];
++            Disable();
++            port->ad_SigMask = 1UL << runtime->signal_bit;
++            port->ad_Task = FindTask(NULL);
++            Enable();
++            /* CAMD may have had the port open all along, with bytes
++               waiting */
++            if (port->ad_IsOpen)
++                Cause(&port->ad_CAMDTXFunc);
++        }
++    }
++    Permit();
++    if (went)
++        printf("netmidid: the driver behind %s was unloaded\n",
++               driver_name[driver]);
++    if (other && !runtime->reported[driver]) {
++        runtime->reported[driver] = 1;
++        printf("netmidid: the driver behind %s is of another layout than this service; its ports are not served\n",
++               driver_name[driver]);
++    }
++}
++
++static void attach_all(struct netmidi_camd_runtime *runtime)
++{
++    int driver;
++
++    for (driver = 0; driver < NETMIDI_CAMD_DRIVERS; ++driver)
++        attach(runtime, driver);
++}
++
++void netmidi_camd_close(struct netmidi_camd_runtime *runtime)
++{
++    int number;
++
++    if (!runtime)
++        return;
++    for (number = 0; number < NETMIDI_CAMD_PORTS * NETMIDI_CAMD_DRIVERS;
++         ++number) {
++        struct NetMidiAdapter *port = port_of(runtime, number);
++
++        if (!port)
++            continue;
++        Disable();
++        port->ad_Task = NULL;
++        port->ad_SigMask = 0;
++        Enable();
++        /* the driver now drops what clients send */
++        wake_driver(runtime, number);
++    }
++    /* a delivery to CAMD has finished: there is one task of ours */
++    memset(runtime->adapters, 0, sizeof(runtime->adapters));
++    if (runtime->status) {
++        struct NetMidiStatus *status = runtime->status;
++
++        /* off the list, so nobody new finds it; then wait for whoever
++           is reading it */
++        Forbid();
++        RemSemaphore(&status->ns_Semaphore);
++        Permit();
++        ObtainSemaphore(&status->ns_Semaphore);
++        ReleaseSemaphore(&status->ns_Semaphore);
++        FreeMem(status, sizeof(*status));
++        runtime->status = NULL;
++    }
++    if (runtime->signal_bit >= 0)
++        FreeSignal(runtime->signal_bit);
++    runtime->signal_bit = -1;
++    if (runtime->sysex)
++        FreeMem(runtime->sysex, RTPMIDI_SYSEX_MAX);
++    runtime->sysex = NULL;
++    runtime->opened = 0;
++}
++
++int netmidi_camd_is_open(const struct netmidi_camd_runtime *runtime)
++{
++    return runtime && runtime->opened;
++}
++
++int netmidi_camd_signal_bit(const struct netmidi_camd_runtime *runtime)
++{
++    if (!runtime || !runtime->opened)
++        return -1;
++    return runtime->signal_bit;
++}
++
++/* CAMD parses the bytes itself: running status, lengths and SysEx. */
++void netmidi_camd_deliver_port(struct netmidi_camd_runtime *runtime,
++                               int number, const uint8_t *message,
++                               size_t length)
++{
++    struct NetMidiAdapter *port;
++
++    if (!runtime || !runtime->opened)
++        return;
++    attach_all(runtime);
++    port = port_of(runtime, number);
++    if (!port)
++        return;
++    /* the driver closes the port under the same lock */
++    ObtainSemaphore(&port->ad_Lock);
++    if (port->ad_IsOpen) {
++        size_t i;
++
++        for (i = 0; i < length; ++i)
++            AROS_UFC2NR(void, port->ad_RXFunc,
++                AROS_UFCA(UWORD, message[i], D0),
++                AROS_UFCA(APTR, port->ad_UserData, A2));
++    }
++    ReleaseSemaphore(&port->ad_Lock);
++}
++
++void netmidi_camd_deliver(struct netmidi_camd_runtime *runtime,
++                          const uint8_t *message, size_t length)
++{
++    netmidi_camd_deliver_port(runtime, 0, message, length);
++}
++
++void netmidi_camd_deliver_sysex(struct netmidi_camd_runtime *runtime,
++                                const uint8_t *message, size_t length)
++{
++    netmidi_camd_deliver_port(runtime, 0, message, length);
++}
++
++int netmidi_camd_ports(const struct netmidi_camd_runtime *runtime)
++{
++    (void)runtime;
++    return NETMIDI_CAMD_PORTS;
++}
++
++static unsigned data_bytes(uint8_t status)
++{
++    if (status < 0xf0)
++        return (status & 0xf0) == 0xc0 || (status & 0xf0) == 0xd0 ? 1 : 2;
++    if (status == 0xf1 || status == 0xf3)
++        return 1;
++    return status == 0xf2 ? 2 : 0;
++}
++
++/* One byte of the stream a CAMD client sent, by the rules of a MIDI 1.0
++ * byte stream (MIDI 1.0 Detailed Specification 4.2.1, pages 5, 6, 29 and
++ * 30): whole messages go to output. */
++static void take_byte(struct netmidi_camd_runtime *all, int number,
++                      uint8_t byte, aros_camd_output output, void *context)
++{
++#define runtime (&all->stream[number])
++    if (byte >= 0xf8) {
++        /* System Real Time: anywhere, and no new status */
++        if (byte != 0xf9 && byte != 0xfd)
++            output(context, &byte, 1);
++        return;
++    }
++    if (runtime->in_sysex) {
++        if (!(byte & 0x80)) {
++            /* one buffer for all ports: a second port's SysEx message
++               while the first is unfinished is left out, as one that is
++               too long is */
++            if (runtime->in_sysex == 1 && all->sysex_port == number &&
++                runtime->sysex_length < RTPMIDI_SYSEX_MAX - 1)
++                all->sysex[runtime->sysex_length++] = byte;
++            else
++                runtime->in_sysex = 2;
++            return;
++        }
++        /* EOX, or any other status, ends it */
++        if (all->sysex_port == number) {
++            if (runtime->in_sysex == 1) {
++                all->sysex[runtime->sysex_length++] = 0xf7;
++                output(context, all->sysex, runtime->sysex_length);
++            }
++            all->sysex_port = -1;
++        }
++        runtime->in_sysex = 0;
++        if (byte == 0xf7)
++            return;
++    }
++    if (byte == 0xf0) {
++        if (all->sysex_port < 0) {
++            all->sysex_port = number;
++            runtime->in_sysex = 1;
++            all->sysex[0] = 0xf0;
++        } else {
++            runtime->in_sysex = 2;
++        }
++        runtime->sysex_length = 1;
++        runtime->status = 0;
++        return;
++    }
++    if (byte & 0x80) {
++        runtime->have = 0;
++        runtime->status = 0;
++        if (byte == 0xf7 || byte == 0xf4 || byte == 0xf5)
++            return;
++        runtime->need = (uint8_t)data_bytes(byte);
++        if (!runtime->need) {
++            output(context, &byte, 1);
++            return;
++        }
++        runtime->status = byte;
++        return;
++    }
++    if (!runtime->status)
++        return;                 /* data with no status before it */
++    runtime->message[0] = runtime->status;
++    runtime->message[1 + runtime->have++] = byte;
++    if (runtime->have < runtime->need)
++        return;
++    output(context, runtime->message, (size_t)runtime->need + 1);
++    runtime->have = 0;
++    if (runtime->status >= 0xf0)
++        runtime->status = 0;    /* running status is for channel messages */
++#undef runtime
++}
++
++void netmidi_camd_poll(struct netmidi_camd_runtime *runtime,
++                       aros_camd_output output, void *context)
++{
++    struct NetMidiAdapter *port;
++    ULONG pos;
++    int number;
++
++    if (!runtime || !runtime->opened)
++        return;
++    attach_all(runtime);
++    for (number = 0; number < NETMIDI_CAMD_PORTS * NETMIDI_CAMD_DRIVERS;
++         ++number) {
++        port = port_of(runtime, number);
++        if (!port)
++            continue;
++        runtime->port_now = number;
++        pos = port->ad_TXReadPos;
++        while (pos != port->ad_TXWritePos) {
++            take_byte(runtime, number, port->ad_TXBuffer[pos], output,
++                      context);
++            pos = (pos + 1) & (port->ad_TXBufSize - 1);
++        }
++        port->ad_TXReadPos = pos;
++        if (port->ad_TXMore) {
++            /* the ring was full: there is room now */
++            port->ad_TXMore = FALSE;
++            wake_driver(runtime, number);
++        }
++    }
++    runtime->port_now = 0;
++}
+diff --git a/workbench/network/netmidi/netmidid/camd.h b/workbench/network/netmidi/netmidid/camd.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..cfc5ee1d4616d03eea075649f1e460f85af250ee
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/camd.h
+@@ -0,0 +1,80 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef NETMIDI_CAMD_RUNTIME_H
++#define NETMIDI_CAMD_RUNTIME_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++/* What takes a message a CAMD client sent: returns 0 when it was sent on. */
++typedef int (*aros_camd_output)(void *context, const uint8_t *message,
++                                size_t length);
++
++/* The service's way to CAMD. It has the ports of two drivers, a peer to
++ * each port: those of applemidi from 0, those of networkmidi2 from
++ * NETMIDI_CAMD_MIDI2. */
++#define NETMIDI_CAMD_PORTS 16       /* of each driver */
++#define NETMIDI_CAMD_DRIVERS 2
++#define NETMIDI_CAMD_MIDI2 NETMIDI_CAMD_PORTS
++
++struct netmidi_camd_runtime {
++    int opened;
++    /* The service reaches CAMD through the adapters of its two drivers
++       (adapters.c), not as a client of camd.library. */
++    void *adapters[NETMIDI_CAMD_DRIVERS];   /* struct NetMidiAdapters of
++                                               each driver, once found */
++    int signal_bit;
++    int reported[NETMIDI_CAMD_DRIVERS];     /* told once of another layout */
++    void *status;               /* struct NetMidiStatus, made public */
++    /* the bytes CAMD clients sent to each port, gathered into messages */
++    struct {
++        uint8_t status;
++        uint8_t message[3];
++        uint8_t have;
++        uint8_t need;
++        int in_sysex;
++        size_t sysex_length;
++    } stream[NETMIDI_CAMD_PORTS * NETMIDI_CAMD_DRIVERS];
++    uint8_t *sysex;             /* one message at a time, of any port */
++    int sysex_port;
++    int port_now;               /* during netmidi_camd_poll's output: the
++                                   port the message was sent to */
++};
++
++int netmidi_camd_open(struct netmidi_camd_runtime *runtime);
++void netmidi_camd_close(struct netmidi_camd_runtime *runtime);
++int netmidi_camd_is_open(const struct netmidi_camd_runtime *runtime);
++int netmidi_camd_signal_bit(const struct netmidi_camd_runtime *runtime);
++void netmidi_camd_deliver(struct netmidi_camd_runtime *runtime,
++                          const uint8_t *message, size_t length);
++/* The same, to the port a peer was given. */
++void netmidi_camd_deliver_port(struct netmidi_camd_runtime *runtime, int port,
++                               const uint8_t *message, size_t length);
++/* How many ports there are for peers to be given: 1 when they share. */
++int netmidi_camd_ports(const struct netmidi_camd_runtime *runtime);
++void netmidi_camd_deliver_sysex(struct netmidi_camd_runtime *runtime,
++                                const uint8_t *message, size_t length);
++void netmidi_camd_poll(struct netmidi_camd_runtime *runtime,
++                       aros_camd_output output, void *context);
++
++/* What has passed on a port, for whoever asks the service. The
++ * runtime counts; where there is a way to ask, netmidi_camd_publish makes
++ * the counts public. */
++struct netmidi_port_counts {
++    int present;
++    char name[64];
++    unsigned long packets_in, packets_out, packets_lost;
++    unsigned long messages_in, messages_out;
++    unsigned long timed, late, sysex_dropped, journals_omitted, undefined;
++};
++
++/* counts has one entry to a port, numbered through as the ports are.
++ * Where peers share one pair of clusters nothing is made public. */
++void netmidi_camd_publish(struct netmidi_camd_runtime *runtime,
++                          const char *session, unsigned long refused,
++                          const struct netmidi_port_counts *counts,
++                          int count);
++
++#endif
+diff --git a/workbench/network/netmidi/netmidid/config.c b/workbench/network/netmidi/netmidid/config.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..69f2a48f5f4eef6c1d312ee630db4b2397f63905
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/config.c
+@@ -0,0 +1,186 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include <netmidi/config.h>
++
++#include <ctype.h>
++#include <errno.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* Copies text into a field of size bytes, its zero byte with it. Returns
++   -1, with nothing copied, when it does not fit. */
++static int take(char *field, size_t size, const char *text)
++{
++    size_t length = 0;
++
++    while (text[length])
++        if (++length >= size)
++            return -1;
++    memcpy(field, text, length + 1);
++    return 0;
++}
++
++static char *trim(char *text)
++{
++    char *end;
++    while (isspace((unsigned char)*text))
++        ++text;
++    for (end = text; *end; ++end)
++        ;
++    while (end > text && isspace((unsigned char)end[-1]))
++        --end;
++    *end = 0;
++    return text;
++}
++
++static int port_value(const char *text, uint16_t *port)
++{
++    char *end;
++    unsigned long value;
++    if (!*text || *text == '-')
++        return -1;
++    errno = 0;
++    value = strtoul(text, &end, 10);
++    if (errno || *end || value == 0 || value >= 65535)
++        return -1;
++    *port = (uint16_t)value;
++    return 0;
++}
++
++/* "<driver>.port.<n> = <name>": number is the text after the last dot. */
++static int port_name(const char *number, const char *value,
++                     char (*names)[64])
++{
++    char *end;
++    unsigned long port;
++
++    errno = 0;
++    port = strtoul(number, &end, 10);
++    if (errno || end == number || *end || port >= 16 || !*value)
++        return -1;
++    return take(names[port], sizeof(names[0]), value);
++}
++
++void netmidi_config_defaults(struct netmidi_network_config *config)
++{
++    memset(config, 0, sizeof(*config));
++    config->local_port = 5004;
++    /* the service's name on the network, until a user gives it one */
++    take(config->session_name, sizeof(config->session_name), "AROS");
++}
++
++int netmidi_config_save(const char *path,
++                        const struct netmidi_network_config *config)
++{
++    FILE *file;
++    int port;
++    int failed;
++
++    if (!path || !config)
++        return -1;
++    file = fopen(path, "w");
++    if (!file)
++        return -1;
++    fprintf(file, "local_port=%u\nsession_name=%s\n",
++            (unsigned)config->local_port, config->session_name);
++    if (config->peer_ip[0])
++        fprintf(file, "peer_ip=%s\npeer_port=%u\n", config->peer_ip,
++                (unsigned)config->peer_port);
++    if (config->max_peers)
++        fprintf(file, "max_peers=%d\n", config->max_peers);
++    if (config->latency_ms)
++        fprintf(file, "latency_ms=%d\n", config->latency_ms);
++    if (config->accept[0])
++        fprintf(file, "accept=%s\n", config->accept);
++    for (port = 0; port < 16; ++port) {
++        if (config->port_name[port][0])
++            fprintf(file, "applemidi.port.%d=%s\n", port,
++                    config->port_name[port]);
++    }
++    failed = ferror(file);
++    return fclose(file) || failed ? -1 : 0;
++}
++
++int netmidi_config_load(const char *path, struct netmidi_network_config *config)
++{
++    struct netmidi_network_config next;
++    FILE *file;
++    char line[256];
++    char *key;
++    const char *value;
++    char *equal;
++    size_t length;
++    int result = -1;
++
++    if (!path || !config)
++        return -1;
++    file = fopen(path, "r");
++    if (!file)
++        return errno == ENOENT ? 1 : -1;
++    next = *config;
++    while (fgets(line, sizeof(line), file)) {
++        /* a line that did not fit is no line of ours */
++        for (length = 0; line[length]; ++length)
++            ;
++        if (length && line[length - 1] != '\n' && !feof(file))
++            goto done;
++        key = trim(line);
++        if (!*key || *key == '#' || *key == ';')
++            continue;
++        equal = strchr(key, '=');
++        if (!equal)
++            goto done;
++        *equal = 0;
++        key = trim(key);
++        value = trim(equal + 1);
++        if (strcmp(key, "local_port") == 0) {
++            if (port_value(value, &next.local_port))
++                goto done;
++        } else if (strcmp(key, "peer_port") == 0) {
++            if (port_value(value, &next.peer_port))
++                goto done;
++        } else if (strcmp(key, "peer_ip") == 0) {
++            if (take(next.peer_ip, sizeof(next.peer_ip), value))
++                goto done;
++        } else if (strcmp(key, "session_name") == 0) {
++            if (!*value || take(next.session_name, sizeof(next.session_name), value))
++                goto done;
++            next.session_name_given = 1;
++        } else if (strcmp(key, "max_peers") == 0) {
++            char *end;
++            unsigned long peers;
++
++            errno = 0;
++            peers = strtoul(value, &end, 10);
++            if (errno || end == value || *end || peers < 1 || peers > 8)
++                goto done;
++            next.max_peers = (int)peers;
++        } else if (strcmp(key, "latency_ms") == 0) {
++            char *end;
++            unsigned long ms;
++
++            errno = 0;
++            ms = strtoul(value, &end, 10);
++            if (errno || end == value || *end || ms > 2000)
++                goto done;
++            next.latency_ms = (int)ms;
++        } else if (strcmp(key, "accept") == 0) {
++            if (!*value || take(next.accept, sizeof(next.accept), value))
++                goto done;
++        } else if (strncmp(key, "applemidi.port.", 15) == 0) {
++            if (port_name(key + 15, value, next.port_name))
++                goto done;
++        } else
++            goto done;
++    }
++    if (ferror(file) || (!!next.peer_ip[0] != !!next.peer_port))
++        goto done;
++    *config = next;
++    result = 0;
++done:
++    fclose(file);
++    return result;
++}
+diff --git a/workbench/network/netmidi/netmidid/include/netmidi/config.h b/workbench/network/netmidi/netmidid/include/netmidi/config.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..62c2ef4b148cbfafb79559ac243263049938d849
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/include/netmidi/config.h
+@@ -0,0 +1,42 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef NETMIDI_CONFIG_H
++#define NETMIDI_CONFIG_H
++
++#include <stdint.h>
++
++/* What the service is told, a text file of "key = value" lines. Ports are
++ * control ports; the data socket uses the following port. */
++struct netmidi_network_config {
++    uint16_t local_port;
++    uint16_t peer_port;
++    char peer_ip[64];
++    char session_name[64];
++    int session_name_given;     /* the file says it: not the default */
++    /* "applemidi.port.<n> = <name>": port n of the driver applemidi is
++     * kept for the peer whose session has that name. */
++    char port_name[16][64];
++    /* "latency_ms": added to the time each received event is due, 0 to
++     * 2000. "accept": anyone, nobody, or a list of addresses and session
++     * names with commas between. */
++    /* "max_peers": AppleMIDI peers at once, 1 to 8; 0 for all there is
++     * room for */
++    int max_peers;
++    int latency_ms;
++    char accept[256];
++};
++
++void netmidi_config_defaults(struct netmidi_network_config *config);
++
++/* Returns 0 on success, 1 if the file does not exist, -1 on invalid input
++ * or another I/O error. A failed parse leaves *config unchanged. */
++int netmidi_config_load(const char *path, struct netmidi_network_config *config);
++
++/* Writes every setting to path, in the form netmidi_config_load reads.
++ * Returns 0, or -1 when the file could not be written whole. */
++int netmidi_config_save(const char *path,
++                        const struct netmidi_network_config *config);
++
++#endif
+diff --git a/workbench/network/netmidi/netmidid/main.c b/workbench/network/netmidi/netmidid/main.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9406ebf5c41fe25dadfbbd9d561d69e6e70aebe1
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/main.c
+@@ -0,0 +1,1178 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++
++#include <rtpmidi/applemidi.h>
++#include <netmidi/config.h>
++#include <rtpmidi/clock.h>
++#include <sys/stat.h>
++#include <rtpmidi/peers.h>
++#include <rtpmidi/ports.h>
++#include <rtpmidi/receiver.h>
++#include <rtpmidi/rtpmidi.h>
++#include <rtpmidi/session.h>
++#include <rtpmidi/sender.h>
++#include <rtpmidi/timing.h>
++#include "camd.h"
++#include "network.h"
++
++#include <arpa/inet.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <stdint.h>
++
++#include <dos/dos.h>
++#include <proto/bsdsocket.h>
++
++
++/* What is kept for one peer's stream, beside its session in the peer
++ * table at the same index. */
++struct stream {
++    int initiating;             /* we sent the invitation */
++    struct applemidi_clock clock;
++    int have_received_sequence;
++    uint16_t sequence;          /* of the next packet to this peer */
++    uint32_t received_sequence;
++    uint64_t last_invite;
++    uint64_t last_rtp_send;
++    uint64_t last_activity;
++    unsigned int retries;
++    struct rtpmidi_sysex_assembler sysex;
++    struct rtpmidi_event_queue queue;
++    struct rtpmidi_sender sender;
++    struct rtpmidi_receiver receiver;
++    unsigned long timed;        /* events that came with a time to keep */
++    unsigned long late;         /* of those, the ones already past it */
++    struct runtime *rt;
++    int port;                   /* the port its peer was given, or -1 */
++    unsigned long sysex_dropped;    /* SysEx messages too long, or broken */
++    uint64_t feedback_sent;     /* when the peer was last told how far we are */
++    int feedback_owed;          /* packets came since */
++    /* what has passed since the session began, for whoever asks */
++    struct netmidi_port_counts count;
++};
++
++struct runtime {
++    struct netmidi_network_runtime network;
++    int configured;             /* a peer was named to invite */
++    uint32_t configured_address;
++    uint16_t configured_port;
++    /* when it was last invited, and how long until it is again */
++    uint64_t again_tried;
++    uint64_t again_wait;
++    /* Added to the time every received event is due, in ten-thousandths of
++       a second: room for the network's unevenness, paid for in delay. */
++    uint32_t latency;
++    char session_name[64];
++    struct applemidi_peers peers;
++    struct stream stream[APPLEMIDI_PEERS_MAX];
++    uint64_t published;             /* when the counts were last told */
++    unsigned long unknown_commands; /* AppleMIDI commands not used */
++    struct netmidi_camd_runtime camd;
++    /* What CAMD handed over in one turn of the loop and has not gone out
++       yet: it leaves together, one packet to a peer where it fits. */
++    struct rtpmidi_timed_message outgoing[64];
++    uint8_t outgoing_port[64];  /* the port each was sent to */
++    size_t outgoing_count;
++    /* which port each peer has; where they share one, all have port 0 */
++    struct applemidi_ports ports;
++    int shared_port;
++};
++
++/* What each report begins with: the name of what is running. */
++#define TAG "netmidid: "
++
++
++static uint64_t now_ticks(void)
++{
++    struct timeval time;
++    gettimeofday(&time, NULL);
++    return (uint64_t)time.tv_sec * 10000 + (uint64_t)time.tv_usec / 100;
++}
++
++static uint64_t elapsed_ticks(uint64_t now, uint64_t then)
++{
++    return now >= then ? now - then : 0;
++}
++
++
++static void peer_address(const struct applemidi_peer *peer, int data_port,
++                         struct sockaddr_in *address)
++{
++    memset(address, 0, sizeof(*address));
++    address->sin_family = AF_INET;
++    address->sin_addr.s_addr = htonl(peer->address);
++    address->sin_port = htons((uint16_t)(peer->control_port +
++                                         (data_port ? 1 : 0)));
++}
++
++static int send_apple_to(struct runtime *rt, int data_port,
++                         const struct sockaddr_in *address,
++                         const struct applemidi_packet *packet)
++{
++    uint8_t bytes[128];
++    size_t length;
++    if (applemidi_encode(packet, bytes, sizeof(bytes), &length) != 0)
++        return -1;
++    return netmidi_network_send(&rt->network, data_port, bytes, length,
++                                address);
++}
++
++static int send_apple(struct runtime *rt, int index, int data_port,
++                      const struct applemidi_packet *packet)
++{
++    struct sockaddr_in address;
++    peer_address(&rt->peers.peer[index], data_port, &address);
++    return send_apple_to(rt, data_port, &address, packet);
++}
++
++static void send_sync(struct runtime *rt, int index, uint64_t now)
++{
++    struct applemidi_packet sync;
++    if (applemidi_clock_poll(&rt->stream[index].clock, rt->peers.local_ssrc,
++                             now, &sync))
++        send_apple(rt, index, 1, &sync);
++}
++
++/* A value nobody can guess, for an SSRC or a token. */
++static uint32_t random32(uint64_t now)
++{
++    uint32_t value;
++    if (netmidi_network_random(&value, sizeof(value)) != 0) {
++        static int told;
++        if (!told) {
++            puts(TAG "no random source; identifiers are weak");
++            srand((unsigned int)(now ^ (now >> 32)));
++            told = 1;
++        }
++        value = ((uint32_t)rand() << 16) ^ (uint32_t)rand();
++    }
++    return value;
++}
++
++static void drop_peer(struct runtime *rt, int index, uint64_t now);
++
++static void output_message(void *context, const uint8_t *bytes,
++                           size_t length)
++{
++    struct stream *stream = context;
++    struct runtime *rt = stream->rt;
++    ++stream->count.messages_in;
++    if (stream->port >= 0)
++        netmidi_camd_deliver_port(&rt->camd, stream->port, bytes, length);
++}
++
++static void output_sysex(void *context, const uint8_t *message, size_t length)
++{
++    struct stream *stream = context;
++    ++stream->count.messages_in;
++    if (stream->port >= 0)
++        netmidi_camd_deliver_port(&stream->rt->camd, stream->port, message,
++                                  length);
++}
++
++static void output_report(void *context, const char *text)
++{
++    (void)context;
++    fputs(TAG "", stdout);
++    fputs(text, stdout);
++}
++
++static const struct rtpmidi_receiver_output receiver_output = {
++    output_message, output_sysex, output_report
++};
++
++/* A slot of the peer table has a new occupant: nothing of the last one's
++ * stream may be left in it. */
++static void stream_begin(struct runtime *rt, int index, int initiating,
++                         uint64_t now)
++{
++    struct stream *stream = &rt->stream[index];
++    /* where its SysEx messages are gathered: lent from the first peer the
++       slot has, and kept for the next */
++    uint8_t *sysex_buffer = stream->sysex.bytes;
++
++    rtpmidi_queue_reset(&stream->queue);
++    memset(stream, 0, sizeof(*stream));
++    if (!sysex_buffer)
++        sysex_buffer = malloc(RTPMIDI_SYSEX_MAX);
++    rtpmidi_sysex_buffer(&stream->sysex, sysex_buffer, RTPMIDI_SYSEX_MAX);
++    stream->rt = rt;
++    stream->port = -1;
++    stream->initiating = initiating;
++    stream->last_invite = now;
++    stream->last_activity = now;
++    stream->sequence = (uint16_t)random32(now);
++    applemidi_clock_init(&stream->clock, initiating, now);
++    rtpmidi_sysex_reset(&stream->sysex);
++    rtpmidi_queue_reset(&stream->queue);
++    rtpmidi_sender_reset(&stream->sender);
++    rtpmidi_receiver_init(&stream->receiver, &receiver_output, stream,
++                          &stream->queue);
++}
++
++/* The session is over, or began again: what the peer left sounding is
++ * released and what was kept for its stream goes. */
++static void stream_forget(struct runtime *rt, int index, uint64_t now)
++{
++    struct stream *stream = &rt->stream[index];
++    if (stream->timed) {
++        printf(TAG "%lu of %lu timed events came after their time\n",
++               stream->late, stream->timed);
++        stream->timed = stream->late = 0;
++    }
++    if (stream->sysex_dropped) {
++        printf(TAG "%lu SysEx messages were dropped, too long or broken\n",
++               stream->sysex_dropped);
++        stream->sysex_dropped = 0;
++    }
++    applemidi_clock_init(&stream->clock, stream->initiating, now);
++    stream->have_received_sequence = 0;
++    rtpmidi_sysex_reset(&stream->sysex);
++    rtpmidi_queue_reset(&stream->queue);
++    if (stream->receiver.output) {
++        rtpmidi_receiver_release_notes(&stream->receiver);
++        rtpmidi_receiver_reset_channels(&stream->receiver);
++        rtpmidi_receiver_reset_system(&stream->receiver);
++    }
++    rtpmidi_sender_reset(&stream->sender);
++    /* after the notes were released on it */
++    applemidi_ports_release(&rt->ports, index + 1);
++    stream->port = -1;
++}
++
++static int invite_configured(struct runtime *rt, uint64_t now)
++{
++    struct applemidi_packet invite;
++    int index = applemidi_peers_invite(&rt->peers, rt->configured_address,
++                                       rt->configured_port, random32(now),
++                                       (uint32_t)(now / 10), &invite);
++    if (index < 0)
++        return -1;
++    stream_begin(rt, index, 1, now);
++    return send_apple(rt, index, 0, &invite);
++}
++
++static int configured_index(const struct runtime *rt)
++{
++    return rt->configured ?
++           applemidi_peers_find_control(&rt->peers, rt->configured_address,
++                                        rt->configured_port) : -1;
++}
++
++/* Tells the peer how far we have received: what it may drop from its
++   journal's history. */
++static void feedback_now(struct runtime *rt, int index, uint64_t now)
++{
++    struct stream *stream = &rt->stream[index];
++    struct applemidi_packet feedback;
++
++    memset(&feedback, 0, sizeof(feedback));
++    feedback.command = APPLEMIDI_RS;
++    feedback.ssrc = rt->peers.local_ssrc;
++    feedback.feedback_sequence =
++        applemidi_feedback_field((uint16_t)stream->received_sequence);
++    send_apple(rt, index, 0, &feedback);
++    stream->feedback_sent = now ? now : 1;
++    stream->feedback_owed = 0;
++}
++
++/* A packet came. The peer is told at once after a gap, since its journal
++   was just used, and when one that came before comes again, since it may
++   be asking; otherwise once in RTPMIDI_FEEDBACK_INTERVAL while packets
++   arrive, not for each of them. Returns 0 for a packet already had. */
++static int send_feedback(struct runtime *rt, int index, uint16_t sequence)
++{
++    struct stream *stream = &rt->stream[index];
++    uint64_t now = now_ticks();
++    int16_t advance = 1;
++    int fresh = 1;
++
++    if (!stream->have_received_sequence) {
++        stream->received_sequence = sequence;
++        stream->have_received_sequence = 1;
++    } else {
++        advance = (int16_t)(sequence - (uint16_t)stream->received_sequence);
++        if (advance <= 0)
++            fresh = 0;
++        else
++            stream->received_sequence += (uint16_t)advance;
++    }
++    if (!fresh || advance > 1 || !stream->feedback_sent ||
++        elapsed_ticks(now, stream->feedback_sent) >= RTPMIDI_FEEDBACK_INTERVAL)
++        feedback_now(rt, index, now);
++    else
++        stream->feedback_owed = 1;
++    return fresh;
++}
++
++/* An event's time in our clock is known: adds the latency and says
++ * whether that moment is still ahead. One that is not is played at once,
++ * and counted, since it means the latency is too short for this path. */
++static int stream_due(const struct runtime *rt, struct stream *stream,
++                      uint64_t now,
++                      uint64_t *due)
++{
++    *due += rt->latency;
++    ++stream->timed;
++    ++stream->count.timed;
++    if (*due > now)
++        return 1;
++    ++stream->late;
++    ++stream->count.late;
++    return 0;
++}
++
++static void receive_rtp(struct runtime *rt, int index, const uint8_t *bytes,
++                        size_t count)
++{
++    struct stream *stream = &rt->stream[index];
++    struct rtpmidi_packet midi;
++    struct rtpmidi_journal journal;
++    struct rtpmidi_journal_system_state system_state;
++    struct rtpmidi_journal_sysex sysex_state;
++    struct rtpmidi_reader reader;
++    struct rtpmidi_event event;
++    const uint8_t *sysex_message;
++    size_t sysex_length;
++    int action;
++    int sysex_result;
++    int system_decoded = 0;
++    int16_t sequence_advance = 0;
++    uint16_t previous_sequence = 0;
++    uint64_t now;
++
++    if (rtpmidi_decode(bytes, count, &midi) != 0 ||
++        midi.ssrc != rt->peers.peer[index].session.peer_ssrc)
++        return;
++    if (midi.journal &&
++        rtpmidi_journal_decode(midi.journal, midi.journal_length,
++                          &journal) != 0) {
++        puts(TAG "malformed recovery journal discarded");
++        return;
++    }
++    if (midi.journal && journal.system) {
++        system_decoded = rtpmidi_journal_decode_system(&journal, &system_state);
++        if (system_decoded < 0) {
++            puts(TAG "malformed system recovery journal discarded");
++            return;
++        }
++        if (system_state.sysex &&
++            rtpmidi_journal_decode_sysex(&system_state, &sysex_state) < 0) {
++            puts(TAG "malformed SysEx recovery journal discarded");
++            return;
++        }
++    }
++    rtpmidi_reader_init(&reader, &midi);
++    while ((action = rtpmidi_reader_next(&reader, &event)) == 1) {}
++    if (action < 0) {
++        puts(TAG "unsupported or malformed MIDI command");
++        return;
++    }
++    if (stream->have_received_sequence) {
++        previous_sequence = (uint16_t)stream->received_sequence;
++        sequence_advance = (int16_t)(midi.sequence -
++                                     previous_sequence);
++        if (sequence_advance > 1) {
++            stream->count.packets_lost += (unsigned long)(sequence_advance - 1);
++            printf(TAG "%u RTP packet(s) lost; journal %s\n",
++                   (unsigned int)(sequence_advance - 1),
++                   !midi.journal ? "unavailable" :
++                   rtpmidi_journal_covers_gap(
++                       previous_sequence, midi.sequence, journal.checkpoint) ?
++                                             "covers gap" :
++                                             "does not cover gap");
++        }
++    }
++    if (!send_feedback(rt, index, midi.sequence))
++        return; /* A duplicate or older packet must not replay MIDI events. */
++    if (sequence_advance > 1 && midi.journal &&
++        rtpmidi_journal_covers_gap(previous_sequence, midi.sequence,
++                              journal.checkpoint)) {
++        struct rtpmidi_receiver_clock clock;
++        clock.synchronized = stream->clock.synchronized;
++        clock.peer_to_local = stream->clock.peer_to_local;
++        clock.now = now_ticks();
++        rtpmidi_receiver_recover(&stream->receiver, &journal,
++                            system_decoded > 0 ? &system_state : NULL,
++                            sequence_advance == 2, midi.timestamp, &clock);
++    }
++    else if (sequence_advance > 1) {
++        /* Packets are gone and no journal says what was in them: among
++           them may be the end of a note that is sounding, and it would
++           sound for ever. The notes this peer has on are ended. Its
++           controllers are left as they are: nothing is known to be wrong
++           with them, and peers that send no journal lose a packet now and
++           then. */
++        puts(TAG "ending the notes this peer left on");
++        rtpmidi_receiver_release_notes(&stream->receiver);
++    }
++    if (!midi.midi_length)
++        return; /* Guard packet: acknowledge its journal without MIDI output. */
++    ++stream->count.packets_in;
++    rtpmidi_reader_init(&reader, &midi);
++    while ((action = rtpmidi_reader_next(&reader, &event)) == 1) {
++        if (event.sysex) {
++            sysex_result = rtpmidi_sysex_feed(&stream->sysex, &event,
++                                          midi.sequence,
++                                          &sysex_message, &sysex_length);
++            if (sysex_result == 1) {
++                uint64_t due;
++                now = now_ticks();
++                if (stream->clock.synchronized &&
++                    rtpmidi_clock_due(stream->sysex.timestamp, now,
++                                 stream->clock.peer_to_local, &due) == 0 &&
++                    stream_due(rt, stream, now, &due)) {
++                    if (due - now > RTPMIDI_QUEUE_HORIZON ||
++                        rtpmidi_queue_push_sysex(&stream->queue, due,
++                                            sysex_message,
++                                            sysex_length) != 0)
++                        puts(TAG "future SysEx event discarded");
++                    continue;
++                }
++                rtpmidi_receiver_deliver_sysex(&stream->receiver,
++                                               sysex_message, sysex_length);
++            } else if (sysex_result < 0) {
++                ++stream->sysex_dropped;
++                ++stream->count.sysex_dropped;
++                puts(TAG "SysEx segment discarded");
++            }
++        } else {
++            uint64_t due;
++            now = now_ticks();
++            if (stream->clock.synchronized &&
++                rtpmidi_clock_due(event.timestamp, now,
++                             stream->clock.peer_to_local, &due) == 0 &&
++                stream_due(rt, stream, now, &due)) {
++                if (due - now > RTPMIDI_QUEUE_HORIZON ||
++                    rtpmidi_queue_push(&stream->queue, due, event.bytes,
++                                  event.length) != 0)
++                    puts(TAG "future MIDI event discarded");
++                continue;
++            }
++            rtpmidi_receiver_deliver(&stream->receiver, event.bytes,
++                                     event.length);
++        }
++    }
++    stream->count.undefined += reader.undefined;
++    if (action < 0)
++        puts(TAG "unsupported or malformed MIDI command");
++}
++
++static void receive_packet(struct runtime *rt, int data_port)
++{
++    struct sockaddr_in source;
++    socklen_t source_length = sizeof(source);
++    uint8_t bytes[1500];
++    int count = netmidi_network_receive(&rt->network, data_port, bytes,
++                                        sizeof(bytes), &source,
++                                        &source_length);
++    struct applemidi_packet packet;
++    struct applemidi_packet response;
++    enum applemidi_peer_event event;
++    uint32_t address;
++    uint16_t port;
++    int decoded;
++    unsigned int collisions;
++    int response_port;
++    int index;
++    int action;
++    uint64_t now;
++
++    if (count <= 0 || source_length < sizeof(source) ||
++        source.sin_family != AF_INET)
++        return;
++    address = ntohl(source.sin_addr.s_addr);
++    port = ntohs(source.sin_port);
++    if (port == 65535 || (data_port && port == 0))
++        return;
++    now = now_ticks();
++    decoded = applemidi_decode(bytes, (size_t)count, &packet);
++    if (decoded == APPLEMIDI_UNKNOWN_COMMAND) {
++        /* AppleMIDI, and a command we have no use for (the bit-rate
++           limit, RL, is one): not RTP, and not an error */
++        ++rt->unknown_commands;
++        return;
++    }
++    if (decoded != 0) {
++        index = data_port ?
++                applemidi_peers_find_data(&rt->peers, address, port) : -1;
++        if (index >= 0) {
++            rt->stream[index].last_activity = now;
++            applemidi_peers_seen(&rt->peers, index, (uint32_t)(now / 10));
++            receive_rtp(rt, index, bytes, (size_t)count);
++        }
++        return;
++    }
++    if (packet.command == APPLEMIDI_CK) {
++        index = data_port ?
++                applemidi_peers_find_data(&rt->peers, address, port) : -1;
++        if (index < 0 ||
++            packet.ssrc != rt->peers.peer[index].session.peer_ssrc)
++            return;
++        rt->stream[index].last_activity = now;
++        applemidi_peers_seen(&rt->peers, index, (uint32_t)(now / 10));
++        {
++            unsigned int completed = rt->stream[index].clock.completed;
++
++            if (applemidi_clock_receive(&rt->stream[index].clock,
++                                        rt->peers.local_ssrc, &packet, now,
++                                        &response))
++                send_apple(rt, index, 1, &response);
++            if (rt->stream[index].clock.completed != completed)
++                puts(TAG "clock exchange completed");
++        }
++        return;
++    }
++    if (packet.command == APPLEMIDI_RS) {
++        index = data_port ? -1 :
++                applemidi_peers_find_control(&rt->peers, address, port);
++        if (index >= 0 &&
++            rt->peers.peer[index].session.phase ==
++                APPLEMIDI_SESSION_CONNECTED &&
++            packet.ssrc == rt->peers.peer[index].session.peer_ssrc)
++            rtpmidi_sender_ack(&rt->stream[index].sender,
++                applemidi_feedback_acked(packet.feedback_sequence,
++                    (uint16_t)(rt->stream[index].sequence - 1)));
++        return;
++    }
++
++    /* IN, OK, NO, BY: the peer table's business. Whether the packet made a
++     * new peer is seen from the slot it comes back with. */
++    index = applemidi_peers_find_control(&rt->peers, address,
++                (uint16_t)(data_port ? port - 1 : port));
++    collisions = rt->peers.ssrc_collisions;
++    {
++        int known = index;
++        action = applemidi_peers_receive(&rt->peers, address, port, data_port,
++                                         &packet, (uint32_t)(now / 10),
++                                         &response, &response_port, &index,
++                                         &event);
++        if (action < 0)
++            return;
++        if (known < 0 && index >= 0)
++            stream_begin(rt, index, 0, now);
++    }
++    if (action == 1) {
++        /* a refusal goes to someone who has no place in the table */
++        source.sin_port = htons((uint16_t)(data_port == response_port ?
++            port : response_port ? port + 1 : port - 1));
++        send_apple_to(rt, response_port, &source, &response);
++    }
++    if (rt->peers.ssrc_collisions != collisions) {
++        puts(TAG "peer has our SSRC");
++        if (applemidi_peers_renew(&rt->peers, random32(now)) == 0) {
++            puts(TAG "taking another SSRC");
++            if (rt->configured)
++                invite_configured(rt, now);
++        }
++        return;
++    }
++    if (index < 0)
++        return;
++    rt->stream[index].last_activity = now;
++    if (packet.command == APPLEMIDI_OK && action == 1 &&
++        response.command == APPLEMIDI_IN) {
++        rt->stream[index].last_invite = now;
++        rt->stream[index].retries = 0;
++    }
++    if (event == APPLEMIDI_PEER_RESTARTED) {
++        puts(TAG "peer began again");
++        stream_forget(rt, index, now);
++    } else if (event == APPLEMIDI_PEER_CONNECTED) {
++        /* The peer gets a port: the one kept for its name, or the first
++           that is free and kept for no one. Where every peer shares the
++           one pair of clusters there is nothing to give out. */
++        rt->stream[index].port = rt->shared_port ? 0 :
++            applemidi_ports_take(&rt->ports, packet.name, packet.name_length,
++                                 index + 1);
++        if (rt->stream[index].port < 0) {
++            puts(TAG "no port for this peer");
++            drop_peer(rt, index, now);
++            return;
++        }
++        printf(TAG "session connected port=%d\n",
++               rt->stream[index].port);
++        {
++            size_t n = applemidi_name_fit(
++                packet.name, packet.name_length,
++                sizeof(rt->stream[index].count.name) - 1);
++
++            memcpy(rt->stream[index].count.name, packet.name, n);
++            rt->stream[index].count.name[n] = 0;
++        }
++        applemidi_clock_init(&rt->stream[index].clock,
++                             rt->stream[index].initiating, now);
++        send_sync(rt, index, now);
++    } else if (event == APPLEMIDI_PEER_LEFT) {
++        puts(packet.command == APPLEMIDI_NO ?
++             TAG "invitation refused" : TAG "peer disconnected");
++        stream_forget(rt, index, now);
++    }
++}
++
++
++/* One message from CAMD to one peer. */
++static int send_midi_to(struct runtime *rt, int index, const uint8_t *message,
++                        size_t length)
++{
++    struct stream *stream = &rt->stream[index];
++    struct sockaddr_in data;
++    uint8_t wire[1100];
++    uint8_t segment[1002];
++    size_t wire_length;
++    size_t data_length;
++    size_t offset;
++    uint32_t timestamp = (uint32_t)now_ticks();
++    uint16_t first_sequence;
++
++    peer_address(&rt->peers.peer[index], 1, &data);
++    if (message[0] != 0xf0) {
++        if (rtpmidi_sender_packet(&stream->sender, stream->sequence, timestamp,
++                                  rt->peers.local_ssrc, message, length,
++                                  wire, sizeof(wire), &wire_length) != 0 ||
++            netmidi_network_send(&rt->network, 1, wire, wire_length,
++                                 &data) != 0)
++            return -1;
++        ++stream->sequence;
++        ++stream->count.packets_out;
++        stream->last_rtp_send = now_ticks();
++        return 0;
++    }
++    first_sequence = stream->sequence;
++    if (length <= 1002) {
++        if (rtpmidi_encode_list(stream->sequence, timestamp,
++                               rt->peers.local_ssrc, message, length,
++                               wire, sizeof(wire), &wire_length) != 0 ||
++            netmidi_network_send(&rt->network, 1, wire, wire_length,
++                                 &data) != 0)
++            return -1;
++        ++stream->sequence;
++        ++stream->count.packets_out;
++        stream->last_rtp_send = now_ticks();
++        rtpmidi_sender_record_sysex(&stream->sender, first_sequence, timestamp,
++                                    message, length);
++        return 0;
++    }
++    data_length = length - 2;
++    offset = 0;
++    while (offset < data_length) {
++        size_t chunk = data_length - offset;
++
++        if (chunk > 1000)
++            chunk = 1000;
++        /* F0 begins the message and F7 ends it; between segments it is
++           the other way round (RFC 6295 section 3.2) */
++        segment[0] = offset == 0 ? 0xf0 : 0xf7;
++        memcpy(segment + 1, message + 1 + offset, chunk);
++        segment[chunk + 1] = offset + chunk == data_length ? 0xf7 : 0xf0;
++        if (rtpmidi_encode_list(stream->sequence, timestamp,
++                               rt->peers.local_ssrc, segment,
++                               chunk + 2, wire, sizeof(wire),
++                               &wire_length) != 0 ||
++            netmidi_network_send(&rt->network, 1, wire, wire_length,
++                                 &data) != 0)
++            return -1;
++        ++stream->sequence;
++        ++stream->count.packets_out;
++        stream->last_rtp_send = now_ticks();
++        offset += chunk;
++    }
++    rtpmidi_sender_record_sysex(&stream->sender, first_sequence, timestamp,
++                                message, length);
++    return 0;
++}
++
++/* Sends what was gathered to every connected peer: to each as few
++ * packets as hold it, each message with the time it was taken at. */
++static void flush_midi(struct runtime *rt)
++{
++    int index;
++
++    for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index) {
++        struct stream *stream = &rt->stream[index];
++        struct sockaddr_in data;
++        uint8_t wire[1100];
++        size_t wire_length;
++        size_t taken;
++        size_t done = 0;
++        size_t count = 0;
++        size_t i;
++        struct rtpmidi_timed_message mine[64];
++
++        if (!rt->peers.peer[index].used ||
++            rt->peers.peer[index].session.phase != APPLEMIDI_SESSION_CONNECTED)
++            continue;
++        /* what was sent to this peer's port */
++        for (i = 0; i < rt->outgoing_count; ++i)
++            if (rt->shared_port || rt->outgoing_port[i] == stream->port)
++                mine[count++] = rt->outgoing[i];
++        peer_address(&rt->peers.peer[index], 1, &data);
++        while (done < count) {
++            if (rtpmidi_sender_packet_list(&stream->sender, stream->sequence,
++                                           rt->peers.local_ssrc,
++                                           mine + done, count - done,
++                                           wire, sizeof(wire), &wire_length,
++                                           &taken) != 0) {
++                ++done;         /* not a message we can send */
++                continue;
++            }
++            done += taken;
++            stream->count.messages_out += taken;
++            if (netmidi_network_send(&rt->network, 1, wire, wire_length,
++                                     &data) != 0)
++                break;
++            ++stream->sequence;
++        ++stream->count.packets_out;
++            stream->last_rtp_send = now_ticks();
++        }
++    }
++    rt->outgoing_count = 0;
++}
++
++/* What a CAMD program sends goes to every connected peer, each with its
++ * own sequence numbers and its own journal. */
++static int send_midi(void *context, const uint8_t *message, size_t length)
++{
++    struct runtime *rt = context;
++    int index;
++    int result = -1;
++
++    if (!message || !length)
++        return -1;
++    if (message[0] == 0xf0) {
++        size_t i;
++
++        if (length < 2 || length > RTPMIDI_SYSEX_MAX ||
++            message[length - 1] != 0xf7)
++            return -1;
++        for (i = 1; i + 1 < length; ++i)
++            if (message[i] & 0x80)
++                return -1;
++    }
++    if (message[0] != 0xf0 && length <= 3) {
++        /* gathered, and sent when CAMD has nothing more this turn */
++        struct rtpmidi_timed_message *m;
++
++        if (rt->outgoing_count ==
++            sizeof(rt->outgoing) / sizeof(rt->outgoing[0]))
++            flush_midi(rt);
++        rt->outgoing_port[rt->outgoing_count] = (uint8_t)rt->camd.port_now;
++        m = &rt->outgoing[rt->outgoing_count++];
++        m->timestamp = (uint32_t)now_ticks();
++        m->length = (uint8_t)length;
++        memcpy(m->bytes, message, length);
++        for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index)
++            if (rt->peers.peer[index].used &&
++                rt->peers.peer[index].session.phase ==
++                    APPLEMIDI_SESSION_CONNECTED &&
++                (rt->shared_port ||
++                 rt->stream[index].port == rt->camd.port_now))
++                result = 0;
++    } else {
++        /* a SysEx message has packets of its own, after what came first */
++        flush_midi(rt);
++        for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index)
++            if (rt->peers.peer[index].used &&
++                rt->peers.peer[index].session.phase ==
++                    APPLEMIDI_SESSION_CONNECTED &&
++                (rt->shared_port ||
++                 rt->stream[index].port == rt->camd.port_now) &&
++                send_midi_to(rt, index, message, length) == 0) {
++                ++rt->stream[index].count.messages_out;
++                result = 0;
++            }
++    }
++    return result;
++}
++
++static void send_guard(struct runtime *rt, int index, uint64_t now)
++{
++    struct stream *stream = &rt->stream[index];
++    struct sockaddr_in data;
++    uint8_t wire[1100];
++    size_t wire_length;
++    size_t journal_length;
++    uint32_t timestamp = (uint32_t)now;
++    if (rtpmidi_encode_list(stream->sequence, timestamp, rt->peers.local_ssrc,
++                           NULL, 0, wire, sizeof(wire), &wire_length) != 0 ||
++        rtpmidi_sender_journal(&stream->sender, stream->sequence, timestamp,
++                          wire + wire_length, sizeof(wire) - wire_length,
++                          &journal_length) != 0)
++        return;
++    wire[12] |= 0x40;
++    wire_length += journal_length;
++    peer_address(&rt->peers.peer[index], 1, &data);
++    if (netmidi_network_send(&rt->network, 1, wire, wire_length,
++                             &data) == 0) {
++        ++stream->sequence;
++        /* a guard packet carries no message and is not counted as one that does */
++        stream->last_rtp_send = now;
++    }
++}
++
++
++/* Ends a peer from our side, with BY when a session had been reached. */
++static void drop_peer(struct runtime *rt, int index, uint64_t now)
++{
++    struct applemidi_packet goodbye;
++    struct sockaddr_in control;
++    peer_address(&rt->peers.peer[index], 0, &control);
++    stream_forget(rt, index, now);
++    if (applemidi_peers_end(&rt->peers, index, &goodbye) == 0)
++        send_apple_to(rt, 0, &control, &goodbye);
++}
++
++static void periodic_peer(struct runtime *rt, int index, uint64_t now)
++{
++    struct stream *stream = &rt->stream[index];
++    const struct applemidi_session *session =
++        &rt->peers.peer[index].session;
++    struct applemidi_packet packet;
++    struct rtpmidi_queued_event event;
++    int data_port;
++
++    while (rtpmidi_queue_pop_due(&stream->queue, now, &event)) {
++        if (event.sysex)
++            rtpmidi_receiver_deliver_sysex(&stream->receiver, event.sysex,
++                                           event.sysex_length);
++        else
++            rtpmidi_receiver_deliver(&stream->receiver, event.bytes,
++                                     event.length);
++        rtpmidi_queue_event_release(&event);
++    }
++
++    if (session->phase == APPLEMIDI_SESSION_INVITING_CONTROL ||
++        session->phase == APPLEMIDI_SESSION_INVITING_DATA) {
++        if (elapsed_ticks(now, stream->last_invite) >=
++                APPLEMIDI_INVITE_INTERVAL) {
++            if (++stream->retries > APPLEMIDI_INVITE_TRIES) {
++                puts(TAG "invitation timed out");
++                drop_peer(rt, index, now);
++            } else if (applemidi_peers_retry(&rt->peers, index, &packet,
++                                             &data_port) == 0) {
++                send_apple(rt, index, data_port, &packet);
++                stream->last_invite = now;
++            }
++        }
++    } else if (session->phase == APPLEMIDI_SESSION_CONNECTED) {
++        if (applemidi_clock_expired(&stream->clock, now)) {
++            puts(TAG "peer synchronization timed out");
++            drop_peer(rt, index, now);
++            return;
++        }
++        send_sync(rt, index, now);
++        if (stream->feedback_owed &&
++            elapsed_ticks(now, stream->feedback_sent) >=
++                RTPMIDI_FEEDBACK_INTERVAL)
++            feedback_now(rt, index, now);
++        if (stream->sender.count &&
++            elapsed_ticks(now, stream->last_rtp_send) >=
++                RTPMIDI_GUARD_INTERVAL)
++            send_guard(rt, index, now);
++    } else if (session->phase == APPLEMIDI_SESSION_WAITING_DATA &&
++               elapsed_ticks(now, stream->last_activity) >=
++                   APPLEMIDI_DATA_INVITE_TIMEOUT) {
++        puts(TAG "data invitation timed out");
++        drop_peer(rt, index, now);
++    }
++}
++
++
++/* Tells whoever asks what has passed on each port: about once a second. */
++static void publish_counts(struct runtime *rt, uint64_t now)
++{
++    static struct netmidi_port_counts counts[NETMIDI_CAMD_PORTS *
++                                             NETMIDI_CAMD_DRIVERS];
++    int index;
++
++    if (rt->shared_port || elapsed_ticks(now, rt->published) < 10000)
++        return;
++    rt->published = now;
++    memset(counts, 0, sizeof(counts));
++    for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index) {
++        struct stream *stream = &rt->stream[index];
++
++        if (!rt->peers.peer[index].used || stream->port < 0 ||
++            stream->port >= NETMIDI_CAMD_PORTS)
++            continue;
++        stream->count.journals_omitted = stream->sender.journals_omitted;
++        counts[stream->port] = stream->count;
++        counts[stream->port].present = 1;
++    }
++    netmidi_camd_publish(&rt->camd, rt->session_name, rt->peers.refused,
++                         counts, NETMIDI_CAMD_PORTS * NETMIDI_CAMD_DRIVERS);
++}
++
++static void periodic(struct runtime *rt, uint64_t now)
++{
++    publish_counts(rt, now);
++    int index;
++
++    for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index)
++        if (rt->peers.peer[index].used)
++            periodic_peer(rt, index, now);
++}
++
++/* What a configuration file looked like when it was read, to know when it
++   has been changed. */
++struct config_watch {
++    const char *path;           /* NULL: none to watch */
++    int exists;
++    long modified;
++    long size;
++};
++
++static void config_look(struct config_watch *watch)
++{
++    struct stat status;
++
++    watch->exists = 0;
++    watch->modified = watch->size = 0;
++    if (watch->path && stat(watch->path, &status) == 0) {
++        watch->exists = 1;
++        watch->modified = (long)status.st_mtime;
++        watch->size = (long)status.st_size;
++    }
++}
++
++static int config_changed(const struct config_watch *watch)
++{
++    struct config_watch now = *watch;
++
++    if (!watch->path)
++        return 0;
++    config_look(&now);
++    return now.exists != watch->exists || now.modified != watch->modified ||
++           now.size != watch->size;
++}
++
++#define RUN_AGAIN 100       /* the configuration changed: begin anew */
++
++/* All the service is told comes from its configuration. */
++static int run(void)
++{
++    static struct runtime rt;
++    struct config_watch watch = {NULL, 0, 0, 0};
++    uint64_t watched = 0;
++    struct in_addr peer_address_bytes;
++    uint16_t local_port;
++    uint16_t peer_port;
++    const char *accept_rule = NULL;
++    int latency_ms = 0;
++    struct netmidi_network_config config;
++    const char *peer_ip;
++    uint64_t now;
++    uint64_t next_due;
++    uint64_t wait_ticks;
++    int index;
++    int config_result;
++    unsigned int network_events;
++    long wait_us;
++    int result = 20;
++
++    memset(&rt, 0, sizeof(rt));
++
++    netmidi_config_defaults(&config);
++        /* ENV: is where a change is made to be seen at once; the copy in
++           ENVARC: is read when there is none, and not watched */
++        watch.path = "ENV:NetMIDI";
++        config_result = netmidi_config_load("ENV:NetMIDI", &config);
++        if (config_result == 1)
++            config_result = netmidi_config_load("ENVARC:NetMIDI", &config);
++        if (config_result < 0) {
++            fputs(TAG "invalid network preferences\n", stderr);
++            return 20;
++        }
++    /* what the configuration says */
++    latency_ms = config.latency_ms;
++    if (config.accept[0])
++        accept_rule = config.accept;
++    local_port = config.local_port;
++    peer_port = config.peer_port;
++    peer_ip = config.peer_ip;
++    memset(&rt, 0, sizeof(rt));
++    netmidi_network_init(&rt.network);
++    rt.latency = (uint32_t)latency_ms * 10;
++    rt.configured = *peer_ip != 0;
++
++    if (netmidi_network_platform_open(&rt.network) != 0) {
++        fputs(TAG "bsdsocket.library unavailable\n", stderr);
++        return 20;
++    }
++    /* A session nobody named is called as the machine is, so that two
++       machines on a network are told apart. */
++    if (!config.session_name_given) {
++        char host[sizeof(config.session_name)];
++
++        if (netmidi_network_hostname(host, sizeof(host)) == 0)
++            snprintf(config.session_name, sizeof(config.session_name),
++                     "%s", host);
++    }
++    snprintf(rt.session_name, sizeof(rt.session_name), "%s",
++             config.session_name);
++    config_look(&watch);
++    if (rt.configured) {
++        peer_address_bytes.s_addr = inet_addr(peer_ip);
++        if (peer_address_bytes.s_addr == INADDR_NONE) {
++            fputs(TAG "peer must be an IPv4 address\n", stderr);
++            goto cleanup;
++        }
++        rt.configured_address = ntohl(peer_address_bytes.s_addr);
++        rt.configured_port = peer_port;
++    }
++    if (netmidi_network_open_pair(&rt.network, local_port) != 0) {
++        fputs(TAG "cannot bind UDP port pair\n", stderr);
++        goto cleanup;
++    }
++    if (netmidi_camd_open(&rt.camd) != 0) {
++        fputs(TAG "camd.library unavailable\n", stderr);
++        goto cleanup;
++    }
++    rt.shared_port = netmidi_camd_ports(&rt.camd) == 1;
++    applemidi_ports_init(&rt.ports, rt.shared_port ? 0 :
++                                    netmidi_camd_ports(&rt.camd));
++    for (index = 0; index < 16; ++index) {
++        if (config.port_name[index][0] &&
++            applemidi_ports_keep(&rt.ports, index,
++                                 config.port_name[index]) != 0)
++            printf(TAG "applemidi port %d cannot be kept for \"%s\"\n",
++                   index, config.port_name[index]);
++    }
++    now = now_ticks();
++    if (applemidi_peers_init(&rt.peers, random32(now),
++                        (const uint8_t *)config.session_name,
++                        applemidi_text_length(config.session_name,
++                            sizeof(config.session_name) - 1)) != 0)
++        goto cleanup;
++    if (config.max_peers)
++        rt.peers.limit = config.max_peers;
++    if (accept_rule && strcmp(accept_rule, "anyone") != 0) {
++        static char list[512];
++        char *entry;
++        rt.peers.accept = APPLEMIDI_ACCEPT_NOBODY;
++        if (strcmp(accept_rule, "nobody") != 0) {
++            rt.peers.accept = APPLEMIDI_ACCEPT_LISTED;
++            snprintf(list, sizeof(list), "%s", accept_rule);
++            for (entry = strtok(list, ","); entry; entry = strtok(NULL, ",")) {
++                struct in_addr address;
++                int allowed;
++                address.s_addr = inet_addr(entry);
++                allowed = address.s_addr != INADDR_NONE ?
++                    applemidi_peers_allow(&rt.peers, ntohl(address.s_addr),
++                                          NULL) :
++                    applemidi_peers_allow(&rt.peers, 0, entry);
++                if (allowed != 0) {
++                    fputs(TAG "too many or bad entries in accept\n",
++                          stderr);
++                    goto cleanup;
++                }
++            }
++        }
++    }
++    if (rt.configured && invite_configured(&rt, now) != 0)
++        goto cleanup;
++    rt.again_tried = now;
++    rt.again_wait = APPLEMIDI_WANTED_FIRST_WAIT;
++    printf(TAG "listening on UDP %u/%u\n", (unsigned int)local_port,
++           (unsigned int)local_port + 1);
++    fflush(stdout);
++
++    for (;;) {
++        wait_us = 100000;
++        for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index) {
++            if (!rt.peers.peer[index].used ||
++                !rtpmidi_queue_next_due(&rt.stream[index].queue, &next_due))
++                continue;
++            now = now_ticks();
++            wait_ticks = next_due > now ? next_due - now : 0;
++            if (wait_ticks < 1000 && (long)(wait_ticks * 100) < wait_us)
++                wait_us = (long)(wait_ticks * 100);
++        }
++        netmidi_network_wait(&rt.network, -1, wait_us,
++                             netmidi_camd_signal_bit(&rt.camd),
++                             &network_events);
++        if (network_events & NETMIDI_NETWORK_EVENT_STOP)
++            break;
++        if (network_events & NETMIDI_NETWORK_EVENT_CONTROL)
++            receive_packet(&rt, 0);
++        if (network_events & NETMIDI_NETWORK_EVENT_DATA)
++            receive_packet(&rt, 1);
++        periodic(&rt, now_ticks());
++        /* A changed configuration is taken by beginning anew: sessions
++           end with a goodbye and are made again under what it says now.
++           Looked at every two seconds. */
++        if (watch.path && elapsed_ticks(now_ticks(), watched) >= 20000) {
++            watched = now_ticks();
++            if (config_changed(&watch)) {
++                puts(TAG "the configuration changed: beginning anew");
++                result = RUN_AGAIN;
++                goto cleanup;
++            }
++        }
++        netmidi_camd_poll(&rt.camd, send_midi, &rt);
++        flush_midi(&rt);
++        /* The peer given by its address is invited again when there is no
++           session with it, be it that it never answered or that it left:
++           more slowly each time, up to once a minute, and from the start
++           again after a session. */
++        if (rt.configured) {
++            now = now_ticks();
++            index = configured_index(&rt);
++            if (index >= 0) {
++                if (rt.peers.peer[index].session.phase ==
++                        APPLEMIDI_SESSION_CONNECTED) {
++                    rt.again_tried = now;
++                    rt.again_wait = APPLEMIDI_WANTED_FIRST_WAIT;
++                }
++            } else if (elapsed_ticks(now, rt.again_tried) >= rt.again_wait) {
++                invite_configured(&rt, now);
++                rt.again_tried = now;
++                rt.again_wait *= 2;
++                if (rt.again_wait > APPLEMIDI_WANTED_LONGEST_WAIT)
++                    rt.again_wait = APPLEMIDI_WANTED_LONGEST_WAIT;
++            }
++        }
++    }
++    result = 0;
++
++cleanup:
++    for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index)
++        if (rt.peers.peer[index].used)
++            drop_peer(&rt, index, now_ticks());
++    netmidi_camd_close(&rt.camd);
++    netmidi_network_close(&rt.network);
++    for (index = 0; index < APPLEMIDI_PEERS_MAX; ++index) {
++        free(rt.stream[index].sysex.bytes);
++        rt.stream[index].sysex.bytes = NULL;
++    }
++    return result;
++}
++
++int main(void)
++{
++    int result;
++
++    /* Started by the stack's service manager: no console, no arguments.
++       What it would print goes nowhere, or to the file ENV:netmidid.log
++       names, for whoever wants to see it. */
++    {
++        const char *log = getenv("netmidid.log");
++
++        /* with nowhere to print to, what is printed is lost: no reason
++           not to run */
++        if (!log || !*log || !freopen(log, "w", stdout))
++            (void)freopen("NIL:", "w", stdout);
++        (void)freopen("NIL:", "w", stderr);
++    }
++    setvbuf(stdout, NULL, _IONBF, 0);
++    do
++        result = run();
++    while (result == RUN_AGAIN);
++    return result;
++}
+diff --git a/workbench/network/netmidi/netmidid/mmakefile.src b/workbench/network/netmidi/netmidid/mmakefile.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..40602043b4ef5c75b706c97199e083befe8724b0
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/mmakefile.src
+@@ -0,0 +1,28 @@
++
++include $(SRCDIR)/config/aros.cfg
++
++# netmidid: MIDI over the network as a service of the network stack. It
++# runs the AppleMIDI (RTP-MIDI) sessions: answers invitations on UDP 5004
++# and 5005, invites the peer its configuration names, and keeps the clocks.
++# It is no client of camd.library: CAMD clients reach its peers through the
++# ports of DEVS:Midi/applemidi, whose adapters it attaches to, a peer to a
++# port. The protocol is the link library rtpmidi's; here are the sockets,
++# the clock and the configuration, ENV:NetMIDI.
++
++FILES := main adapters network config
++
++USER_INCLUDES := -I$(SRCDIR)/$(CURDIR)/include \
++    -I$(SRCDIR)/$(CURDIR)/../rtpmidi/include \
++    -I$(SRCDIR)/workbench/devs/midi/netmidi
++USER_CPPFLAGS := -DNETMIDI_SERVICE
++
++#MM- workbench-network-netmidi : workbench-network-netmidid
++#MM- workbench-network-netmidid : workbench-network-netmidid-svccfg
++#MM workbench-network-netmidid : includes linklibs linklibs-rtpmidi \
++#MM      network-includes-copy
++
++%build_prog mmake=workbench-network-netmidid \
++    progname=netmidid targetdir=$(AROS_SYSTEM)/Network/Services \
++    files="$(FILES)" uselibs="rtpmidi"
++
++%common
+diff --git a/workbench/network/netmidi/netmidid/netmidi_status.h b/workbench/network/netmidi/netmidid/netmidi_status.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..48ed8217068e572bbb70bb38f46d63457030243d
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/netmidi_status.h
+@@ -0,0 +1,50 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++/* What the network MIDI service says about itself to whoever asks: the
++   peer behind each port of its two drivers, and what has passed. The
++   service makes it public as a semaphore of the name below while it runs,
++   and writes it about once a second. A reader finds the semaphore with
++   task switching forbidden, obtains it shared, copies what it wants and
++   lets go: the service obtains it exclusively to write, and before it
++   takes it away. */
++
++#ifndef NETMIDI_STATUS_H
++#define NETMIDI_STATUS_H
++
++#include <exec/semaphores.h>
++#include <exec/types.h>
++
++#define NETMIDI_STATUS_NAME     "netmidi.status"
++#define NETMIDI_STATUS_VERSION  1
++#define NETMIDI_STATUS_PORTS    32      /* sixteen of each driver */
++
++/* The first sixteen are the ports of applemidi, the rest of networkmidi2. */
++struct NetMidiPortStatus
++{
++    UBYTE   ps_Present;         /* a peer has the port */
++    UBYTE   ps_Pad[3];
++    char    ps_Name[64];        /* as the peer calls its session or endpoint */
++    ULONG   ps_PacketsIn;       /* RTP packets, or UMP Data commands */
++    ULONG   ps_PacketsOut;
++    ULONG   ps_PacketsLost;     /* gaps in what came */
++    ULONG   ps_MessagesIn;      /* handed to CAMD */
++    ULONG   ps_MessagesOut;     /* taken from CAMD and sent */
++    ULONG   ps_Timed;           /* messages that came with a time to keep */
++    ULONG   ps_Late;            /* of those, the ones already past it */
++    ULONG   ps_SysExDropped;    /* too long, or broken */
++    ULONG   ps_JournalsOmitted; /* packets sent without their journal */
++    ULONG   ps_Undefined;       /* undefined statuses stepped over */
++};
++
++struct NetMidiStatus
++{
++    struct SignalSemaphore   ns_Semaphore;   /* public, named NETMIDI_STATUS_NAME */
++    ULONG                    ns_Version;
++    char                     ns_Session[64]; /* the name we go by */
++    ULONG                    ns_Refused;     /* invitations turned away */
++    struct NetMidiPortStatus ns_Port[NETMIDI_STATUS_PORTS];
++};
++
++#endif
+diff --git a/workbench/network/netmidi/netmidid/network.c b/workbench/network/netmidi/netmidid/network.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c635eec3489cdc1578715582c895b597095f3842
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/network.c
+@@ -0,0 +1,199 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++
++#include "network.h"
++
++#include <string.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++
++#include <dos/dos.h>
++#include <exec/libraries.h>
++#include <exec/tasks.h>
++#include <proto/bsdsocket.h>
++#include <proto/entropy.h>
++#include <proto/exec.h>
++#include <resources/entropy.h>
++struct Library *SocketBase;
++struct Library *EntropyBase;
++
++int netmidi_network_random(void *buffer, size_t length)
++{
++    /* the base the call's inline uses; resources are not closed */
++    if (!EntropyBase)
++        EntropyBase = OpenResource((CONST_STRPTR)ENTROPYNAME);
++    if (!EntropyBase || !buffer)
++        return -1;
++    return GetEntropy(buffer, (ULONG)length) == (LONG)length ? 0 : -1;
++}
++
++void netmidi_network_close_socket(int fd)
++{
++    if (fd < 0)
++        return;
++    CloseSocket(fd);
++}
++
++void netmidi_network_init(struct netmidi_network_runtime *runtime)
++{
++    memset(runtime, 0, sizeof(*runtime));
++    runtime->control = -1;
++    runtime->data = -1;
++}
++
++int netmidi_network_platform_open(struct netmidi_network_runtime *runtime)
++{
++    if (!runtime)
++        return -1;
++    SocketBase = OpenLibrary((CONST_STRPTR)"bsdsocket.library", 4);
++    if (!SocketBase)
++        return -1;
++    runtime->platform_opened = 1;
++    return 0;
++}
++
++static int open_udp(uint16_t port)
++{
++    struct sockaddr_in address;
++    int fd = socket(AF_INET, SOCK_DGRAM, 0);
++    if (fd < 0)
++        return -1;
++    memset(&address, 0, sizeof(address));
++    address.sin_family = AF_INET;
++    address.sin_addr.s_addr = htonl(INADDR_ANY);
++    address.sin_port = htons(port);
++    if (bind(fd, (const struct sockaddr *)&address, sizeof(address)) < 0) {
++        netmidi_network_close_socket(fd);
++        return -1;
++    }
++    return fd;
++}
++
++int netmidi_network_open_pair(struct netmidi_network_runtime *runtime,
++                              uint16_t control_port)
++{
++    if (!runtime || !runtime->platform_opened || control_port == 65535)
++        return -1;
++    runtime->control = open_udp(control_port);
++    runtime->data = open_udp((uint16_t)(control_port + 1));
++    if (runtime->control < 0 || runtime->data < 0) {
++        netmidi_network_close_socket(runtime->data);
++        netmidi_network_close_socket(runtime->control);
++        runtime->control = -1;
++        runtime->data = -1;
++        return -1;
++    }
++    return 0;
++}
++
++
++void netmidi_network_close(struct netmidi_network_runtime *runtime)
++{
++    if (!runtime)
++        return;
++    netmidi_network_close_socket(runtime->data);
++    netmidi_network_close_socket(runtime->control);
++    runtime->data = -1;
++    runtime->control = -1;
++    if (runtime->platform_opened && SocketBase) {
++        CloseLibrary(SocketBase);
++        SocketBase = NULL;
++    }
++    runtime->platform_opened = 0;
++}
++
++int netmidi_network_send(const struct netmidi_network_runtime *runtime,
++                         int data_port, const void *bytes, size_t length,
++                         const struct sockaddr_in *destination)
++{
++    int fd;
++    if (!runtime || !bytes || !destination)
++        return -1;
++    fd = data_port ? runtime->data : runtime->control;
++    if (fd < 0)
++        return -1;
++    return sendto(fd, bytes, (int)length, 0,
++                  (const struct sockaddr *)destination,
++                  sizeof(*destination)) == (int)length ? 0 : -1;
++}
++
++int netmidi_network_receive(const struct netmidi_network_runtime *runtime,
++                            int data_port, void *bytes, size_t capacity,
++                            struct sockaddr_in *source,
++                            socklen_t *source_length)
++{
++    int fd;
++    if (!runtime || !bytes || !source || !source_length)
++        return -1;
++    fd = data_port ? runtime->data : runtime->control;
++    if (fd < 0)
++        return -1;
++    return recvfrom(fd, bytes, (int)capacity, 0,
++                    (struct sockaddr *)source, source_length);
++}
++
++int netmidi_network_wait(const struct netmidi_network_runtime *runtime,
++                         int auxiliary_fd, long timeout_us,
++                         int wake_signal_bit, unsigned int *events)
++{
++    struct timeval timeout;
++    fd_set read_set;
++    int maximum;
++    int ready;
++    ULONG signal_mask = SIGBREAKF_CTRL_C;
++
++    if (!runtime || !events || runtime->control < 0 || runtime->data < 0)
++        return -1;
++    *events = 0;
++    FD_ZERO(&read_set);
++    FD_SET(runtime->control, &read_set);
++    FD_SET(runtime->data, &read_set);
++    maximum = runtime->control > runtime->data ? runtime->control :
++                                                 runtime->data;
++    if (auxiliary_fd >= 0) {
++        FD_SET(auxiliary_fd, &read_set);
++        if (auxiliary_fd > maximum)
++            maximum = auxiliary_fd;
++    }
++    timeout.tv_sec = timeout_us / 1000000;
++    timeout.tv_usec = timeout_us % 1000000;
++    if (wake_signal_bit >= 0)
++        signal_mask |= 1UL << wake_signal_bit;
++    ready = WaitSelect(maximum + 1, &read_set, NULL, NULL, &timeout,
++                       &signal_mask);
++    if (signal_mask & SIGBREAKF_CTRL_C)
++        *events |= NETMIDI_NETWORK_EVENT_STOP;
++    if (ready > 0) {
++        if (FD_ISSET(runtime->control, &read_set))
++            *events |= NETMIDI_NETWORK_EVENT_CONTROL;
++        if (FD_ISSET(runtime->data, &read_set))
++            *events |= NETMIDI_NETWORK_EVENT_DATA;
++        if (auxiliary_fd >= 0 && FD_ISSET(auxiliary_fd, &read_set))
++            *events |= NETMIDI_NETWORK_EVENT_AUXILIARY;
++    }
++    return ready < 0 ? -1 : 0;
++}
++
++int netmidi_network_hostname(char *name, size_t size)
++{
++    size_t i;
++
++    if (!name || !size)
++        return -1;
++    name[0] = 0;
++    if (!SocketBase)
++        return -1;
++    if (gethostname(name, size) != 0) {
++        name[0] = 0;
++        return -1;
++    }
++    name[size - 1] = 0;
++    for (i = 0; name[i]; ++i)
++        if (name[i] == '.') {
++            name[i] = 0;
++            break;
++        }
++    return name[0] ? 0 : -1;
++}
+diff --git a/workbench/network/netmidi/netmidid/network.h b/workbench/network/netmidi/netmidid/network.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..633748ba2b21a6a4d49b0d6401113bf9596a9cbf
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/network.h
+@@ -0,0 +1,55 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#ifndef NETMIDI_NETWORK_H
++#define NETMIDI_NETWORK_H
++
++#include <stddef.h>
++#include <stdint.h>
++#include <netinet/in.h>
++#include <sys/socket.h>
++
++struct Library;
++/* bsdsocket.library's base, opened by netmidi_network_platform_open: the
++ * inline stubs of whatever is linked with this use the one. */
++extern struct Library *SocketBase;
++
++struct netmidi_network_runtime {
++    int control;
++    int data;
++    int platform_opened;
++};
++
++enum netmidi_network_event {
++    NETMIDI_NETWORK_EVENT_CONTROL = 1u << 0,
++    NETMIDI_NETWORK_EVENT_DATA = 1u << 1,
++    NETMIDI_NETWORK_EVENT_AUXILIARY = 1u << 2,
++    NETMIDI_NETWORK_EVENT_STOP = 1u << 3
++};
++
++void netmidi_network_init(struct netmidi_network_runtime *runtime);
++/* This machine's name on the network, without its domain; after
++ * netmidi_network_platform_open. Returns -1, with name empty, when it has
++ * none. */
++int netmidi_network_hostname(char *name, size_t size);
++int netmidi_network_platform_open(struct netmidi_network_runtime *runtime);
++int netmidi_network_open_pair(struct netmidi_network_runtime *runtime,
++                              uint16_t control_port);
++void netmidi_network_close(struct netmidi_network_runtime *runtime);
++void netmidi_network_close_socket(int fd);
++int netmidi_network_send(const struct netmidi_network_runtime *runtime,
++                         int data_port, const void *bytes, size_t length,
++                         const struct sockaddr_in *destination);
++int netmidi_network_receive(const struct netmidi_network_runtime *runtime,
++                            int data_port, void *bytes, size_t capacity,
++                            struct sockaddr_in *source,
++                            socklen_t *source_length);
++/* Fills the buffer from the system's random source: entropy.resource on
++ * AROS. Returns -1 when there is none or it gave less than was asked. */
++int netmidi_network_random(void *buffer, size_t length);
++int netmidi_network_wait(const struct netmidi_network_runtime *runtime,
++                         int auxiliary_fd, long timeout_us,
++                         int wake_signal_bit, unsigned int *events);
++
++#endif
+diff --git a/workbench/network/netmidi/netmidid/services.d/mmakefile.src b/workbench/network/netmidi/netmidid/services.d/mmakefile.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..72cfe37d6e1ad6b4b07eed19a2619ed75a80104b
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/services.d/mmakefile.src
+@@ -0,0 +1,7 @@
++
++include $(SRCDIR)/config/aros.cfg
++
++# Install netmidid's default service config into the AROSTCP service-manager
++# dir (db/services.d/), alongside the stack's own service scripts.
++%copy_files_q mmake=workbench-network-netmidid-svccfg files="$(filter-out mmakefile.src mmakefile, $(call WILDCARD, *))" \
++    dst=$(AROS_SYSTEM)/Network/AROSTCP/db/services.d
+diff --git a/workbench/network/netmidi/netmidid/services.d/netmidi b/workbench/network/netmidi/netmidid/services.d/netmidi
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9a798cc28f6ae559fd0ec3ca96cefccbe241cd0
+--- /dev/null
++++ b/workbench/network/netmidi/netmidid/services.d/netmidi
+@@ -0,0 +1,24 @@
++#
++# AROSTCP network service: MIDI over the network (netmidid).
++#
++# AppleMIDI (RTP-MIDI) sessions on UDP 5004 and 5005. It answers
++# invitations and invites the peer it is configured to. CAMD clients reach
++# its peers through the ports of the driver DEVS:Midi/applemidi. It takes
++# no arguments: what it does is in its configuration, ENV:NetMIDI.
++#
++#   Path    - the daemon executable
++#   Order   - bring-up priority hint (higher starts earlier)
++#   StopSig - signal bit sent to stop it (12 = CTRL-C)
++#   Policy  - restart: across a reconfiguration of the stack it is stopped
++#             and started again, and its sessions with it
++#   Enabled - yes or no.  DISABLED BY DEFAULT: it listens on the network and
++#             takes the invitation of whoever sends one, unless "accept" in
++#             its configuration says otherwise.  Set Enabled=yes and reboot
++#             or reload the stack to turn it on.
++#
++Name=Network MIDI
++Path=SYS:System/Network/Services/netmidid
++Order=10
++StopSig=12
++Policy=restart
++Enabled=no

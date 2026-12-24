@@ -1,2 +1,0 @@
-# proto/random-nopool, on upstream d62cf1f62482f144df062543777140e32af8f107
-0c81ae5307d9-prototype-no-pool-in-the-stack.patch

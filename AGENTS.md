@@ -2,7 +2,7 @@
 
 Follow the shared AROS SDK policies and workflow in https://github.com/JJDSNT/aros-sdk (POLICY.md, WORKFLOW.md), including workspace registration, persistent evidence and checkpointing.
 
-The owner requests consolidation of all previous AROS mDNS/DNS-SD work. Start with docs/consolidation-plan.md. Recover existing sources, history, research, tests and roadmaps before proposing new implementation. Inspect local registered workspaces, upstream and fork branches, PRs and consumer repositories. Do not assume remembered status is current.
+Start with [README](README.md) and [AI_context/current_state.md](AI_context/current_state.md). The recovery of earlier work was done on 2026-12-24 ([recovered](recovered/README.md)); docs/consolidation-plan.md is its plan, of which the RFC audit remains. Look there before proposing new implementation. Inspect local registered workspaces, upstream and fork branches, PRs and consumer repositories. Do not assume remembered status is current.
 
 Preserve provenance, licenses and existing upstream ownership. Do not create a competing daemon or library. Do not move/delete consumer code or publish upstream PRs without separate owner authorization. Do not change priorities of other projects.
 
@@ -16,7 +16,7 @@ Centralize AROSTCP research, requirements, roadmaps, patches, upstream PR tracki
 
 Classify recovered material as mDNS/DNS-SD, AROSTCP or consumer-specific. Maintain separate roadmaps under docs/mdns/ and docs/arostcp/ and corresponding clearly identified evidence and patch areas as material is recovered. Cross-link shared dependencies. During ongoing work in any relevant repository, including Matter, MIDIHub and others, migrate relevant mDNS/DNS-SD and AROSTCP material incrementally when encountered. Do not require completion of C0–C4 before any consumer project milestone. Preserve source provenance, pending patches and working consumer dependencies. Consumer-specific material remains in its consumer repository.
 
-Before returning to Matter Express, follow docs/initial-consolidation-pass.md for a quick owner-directed recovery pass. Checkpoint readily recoverable material and defer exhaustive reconciliation; continue incremental migration across all projects thereafter.
+The initial pass (docs/initial-consolidation-pass.md) is done, for aros-matter and aros-midihub. New work there on these subjects is brought by `tools/preserve/collect.py`.
 
 ## Endianness independence (required)
 
@@ -49,7 +49,18 @@ An experiment is evidence only if its conditions were met. The tools of `tests/a
 
 ## Permanent record (required)
 
-This repository is the permanent record of the work; the AROS fork is disposable. Before a session ends, every correction, test and commit
-that evidence names is in `patches/` (`refs.txt`, `export.py`), with its base, order and dependencies, and `rebuild.py` has given the same
-commit IDs on a clone that has only the upstream. The probes, the tools and the raw output of the runs are here too. A reference to
-a commit that only the fork has is not enough. See [patches](patches/README.md).
+This repository is the permanent record of mDNS, DNS-SD and AROSTCP work, wherever it is done; forks, clones and work areas are disposable. What is kept is
+**work that is not in the upstream and still of use**: finished, submitted, in development, prototypes, decisions, tests, evidence. What the upstream has
+taken whole needs only its PR and commit; a version that a better one replaced is not kept. In doubt, keep it, under `patches/history`.
+
+- **Where**: active patches in `patches/arostcp` and `patches/mdns`, apart; history in `patches/history`; other projects' in `patches/custody`, for a while,
+  with the repository it belongs to. Status is not in the directories but in `docs/arostcp/contributions.md` and `docs/mdns/contributions.md`, by contribution.
+- **When a contribution changes state** (finished, submitted, merged, refused): its line there, in the same session. No second list of the same thing.
+- **When a sum is made**: `tools/preserve/composition.py`. A finished correction it lacks goes in, or into `patches/not-integrated.txt` with the reason.
+- **Before a session ends**: new branches into `patches/refs.txt`, `tools/preserve/export.py`, commit, push, and
+  `tools/preserve/closing.py patches/preserve.toml CLONE --rebuild CLEAN` (CLEAN: a clone that has only the upstream) has to say that it may end. Nothing is
+  cleaned up before that. What it finds is kept (`leftovers.py --write`) or judged by reading and named in `patches/superseded.txt`.
+- **The repository has to explain itself** to someone who knows no earlier session: README, current state, roadmaps and contributions agree and are up to date.
+- **The tools of `tools/preserve` know no project**: what is ours goes into `patches/preserve.toml`. They are to move to aros-sdk. `selftest.sh` after a change.
+
+See [patches](patches/README.md).

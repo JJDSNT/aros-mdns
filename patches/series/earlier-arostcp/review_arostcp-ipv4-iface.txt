@@ -1,7 +1,0 @@
-# review/arostcp-ipv4-iface, on upstream 9ec9cbfb63b33fe7b16b4a006b322cbed1325278
-439144eaa17f-arostcp-ip-recvif-and-ip-sendsrcaddr-on-udp-over-i.patch
-a2fa8c3d522d-arostcp-struct-ip-mreqn-ipv4-multicast-by-interfac.patch
-8e6e73002296-arostcp-ipv4-address-conflict-detection-rfc-5227-i.patch
-fdcdd2d8fbb3-dhclient-decline-an-address-another-host-uses-rfc.patch
-910134abb0e1-arostcp-ipv4-neighbour-reachability-as-ipv6-s-nud.patch
-ad99a0e13d79-arostcp-tcp-confirms-ipv6-neighbours-too.patch

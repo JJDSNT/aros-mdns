@@ -1,99 +1,73 @@
-# What export.py takes out of an AROS clone: GROUP NAME [REF, if not NAME]
+# What tools/preserve/export.py takes out of an AROS clone: PART/GROUP NAME [REF, if not NAME]. Active work first.
 #
-# arostcp    the corrections of 2026-12-23, on upstream aae1127b75 (send-iovec: d02e9b6ff6), and their sums
-# evidence   commits no branch has, that a stack or a test of the evidence was built from
-# earlier-*  AROSTCP and mDNS/DNS-SD work of earlier sessions, as it was left: drafts, backups, superseded versions
-# host-smp   not AROSTCP: the hosted SMP kernel the SMP runs were made on
-arostcp claude/arostcp-at-m01
-arostcp claude/arostcp-integration
-arostcp claude/arostcp-integration-2
-arostcp claude/arostcp-integration-3
-arostcp claude/arostcp-integration-4
-arostcp claude/arostcp-integration-5
-arostcp claude/arostcp-m03-m14-m18-m20
-arostcp claude/arostcp-m03-to-m20
-arostcp claude/arostcp-send-iovec
-arostcp claude/at-m01-1-prefix6
-arostcp claude/at-m01-2-ifconf
-arostcp claude/at-m01-3-inventory
-arostcp claude/at-m02-getifaddrs
-arostcp claude/at-m03-ifname
-arostcp claude/at-m05-iflist
-arostcp claude/at-m06-ioctl
-arostcp claude/at-m14-iflookup
-arostcp claude/at-m18-sysctl-length
-arostcp claude/at-m20-onoffline
-arostcp claude/at-m21-ifindex
-arostcp claude/at-m22-ndstate
-arostcp claude/at-m23-linkmtu
-arostcp claude/at-m24-solicit
-arostcp claude/at-m25-getifaddrs-guard
-arostcp claude/at-m27-perlink
-arostcp claude/at-m28-reassembly
-arostcp claude/at-m29-ndoptions
-arostcp claude/at-m32-fragdup
-arostcp claude/at-m33-linkparams
-arostcp claude/at-m34-resolicit
-arostcp claude/at-m35-reasshdr
-arostcp claude/at-m36-rtobackoff
-arostcp claude/at-p01-tcp-header
-arostcp claude/at-t11-tcpinfo-acks
-arostcp claude/at-t12-sockwait
-arostcp review/arostcp-iovec
-arostcp review/cunit-net-skip
-evidence loose/17437be325 17437be325e6a37611a2b447ad06bddb7f2c5730
-evidence loose/1fd6bc3e1e 1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
-evidence loose/53087c9b30 53087c9b304fca5e5802499b0315bdbad96ee46c
-evidence loose/8f72665697 8f726656977e0139531096cdd225d72849059a5c
-evidence loose/93db48408b 93db48408be29939ccac8a08b78738d7af9538c1
-evidence loose/b3703bcdd2 b3703bcdd287342829050c73c4b06469ca589a36
-evidence loose/d42eeaebdc d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
-evidence loose/d467a046e0 d467a046e02bba948845710e317630bb7a8de60c
-evidence loose/e4bf992e3e e4bf992e3ea61f0dbd42db3811abc7191cc79c36
-host-smp claude/hosted-smp-m4
-earlier-arostcp archive/arostcp-random-age origin/archive/arostcp-random-age
-earlier-arostcp archive/arostcp-random-nopool origin/archive/arostcp-random-nopool
-earlier-arostcp backup/arostcp-recovery-preA
-earlier-arostcp backup/arostcp-throughput-2194v1
-earlier-arostcp proto/random-age
-earlier-arostcp proto/random-nopool
-earlier-arostcp proto/tcp-keys
-earlier-arostcp review/arostcp-dns-answer
-earlier-arostcp review/arostcp-hostname-change
-earlier-arostcp review/arostcp-ipv4-iface
-earlier-arostcp review/arostcp-ipv6-fixes origin/review/arostcp-ipv6-fixes
-earlier-arostcp review/arostcp-ipv6-rfc4191
-earlier-arostcp review/arostcp-nd6-ifcache
-earlier-arostcp review/arostcp-robust origin/review/arostcp-robust
-earlier-arostcp review/arostcp-tcp-keys
-earlier-arostcp review/arostcp-tcp-keys-per-use
-earlier-arostcp review/arostcp-tcp6-mtudisc
-earlier-arostcp review/network-c-ipv4-aliases
-earlier-arostcp review/tcp-timewait
-earlier-mdns archive/dnssd2-pr2447
-earlier-mdns archive/dnssd2-wip-20261130
-earlier-mdns archive/mdns-tools-v2
-earlier-mdns archive/netservices-852fd73a46
-earlier-mdns archive/netservices-pr2364
-earlier-mdns backup/b-wip
-earlier-mdns backup/b58-wip-20261130
-earlier-mdns backup/b79-pre-rebase
-earlier-mdns backup/b81-pre-rebase
-earlier-mdns backup/mdns-before-rebase-283
-earlier-mdns backup/mdns-commodity-852fd73a46
-earlier-mdns backup/mdnsd-canonical-links-pre-rebase-1115
-earlier-mdns backup/pending-before-bump-move
-earlier-mdns backup/pending-before-master-rebase
-earlier-mdns backup/pending-before-review3b
-earlier-mdns backup/pr2304-pre-review2
-earlier-mdns backup/pr2307-pre-rebase
-earlier-mdns backup/pr2332-pre-review
-earlier-mdns proposal/dnssd-canonical-model origin/proposal/dnssd-canonical-model
-earlier-mdns review/dnssd-find
-earlier-mdns review/mdns-commodity
-earlier-mdns review/mdns-tools-v2
-earlier-mdns review/mdnsd-canonical-links-pre-pktinfo
-earlier-mdns review/mdnsd-canonical-links-precleanup
-earlier-mdns review/mdnsd-own-any-link
-earlier-mdns review/mdnsd-record-lifecycle
-earlier-mdns review/resolver-mdns-local
+# current   finished work that is not upstream, submitted or not, and the integrated stacks that are its sums
+# evidence  commits no branch had, that a stack or a test of the evidence was built from
+# prototypes  what may be taken up again: tried and not submitted, or refused
+# earlier   other work of earlier sessions as it was left
+# external  not of this project, but the evidence was built on it
+# custody   other projects' work, kept until their own repository has it
+arostcp/current claude/arostcp-at-m01
+arostcp/current claude/arostcp-integration
+arostcp/current claude/arostcp-integration-2
+arostcp/current claude/arostcp-integration-3
+arostcp/current claude/arostcp-integration-4
+arostcp/current claude/arostcp-integration-5
+arostcp/current claude/arostcp-m03-m14-m18-m20
+arostcp/current claude/arostcp-m03-to-m20
+arostcp/current claude/arostcp-send-iovec
+arostcp/current claude/at-m01-1-prefix6
+arostcp/current claude/at-m01-2-ifconf
+arostcp/current claude/at-m01-3-inventory
+arostcp/current claude/at-m02-getifaddrs
+arostcp/current claude/at-m03-ifname
+arostcp/current claude/at-m05-iflist
+arostcp/current claude/at-m06-ioctl
+arostcp/current claude/at-m14-iflookup
+arostcp/current claude/at-m18-sysctl-length
+arostcp/current claude/at-m20-onoffline
+arostcp/current claude/at-m21-ifindex
+arostcp/current claude/at-m22-ndstate
+arostcp/current claude/at-m23-linkmtu
+arostcp/current claude/at-m24-solicit
+arostcp/current claude/at-m25-getifaddrs-guard
+arostcp/current claude/at-m27-perlink
+arostcp/current claude/at-m28-reassembly
+arostcp/current claude/at-m29-ndoptions
+arostcp/current claude/at-m32-fragdup
+arostcp/current claude/at-m33-linkparams
+arostcp/current claude/at-m34-resolicit
+arostcp/current claude/at-m35-reasshdr
+arostcp/current claude/at-m36-rtobackoff
+arostcp/current claude/at-p01-tcp-header
+arostcp/current claude/at-t11-tcpinfo-acks
+arostcp/current claude/at-t12-sockwait
+arostcp/current review/arostcp-iovec
+arostcp/current review/cunit-net-skip
+mdns/current review/netmidid-find
+arostcp/current review/arostcp-tcp-keys
+external/hosted-smp/kernel claude/hosted-smp-m4
+arostcp/evidence loose/17437be325 17437be325e6a37611a2b447ad06bddb7f2c5730
+arostcp/evidence loose/1fd6bc3e1e 1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
+arostcp/evidence loose/53087c9b30 53087c9b304fca5e5802499b0315bdbad96ee46c
+arostcp/evidence loose/8f72665697 8f726656977e0139531096cdd225d72849059a5c
+arostcp/evidence loose/93db48408b 93db48408be29939ccac8a08b78738d7af9538c1
+arostcp/evidence loose/b3703bcdd2 b3703bcdd287342829050c73c4b06469ca589a36
+arostcp/evidence loose/d42eeaebdc d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+arostcp/evidence loose/d467a046e0 d467a046e02bba948845710e317630bb7a8de60c
+arostcp/evidence loose/e4bf992e3e e4bf992e3ea61f0dbd42db3811abc7191cc79c36
+arostcp/prototypes proto/random-age
+arostcp/prototypes proto/random-nopool
+arostcp/prototypes proto/tcp-keys
+arostcp/prototypes review/arostcp-tcp-keys-per-use
+mdns/prototypes archive/dnssd2-pr2447
+mdns/earlier archive/dnssd2-wip-20261130
+mdns/prototypes archive/mdns-tools-v2
+custody/midihub/earlier m2-check
+custody/midihub/earlier netmidi-check
+custody/midihub/earlier netmidi-service
+custody/midihub/earlier netmidi-service-advertised
+custody/midihub/earlier netmidi-service-browse
+custody/midihub/earlier netmidi-service-midi2
+custody/midihub/earlier netmidi-sessions
+custody/midihub/earlier netmidi-status
+custody/midihub/earlier review/netmidid-crt-random origin/review/netmidid-crt-random

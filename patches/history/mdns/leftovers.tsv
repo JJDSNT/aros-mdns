@@ -1,0 +1,4 @@
+#end	date	lines nothing else has	commits not upstream	name it had	subject
+e04efca130404c43a1d584d3fa08742b8032af13	2026-10-22	78	8		mdnsd: cache only what discovery operations reach
+0abf6119915a25df81b9401ad2bc15574ff98a1f	2026-11-05	29	1		mdnsd: validate multicast receive hop limits
+9ac06970756e0fcd3aa9c27f4da9f0924dbfa950	2026-11-13	10	24		mdnsd: answer on the link asked, from its address (IP_PKTINFO)

@@ -1,2 +1,0 @@
-# loose/1fd6bc3e1e, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-1fd6bc3e1e4e-arostcp-neighbor-discovery-sees-all-of-a-message-s.patch

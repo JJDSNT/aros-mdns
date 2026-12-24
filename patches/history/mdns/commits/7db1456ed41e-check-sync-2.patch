@@ -1,0 +1,25 @@
+From 7db1456ed41e0ea8f314ad79ddda625ce06b043f Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 14:47:35 -0300
+Subject: check: sync 2
+
+---
+ workbench/network/mdns/mdns_reg.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index f710eb4e37aefad759844366aefa24b5b2f5bb42..b52d2c69f16ebedaf3a493d433f254c5b5fe237e 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -566,8 +566,9 @@ probe_compare(UWORD classA, UWORD typeA, const UBYTE *a, LONG lenA,
+  * equal first record and more behind it makes the other set the later one.
+  */
+ void
+-mdnsRegHandleProbe(const struct MDNSDaemon *md, const struct MDNSRecord *theirs,
+-    LONG count, const UBYTE *pkt, LONG pktlen)
++mdnsRegHandleProbe(const struct MDNSDaemon *md,
++    const struct MDNSRecord *theirs, LONG count, const UBYTE *pkt,
++    LONG pktlen)
+ {
+     /* mdnsd has one task */
+     static UBYTE mine[6 + 256], other[512], first[512];

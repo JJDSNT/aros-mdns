@@ -1,5 +1,0 @@
-# review/network-c-ipv4-aliases, on upstream eb6ffb328a5141e7e3534671aeb48b92c171833d
-40ceb398f84d-ifconfig-allocate-printall-s-interface-list.patch
-57a21ea06ebf-ip-allocate-the-interface-lists-grown-until-they-f.patch
-4e1a2a2c2987-ifconfig-ip-show-an-interface-s-ipv4-aliases.patch
-7323d26abdeb-ip-the-prefix-length-of-an-ipv4-netmask.patch

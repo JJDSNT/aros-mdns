@@ -1,5 +1,7 @@
 # Consolidation plan
 
+> **Mostly done, 2026-12-24.** Sources, history and tests were recovered: [recovered](../recovered/README.md), [contributions](mdns/contributions.md). Left of this plan: the RFC audit and its `rfc-coverage.md`, not started.
+
 ## Objective
 Establish a canonical engineering workspace for native AROS mDNS and DNS-SD, preserving existing implementation and qualification history and recovering the complete implementation roadmap. This is a consolidation task, not a rewrite or authorization to start unrelated development.
 

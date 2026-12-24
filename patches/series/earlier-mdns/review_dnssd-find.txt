@@ -1,6 +1,0 @@
-# review/dnssd-find, on upstream 746c36819d383a3b7d9bebf3df7ddaf7c051d85c
-53ad8e193ad9-mdns-tools-in-the-user-s-language-one-catalog-for.patch
-4173fca3e928-netservices-a-commodity-to-find-reach-and-share-se.patch
-931f6ec1383b-dnssd-library-2-dnssd-finda-and-the-text-and-txt-h.patch
-55ec030b3ffb-mdns-tools-netservices-on-dnssd-finda.patch
-3d93c86f5b45-netmidid-its-peers-are-dnssd-finda-s.patch

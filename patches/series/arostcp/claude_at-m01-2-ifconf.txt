@@ -1,2 +1,0 @@
-# claude/at-m01-2-ifconf, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-b090a1e7db32-arostcp-siocgifconf-stays-within-the-caller-s-buff.patch

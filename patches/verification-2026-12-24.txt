@@ -1,0 +1,97 @@
+# Reconstruction, 2026-12-24: a fresh bare clone of the upstream, 8ccf1f6826, that never had our commits
+$ tools/preserve/rebuild.py patches/preserve.toml clean.git --leftovers
+same id   508cb70ec5  claude/arostcp-at-m01 (3 commits on aae1127b75)
+same id   8e18e78978  claude/arostcp-integration (17 commits on aae1127b75)
+same id   0a04ac8810  claude/arostcp-integration-2 (22 commits on aae1127b75)
+same id   b4d4e93ad8  claude/arostcp-integration-3 (26 commits on aae1127b75)
+same id   13dae43ed8  claude/arostcp-integration-4 (30 commits on aae1127b75)
+same id   5a32868f9f  claude/arostcp-integration-5 (37 commits on aae1127b75)
+same id   9af93c8ae8  claude/arostcp-m03-m14-m18-m20 (10 commits on aae1127b75)
+same id   04f3edfdc5  claude/arostcp-m03-to-m20 (11 commits on aae1127b75)
+same id   45f9defe00  claude/arostcp-send-iovec (6 commits on d02e9b6ff6)
+same id   df4c2bd350  claude/at-m01-1-prefix6 (1 commits on aae1127b75)
+same id   b090a1e7db  claude/at-m01-2-ifconf (1 commits on aae1127b75)
+same id   46c3d1e536  claude/at-m01-3-inventory (1 commits on aae1127b75)
+same id   132ca22a64  claude/at-m02-getifaddrs (3 commits on aae1127b75)
+same id   250d62c116  claude/at-m03-ifname (6 commits on aae1127b75)
+same id   e08509ea48  claude/at-m05-iflist (2 commits on aae1127b75)
+same id   6ba58f9a97  claude/at-m06-ioctl (1 commits on aae1127b75)
+same id   27e354fd3b  claude/at-m14-iflookup (2 commits on aae1127b75)
+same id   b18c14b389  claude/at-m18-sysctl-length (1 commits on aae1127b75)
+same id   46d7c5a131  claude/at-m20-onoffline (3 commits on aae1127b75)
+same id   c88b5440fa  claude/at-m21-ifindex (3 commits on aae1127b75)
+same id   ae92bc1066  claude/at-m22-ndstate (1 commits on aae1127b75)
+same id   7b6be56242  claude/at-m23-linkmtu (2 commits on aae1127b75)
+same id   dfac621581  claude/at-m24-solicit (2 commits on aae1127b75)
+same id   c320ef9ee9  claude/at-m25-getifaddrs-guard (4 commits on aae1127b75)
+same id   a2e50719a8  claude/at-m27-perlink (1 commits on aae1127b75)
+same id   db54ddc450  claude/at-m28-reassembly (1 commits on aae1127b75)
+same id   03525bff3e  claude/at-m29-ndoptions (1 commits on aae1127b75)
+same id   928e333e23  claude/at-m32-fragdup (2 commits on aae1127b75)
+same id   9bec6a57f9  claude/at-m33-linkparams (2 commits on aae1127b75)
+same id   fab002e7fd  claude/at-m34-resolicit (3 commits on aae1127b75)
+same id   62211c9c47  claude/at-m35-reasshdr (3 commits on aae1127b75)
+same id   5d5b639750  claude/at-m36-rtobackoff (1 commits on aae1127b75)
+same id   507604755d  claude/at-p01-tcp-header (1 commits on aae1127b75)
+same id   426d3f772e  claude/at-t11-tcpinfo-acks (34 commits on aae1127b75)
+same id   afc8befd23  claude/at-t12-sockwait (1 commits on aae1127b75)
+same id   413969f00d  review/arostcp-iovec (1 commits on aae1127b75)
+same id   3ff967d8e6  review/arostcp-tcp-keys (2 commits on d62cf1f624)
+same id   2cce68b2ca  review/cunit-net-skip (1 commits on aae1127b75)
+same id   0468d43a6d  claude/hosted-smp-m4 (66 commits on 4bdb4827f9)
+same id   17437be325  loose/17437be325 (2 commits on aae1127b75)
+same id   1fd6bc3e1e  loose/1fd6bc3e1e (1 commits on aae1127b75)
+same id   53087c9b30  loose/53087c9b30 (22 commits on aae1127b75)
+same id   8f72665697  loose/8f72665697 (1 commits on aae1127b75)
+same id   93db48408b  loose/93db48408b (3 commits on aae1127b75)
+same id   b3703bcdd2  loose/b3703bcdd2 (1 commits on aae1127b75)
+same id   d42eeaebdc  loose/d42eeaebdc (1 commits on aae1127b75)
+same id   d467a046e0  loose/d467a046e0 (1 commits on aae1127b75)
+same id   e4bf992e3e  loose/e4bf992e3e (2 commits on aae1127b75)
+same id   2be6b4b92d  proto/random-age (1 commits on d62cf1f624)
+same id   0c81ae5307  proto/random-nopool (1 commits on d62cf1f624)
+same id   22acc5b4ea  proto/tcp-keys (1 commits on d62cf1f624)
+same id   06810f25bf  review/arostcp-tcp-keys-per-use (1 commits on d62cf1f624)
+same id   52628fb009  m2-check (14 commits on 084dfe6634)
+same id   52e73e51d3  netmidi-check (10 commits on 084dfe6634)
+same id   f045e5b97a  netmidi-service (5 commits on 084dfe6634)
+same id   5c64116bda  netmidi-service-advertised (9 commits on 084dfe6634)
+same id   52e73e51d3  netmidi-service-browse (10 commits on 084dfe6634)
+same id   3a0b9f869c  netmidi-service-midi2 (8 commits on 084dfe6634)
+same id   d01d4ed2e5  netmidi-sessions (4 commits on 084dfe6634)
+same id   8030cc0815  netmidi-status (6 commits on 084dfe6634)
+same id   4396393682  review/netmidid-crt-random (1 commits on d62cf1f624)
+same id   1807220e78  archive/dnssd2-wip-20261130 (4 commits on b6dcaeeaa2)
+same id   3d93c86f5b  archive/dnssd2-pr2447 (5 commits on 746c36819d)
+same id   2d9e02b338  archive/mdns-tools-v2 (6 commits on 00938e8259)
+same id   11fab5638f  review/netmidid-find (2 commits on ac8f8469ba)
+65 of 65 branches the same, 185 commits made from patches
+leftovers custody/midihub: 30 ends, all listed, every object there
+leftovers custody/other-aros: 203 ends, all listed, every object there
+leftovers history/arostcp: 19 ends, all listed, every object there
+leftovers history/mdns: 3 ends, all listed, every object there
+
+# git am of the 37 patches of claude/arostcp-integration-5 on aae1127b75: tree
+7b5b99c08fcc409c8a24787e14dcf220f0d636c5 (as in branches.tsv)
+
+$ tools/preserve/selftest.sh
+ok    nothing kept yet: may not end
+ok    export
+ok    rebuilt in a clone that has the upstream alone
+ok    all in the sum
+ok    may end
+ok    a branch not kept
+ok    a correction that is not in the sum
+ok    the same, said
+ok    said to be out, and is in
+ok    a commit no branch has
+ok    a commit, a file, a change
+ok    put away
+ok    then nothing is left
+ok    a superseded commit does not count
+ok    leftovers come back
+ok    with what they had
+ok    may end
+ok    a patch with one byte changed
+ok    and the change is not published
+all as it should be

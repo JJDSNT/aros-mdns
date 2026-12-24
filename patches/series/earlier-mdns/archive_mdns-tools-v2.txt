@@ -1,7 +1,0 @@
-# archive/mdns-tools-v2, on upstream 00938e8259f2a41bc9df411c69a6239c5a977cf6
-8715e6a67aba-bonami-add-dual-stack-discovery-events.patch
-bb650b3859a8-docs-describe-dual-stack-bonami-discovery.patch
-68eb2f9c9282-mdns-tools-add-dual-stack-formatting-helpers.patch
-728470438a09-dnssd-consume-dual-stack-discovery-events.patch
-995c7e24433a-mdns-tools-discover-ipv6-services.patch
-2d9e02b33858-docs-describe-dual-stack-dns-sd-tools.patch

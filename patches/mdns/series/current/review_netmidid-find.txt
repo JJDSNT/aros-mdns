@@ -1,0 +1,3 @@
+# review/netmidid-find, on upstream ac8f8469ba0c2a46f152dbffe4469bc22430d8a3
+mdns/commits/5c78b63e2b0f-dnssd-library-2-dnssd-finda-and-the-text-and-txt-h.patch
+custody/midihub/commits/11fab5638fab-netmidid-its-peers-are-dnssd-finda-s.patch

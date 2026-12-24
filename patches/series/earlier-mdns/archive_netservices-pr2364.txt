@@ -1,3 +1,0 @@
-# archive/netservices-pr2364, on upstream 746c36819d383a3b7d9bebf3df7ddaf7c051d85c
-53ad8e193ad9-mdns-tools-in-the-user-s-language-one-catalog-for.patch
-4173fca3e928-netservices-a-commodity-to-find-reach-and-share-se.patch

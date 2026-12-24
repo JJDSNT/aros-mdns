@@ -1,0 +1,31 @@
+#end	date	lines nothing else has	commits not upstream	name it had	subject
+42f40598fc31f856944f141c38d778782f258442	2026-10-13	-	5		network: netmidid, MIDI over the network as a service of the stack
+6c1bd585a97ce24067f574ff05564b426928ec67	2026-10-13	-	1		network: the Universal MIDI Packet and Network MIDI 2.0 as a link library
+a6b3d127edb788492e54ee73ee24f9003fc8b988	2026-10-13	-	1		network: RTP-MIDI as a link library
+cd0c47be2df8e5d9516583ea27e55bdab35c10f2	2026-10-13	-	8		netmidid: Network MIDI 2.0 sessions
+f5000572305c9ffb0d3ed18e84ea329596b98a17	2026-10-13	-	4		network: netmidid, MIDI over the network as a service of the stack
+1d7de169fc45f4630474e1dc63b7c49ab6f17176	2026-10-18	-	1		netmidi2: validate identity outputs and invitation acceptance
+0905adf91db85a2bd528caf8d166da894d1db2a3	2026-10-18	-	3		rtpmidi: keep the link library under its netmidid consumer
+31d1ffdde5d4af3aa4139ac071d407afb6961645	2026-10-18	-	2		rtpmidi: handle stale timeout samples and clarify AppleMIDI tick units
+e89557bcc24b660ffe0895296322f1d7d7e928ad	2026-10-18	-	2		netmidi2: keep the link library under its netmidid consumer
+6b128923fb4bc9c048b6d8ddad43e0554475148c	2026-10-22	-	1		netmidid: finish service error and drop reporting
+357ee1614664be2adb438ab06848bead50dba44b	2026-10-22	-	1		netmidi: separate AppleMIDI control from the RTP-MIDI payload
+8939c846558474b9ca6371a9807b0cda26078b30	2026-10-22	-	3		netmidid: expire silent AppleMIDI peers, and log stderr
+8a4454d6bd48d91b6594125f95f4c4bddf1b390d	2026-10-22	-	1		netmidid: connect Network MIDI 2.0 sessions to CAMD ports
+5666327816e9565a3ca8ae7d552fd74cc2339b3e	2026-10-22	-	2		netmidid: advertise AppleMIDI sessions through system mDNS
+72ad462dc1b1cffe6ee0c242410a095d50468303	2026-10-22	-	1		netmidid: add NetMIDIStatus to inspect session and port counters
+3e541621863bcbf3f3a2b7d3368b571fff85d108	2026-10-22	-	1		netmidid: address the #1693 review of the MIDI 2.0 transport
+1ff702b743b7fffb714ef63dd55a7c5c7dbd10e3	2026-10-24	-	1		netmidid: find peers and Hosts by name, and advertise the MIDI 2.0 Host
+aa440ac578fba803695903a7fdf8587043a1cb94	2026-11-14	-	30		netmidid: discovery on dnssd.library, event-driven, every address
+8e366a2c9a6b3502de5e90d367ebfd3f9f2e920c	2026-11-14	-	49		fixup! netmidid: discovery on dnssd.library, event-driven, every address
+ffcf4054d2cab4716d7e73a034110d9358bafd3a	2026-11-14	-	30		# This is a combination of 2 commits. # This is the 1st commit message:
+63345112f77c85c235f3bbba60583796ac5475cf	2026-11-14	-	30		netmidid: discovery on dnssd.library, event-driven, every address
+5761fd9a9b3aec51492abd3beb010244bac2a8e0	2026-11-14	-	35		fixup! netmidid: discovery on dnssd.library, event-driven, every address
+8771930feb3be2043a20a386293dc643f7ca1eb4	2026-11-21	-	2	refs/archive-local/stash-2026-12-22-0, archive/netmidid-discovery-stash0, origin/archive/netmidid-discovery-stash0, refs/stash, stash: WIP on review/netmidid-peers: bba0a53b45 azure: key the toolchain cache on the agent's OS and build path	WIP on review/netmidid-peers: bba0a53b45 azure: key the toolchain cache on the agent's OS and build path
+8a9b5ba35ae305bc40a72306697f47d34fb859e6	2026-11-30	-	7		fixup! netmidid: its peers are DNSSD_FindA()'s
+1b5af44e799da6e5de00e28cd63720464893eb1a	2026-12-01	-	1		netmidid: its identifiers from the C runtime
+673b27b6d903e7382e9de549b1e6929dfd5c1515	2026-12-01	-	1		netmidid: its identifiers from the C runtime
+93f5e16a942766bde86a32ef3807109e2c57607b	2026-12-01	-	1		netmidid: its identifiers from the C runtime
+86f1faa58efd9cb184057778fc62d2117c38aad2	2026-12-13	-	2		netmidid: its peers are DNSSD_FindA()'s
+c3ee49799ad39e01cde384720072f54c48752832	2026-12-13	-	2		netmidid: its peers are DNSSD_FindA()'s
+34500756e1a199e8c34c883c67ee3839d3ad07ed	2026-12-13	-	2		netmidid: its peers are DNSSD_FindA()'s

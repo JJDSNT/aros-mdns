@@ -1,0 +1,48 @@
+# What tools/preserve/ has to know of this project. The tools know nothing of it themselves.
+upstream = "upstream/master"
+# The files that are this project's concern. A commit is placed by those of its files alone; the parts are tried in this order.
+scope = '^(workbench/network/|developer/debug/test/net)'
+default = "custody/other-aros"
+# Groups of refs.txt that are no work in hand: what only they have goes to history/PART, so that PART has the active work alone.
+history = ["evidence", "prototypes", "earlier"]
+
+[[part]]                # MIDI over the network: a client of mDNS, aros-midihub's
+dir = "custody/midihub"
+files = 'midi'
+share = 1.0
+custody = true          # not this project's: kept only until its own repository has it
+[[part]]
+dir = "mdns"
+files = '(?i)mdns|dnssd|bonami'
+share = 0.5
+[[part]]
+dir = "arostcp"
+files = '.'
+[[part]]                # what the evidence was built on. Its home is aros-hostedSMP
+dir = "external/hosted-smp"
+whole = true            # a branch of it stays whole, whatever its commits change
+[[part]]
+dir = "custody/other-aros"
+custody = true
+
+[leftovers]
+paths = ["workbench/network", "developer/debug/test"]     # where a line may be, for a version to count as superseded
+few = 10                        # lines of its own it takes for an old version to be kept without being looked at
+since = "2026-08-01"             # the upstream's history from here on: before our first contribution
+blobs = 'mdns|dnssd|dns-sd|bonami|arostcp|bsdsocket|sana2|in6_|mbuf|netmidi'     # content that makes a file no commit has ours
+untracked = '\.(c|h|cpp|py|sh|patch|diff|src|conf|cd|sfd|md|asm|s|S)$'          # files git was never told of that count
+ignore = '^(toolchain|build|bin)|/include/(llvm|clang)'
+
+[integration]
+groups = ["arostcp/current", "mdns/current"]
+sums = 'claude/arostcp-integration(?:-(\d+))?'
+ignore = 'mmakefile\.src$'
+share = 90
+
+[collect]
+into = "../recovered"           # with select.txt there
+name = '(?i)mdns|dnssd|dns-sd|bonami|arostcp|bsdsocket|getifaddrs'
+word = '(?i)mdns|dns-sd|dnssd|bonami|arostcp|bsdsocket'
+branches = '^(archive|design|g0|recovery|review)/'          # besides the main one; the others are older states of it
+few = 8                         # with fewer mentions than this it is not even listed
+

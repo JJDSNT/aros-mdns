@@ -1,0 +1,11 @@
+# netmidi-service-browse, on upstream 084dfe66344b67591d34b7adb318d0fc203ddce7
+history/custody/midihub/commits/50c62ad63417-camd-look-for-a-driver-s-mididevicedata-at-aligned.patch
+history/custody/midihub/commits/3770f8838950-midi-camd-drivers-for-midi-over-the-network.patch
+history/custody/midihub/commits/e794cbcc14f8-network-rtp-midi-as-a-link-library.patch
+history/custody/midihub/commits/d01d4ed2e5f7-network-applemidi-sessions-in-the-rtpmidi-library.patch
+history/custody/midihub/commits/f045e5b97a1e-network-netmidid-midi-over-the-network-as-a-servic.patch
+history/custody/midihub/commits/8030cc081571-network-netmidistatus-what-the-network-midi-servic.patch
+history/custody/midihub/commits/5816b00efd87-network-the-universal-midi-packet-and-network-midi.patch
+history/custody/midihub/commits/3a0b9f869cdd-netmidid-network-midi-2-0-sessions.patch
+history/custody/midihub/commits/5c64116bdab1-netmidid-advertised-through-the-system-s-mdns-serv.patch
+history/custody/midihub/commits/52e73e51d36a-netmidid-peers-and-hosts-wanted-by-name.patch

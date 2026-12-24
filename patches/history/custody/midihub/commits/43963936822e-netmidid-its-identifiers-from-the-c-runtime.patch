@@ -1,0 +1,179 @@
+From 43963936822ef595a2b988ba6b4d4f9bfdc74796 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 1 Dec 2026 08:37:51 -0300
+Subject: netmidid: its identifiers from the C runtime
+
+entropy.resource is the C runtime's, programs have arc4random(). An SSRC, a
+token, a first sequence number, a product's ID: identifiers, no keys, for which
+best effort is what the resource gave too. Where there is none, the C runtime
+has its own fallback in the place of the rand() here.
+---
+ workbench/network/netmidid/main.c                | 15 ---------------
+ workbench/network/netmidid/netmidid.h            |  2 --
+ workbench/network/netmidid/network.c             | 13 -------------
+ workbench/network/netmidid/network.h             |  3 ---
+ workbench/network/netmidid/transport_applemidi.c | 10 ++++------
+ workbench/network/netmidid/transport_midi2.c     |  8 ++++----
+ 6 files changed, 8 insertions(+), 43 deletions(-)
+
+diff --git a/workbench/network/netmidid/main.c b/workbench/network/netmidid/main.c
+index a2a6899b48b179f16e20370407d961078e3be4d7..17f7d0d3e75d30d37182725f3ed4e1d0ba0dcf28 100644
+--- a/workbench/network/netmidid/main.c
++++ b/workbench/network/netmidid/main.c
+@@ -43,21 +43,6 @@ uint64_t netmidid_elapsed(uint64_t now, uint64_t then)
+     return now >= then ? now - then : 0;
+ }
+ 
+-uint32_t netmidid_random(uint64_t now)
+-{
+-    uint32_t value;
+-    if (netmidi_network_random(&value, sizeof(value)) != 0) {
+-        static int told;
+-        if (!told) {
+-            puts(TAG "no random source; identifiers are weak");
+-            srand((unsigned int)(now ^ (now >> 32)));
+-            told = 1;
+-        }
+-        value = ((uint32_t)rand() << 16) ^ (uint32_t)rand();
+-    }
+-    return value;
+-}
+-
+ int netmidid_ipv4(const char *text, uint32_t *address)
+ {
+     struct in_addr bytes;
+diff --git a/workbench/network/netmidid/netmidid.h b/workbench/network/netmidid/netmidid.h
+index f8d51ce9b3b5e9670d635a4b87237d949e6b1074..21d360d10937dcd431b4ebb141fe3dfffd903f59 100644
+--- a/workbench/network/netmidid/netmidid.h
++++ b/workbench/network/netmidid/netmidid.h
+@@ -115,8 +115,6 @@ extern const struct netmidid_transport netmidid_midi2;
+ 
+ uint64_t netmidid_now(void);
+ uint64_t netmidid_elapsed(uint64_t now, uint64_t then);
+-/* A value nobody can guess, for an SSRC or a token. */
+-uint32_t netmidid_random(uint64_t now);
+ /* An IPv4 address in its dotted form, to host order: 0, or -1. */
+ int netmidid_ipv4(const char *text, uint32_t *address);
+ 
+diff --git a/workbench/network/netmidid/network.c b/workbench/network/netmidid/network.c
+index 81b0b1c5ab1199d5c799cee722af7306c235fe10..ea0ddde5b8215763f54060a0830cd7f4a3acfec1 100644
+--- a/workbench/network/netmidid/network.c
++++ b/workbench/network/netmidid/network.c
+@@ -13,21 +13,8 @@
+ #include <exec/libraries.h>
+ #include <exec/tasks.h>
+ #include <proto/bsdsocket.h>
+-#include <proto/entropy.h>
+ #include <proto/exec.h>
+-#include <resources/entropy.h>
+ struct Library *SocketBase;
+-struct Library *EntropyBase;
+-
+-int netmidi_network_random(void *buffer, size_t length)
+-{
+-    /* the base the call's inline uses; resources are not closed */
+-    if (!EntropyBase)
+-        EntropyBase = OpenResource((CONST_STRPTR)ENTROPYNAME);
+-    if (!EntropyBase || !buffer)
+-        return -1;
+-    return GetEntropy(buffer, (ULONG)length) == (LONG)length ? 0 : -1;
+-}
+ 
+ void netmidi_network_close_socket(int fd)
+ {
+diff --git a/workbench/network/netmidid/network.h b/workbench/network/netmidid/network.h
+index d1ebf18b235a977b402bd72c5a1affca8c810893..f7351282ae634dea66f05f39aa8ddadd7b066459 100644
+--- a/workbench/network/netmidid/network.h
++++ b/workbench/network/netmidid/network.h
+@@ -48,9 +48,6 @@ int netmidi_network_receive(const struct netmidi_network_runtime *runtime,
+                             int number, void *bytes, size_t capacity,
+                             struct sockaddr_in *source,
+                             socklen_t *source_length);
+-/* Fills the buffer from the system's random source: entropy.resource on
+- * AROS. Returns -1 when there is none or it gave less than was asked. */
+-int netmidi_network_random(void *buffer, size_t length);
+ /* Waits up to timeout_us for a datagram on any socket, or, on AROS, for
+  * one of the signals of wake_signals (a mask) or Ctrl-C. */
+ int netmidi_network_wait(const struct netmidi_network_runtime *runtime,
+diff --git a/workbench/network/netmidid/transport_applemidi.c b/workbench/network/netmidid/transport_applemidi.c
+index dca9b86b0e7bd7ef72b6a6f281a68219764337e9..93e8ad586a21e46784bbd092d7af19dae0d09c3e 100644
+--- a/workbench/network/netmidid/transport_applemidi.c
++++ b/workbench/network/netmidid/transport_applemidi.c
+@@ -185,7 +185,7 @@ static void stream_begin(struct applemidi_runtime *rt, int index,
+     stream->initiating = initiating;
+     stream->last_invite = now;
+     stream->last_activity = now;
+-    stream->sequence = (uint16_t)netmidid_random(now);
++    stream->sequence = (uint16_t)arc4random();
+     applemidi_clock_init(&stream->clock, initiating, now);
+     rtpmidi_sysex_reset(&stream->sysex);
+     netmidi_queue_reset(&stream->queue);
+@@ -230,7 +230,7 @@ static int invite_configured(struct applemidi_runtime *rt, uint64_t now)
+     struct applemidi_packet invite;
+     int index = applemidi_peers_invite(&rt->peers, rt->configured_address,
+                                        rt->configured_port,
+-                                       netmidid_random(now),
++                                       arc4random(),
+                                        (uint32_t)now, &invite);
+     if (index < 0)
+         return -1;
+@@ -549,7 +549,7 @@ static void receive_packet(struct applemidi_runtime *rt, int data_port)
+     }
+     if (rt->peers.ssrc_collisions != collisions) {
+         puts(TAG "peer has our SSRC");
+-        if (applemidi_peers_renew(&rt->peers, netmidid_random(now)) == 0) {
++        if (applemidi_peers_renew(&rt->peers, arc4random()) == 0) {
+             puts(TAG "taking another SSRC");
+             if (rt->configured)
+                 invite_configured(rt, now);
+@@ -1031,7 +1031,6 @@ static int applemidi_open(struct netmidid *d, void *self)
+ {
+     struct applemidi_runtime *rt = self;
+     const struct netmidi_applemidi_config *config = &d->config.applemidi;
+-    uint64_t now;
+     int index;
+ 
+     /* the core gave it zeroed */
+@@ -1061,8 +1060,7 @@ static int applemidi_open(struct netmidid *d, void *self)
+                                config->port_name[index]) != 0)
+             printf(TAG "applemidi port %d cannot be kept for \"%s\"\n",
+                    index, config->port_name[index]);
+-    now = netmidid_now();
+-    if (applemidi_peers_init(&rt->peers, netmidid_random(now),
++    if (applemidi_peers_init(&rt->peers, arc4random(),
+                         (const uint8_t *)d->session_name,
+                         netmidi_text_length(d->session_name,
+                             sizeof(d->session_name) - 1)) != 0)
+diff --git a/workbench/network/netmidid/transport_midi2.c b/workbench/network/netmidid/transport_midi2.c
+index 3029a21019d516b154ccfb7e1a595c6f1b20e639..21c06f51f79e79bd1d1ebced7690467c55a6c439 100644
+--- a/workbench/network/netmidid/transport_midi2.c
++++ b/workbench/network/netmidid/transport_midi2.c
+@@ -488,7 +488,7 @@ static void midi2_discovered(struct netmidid *d, void *self,
+    between machines and stay the same on one. It is made once, of random
+    bits, and kept in a file; the Linux build, which the tests run, has the
+    one name always. */
+-static void product_instance_id(char *id, uint64_t now)
++static void product_instance_id(char *id)
+ {
+     static const char *const path[2] = {"ENVARC:NetMIDI.id", "ENV:NetMIDI.id"};
+     int which;
+@@ -513,8 +513,8 @@ static void product_instance_id(char *id, uint64_t now)
+             return;
+     }
+     snprintf(id, PRODUCT_ID_MAX + 1, "AROS-%08lx%08lx",
+-             (unsigned long)netmidid_random(now),
+-             (unsigned long)netmidid_random(now + 1));
++             (unsigned long)arc4random(),
++             (unsigned long)arc4random());
+     for (which = 0; which < 2; ++which) {
+         FILE *file = fopen(path[which], "w");
+ 
+@@ -555,7 +555,7 @@ static int midi2_open(struct netmidid *d, void *self)
+         fputs(TAG "cannot bind the Network MIDI 2.0 port\n", stderr);
+         return -1;
+     }
+-    product_instance_id(rt->product_id, netmidid_now());
++    product_instance_id(rt->product_id);
+     netmidi2_table_init(&rt->midi2, d->session_name, rt->product_id,
+                         midi2_sink, rt);
+     /* a peer may send its timestamps: they are used */

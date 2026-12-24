@@ -1,5 +1,7 @@
 # Initial consolidation pass — source inventory
 
+> **Done, 2026-12-24**, for aros-midihub and aros-matter: [recovered](../recovered/README.md). Kept as the plan it was.
+
 Owner direction: before returning to Matter Express, perform a quick, bounded recovery pass, starting with MIDIHub and then Matter. Consolidate readily available mDNS/DNS-SD and AROSTCP material in their separate workstreams here. This is a head start, not a requirement to finish the entire historical audit. Continue incremental recovery across all repositories during later work.
 
 ## 1. MIDIHub — original implementation and history

@@ -1,0 +1,20 @@
+#end	date	lines nothing else has	commits not upstream	name it had	subject
+eae191607637514872a0fd47aff5d9da6ef4d1a2	2026-10-31	52	4		fixup! AROSTCP: draw the stack's random values from entropy.resource
+7ee57c9b7125104a9e291885417cc12fe0a6f9a7	2026-11-02	37	20		fixup! AROSTCP: a router whose Neighbor Advertisement clears the Router flag is no longer one (RFC 4861 section 7.2.5)
+b0050cb29c350474034e5f803272fd41fec42750	2026-11-07	32	6	refs/archive-local/stash-2026-12-22-2, stash: On review/arostcp-rtt-ms: hystart-wip	On review/arostcp-rtt-ms: hystart-wip
+f17197089f1ecaa13db72a47050c55d1e88e31ae	2026-11-03	25	5		AROSTCP: SipHash for the ISNs, SYN cookies and timestamp offsets
+5a1c259ff5616cd4d2c1cdaea93a8f8348f5f386	2026-11-11	22	7		tmp
+36fdc0ae6a59b8f825f8caed373e968318a62dc4	2026-11-10	21	3		tmp
+42396b648e69f21b17e35dceef5a63f175ce78ea	2026-11-01	18	13		fixup! AROSTCP: choose the default router by reachability (RFC 4861 section 6.3.6, RFC 4191 sections 3.2 and 3.5)
+2b55510ed5cdd5d300bbecd6a55a395a4301fc6f	2026-11-09	18	12		fixup! AROSTCP: socket buffers grow as a connection needs
+c11fa0d45bc47039af6b83f7b0a55ccf38a8778a	2026-11-11	14	1		AROSTCP: IPv6 neighbour cache per (interface, address)
+b872f5bb279022ed7b84b5cb013ef955b3133bb2	2026-11-01	13	12		fixup! AROSTCP: keepalive per connection (TCP_KEEPIDLE, TCP_KEEPINTVL, TCP_KEEPCNT, TCP_KEEPINIT)
+e37ce54ae27de78dcece501c9bb308c3f2e88472	2026-11-03	13	6		fixup! AROSTCP: the SACK blocks a receiver sends (RFC 2018 section 4)
+d24d52a69f413df613d9ccf2bbe5c8dc67550b9c	2026-11-07	12	6		AROSTCP: the initial window for every destination
+14b5cf23929f23e99b9350b85d9da01c00fd01a1	2026-11-09	12	18		WIP on review/arostcp-ipv6-fixes: 56f9e61302 AROSTCP: IPV6_CHECKSUM on raw IPv6 sockets
+d7809ef49d9a2d701f03b3a79f50a110d39906b6	2026-11-03	11	5		fixup! AROSTCP: PRR on by default; sysctl net.inet.tcp.prr
+c0926de15f9684498962e35762ba165d8ac20919	2026-11-09	11	12		WIP AROSTCP: tail loss probe
+e31820860e1d3d188e631dee0bec1e39cbafa575	2026-11-09	11	3		fixup! AROSTCP: IP_RECVIF and IP_SENDSRCADDR on UDP over IPv4
+f43dab7d8efbe7f9a3f4a193bd71e124116a5fc2	2026-11-10	11	7		# This is a combination of 3 commits. # This is the 1st commit message:
+0f0cf0bb189ed163a39fbe4cc1e018a995e3bc15	2026-11-30	10	4	refs/archive-local/tmp-m2	M2
+ad1ec191b5003b92cb326b08ecfd3caad8c9c5ad	2026-12-24	-	1		preserve: 15 files git was given and no commit has; each is named by its blob

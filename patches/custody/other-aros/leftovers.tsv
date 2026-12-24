@@ -1,0 +1,204 @@
+#end	date	lines nothing else has	commits not upstream	name it had	subject
+9291a7c4ce0e2910ca352d67b4361db0a90eee6e	2026-07-28	-	20	feature/aarch64-vc4-gallium, origin/feature/aarch64-vc4-gallium	Emit minimal private VC4 render lists
+a63aaba6cbcd18c15eef99a25d09abee1c873707	2026-08-01	-	41	feature/m68k-emu68-pre-expansion	m68k-emu68: unblock the distribution build
+62bddb6473439073d9eaeb097e2bcd3ba3633cb4	2026-08-03	-	6	series-wip, origin/series-wip	DEBUG: turn on tracing in dos, lddemon and Shell
+93028f1a59613b43a11a077e5bf644a922cb4617	2026-08-04	-	66	feature/m68k-emu68-baremetal, origin/feature/m68k-emu68-baremetal	m68k-emu68: record that host CPU usage cannot triage the hang
+51bb5ff9ffe48494bcaa27f01d34e68ee3588c6c	2026-08-25	-	53	bellatrix/series-old, origin/archive/bellatrix-series-old	0067-mesa-fix-aligned-free-inner-patch-marker.patch
+29f4e54eb8535d1de1232c9ec1ea968ede631619	2026-08-25	-	53	bellatrix/series-new, origin/archive/bellatrix-series-new	0067-mesa-fix-aligned-free-inner-patch-marker.patch
+cac42b61ad623ae7210c55d1c6ca21f84c8fa7f4	2026-09-01	-	6		2708: build the onboard Bluetooth transport
+e1f32564e23670182a1908d33851c466d0380363	2026-09-01	-	6		2708: build the onboard Bluetooth transport
+2cdbb65199ad9bf0007b3dcd729f072de52f9043	2026-10-05	-	1		llvmpipe: link the target-side LLVM archives by path
+0d3d94c854aea529edbfd413f834f41802600360	2026-10-05	-	4	camd-64bit-fixes	debugdriver: store a port's user data at its own index
+3e5fd1c9fa48790ddb3971342ba6e6620c6d0f64	2026-10-05	-	7		bluetooth: add btmidi.class, BLE MIDI over CAMD
+a6ebd515a50f0cb93a659e92d498b6e6bc48e84d	2026-10-05	-	11	camd-robustness	camd: version 42, cluster attributes, a clock, and cluster watches
+51ee426e86936b90d3d364ae6e0ebc99f2b5e07f	2026-10-06	-	2	refs/archive-local/stash-2026-12-22-4, refs/archive-local/stash4-ble-presync, stash: On midihub/upstream-2026-10-01: codex-pre-ble-review-sync-2026-10-06	On midihub/upstream-2026-10-01: codex-pre-ble-review-sync-2026-10-06
+ce68516fcda76e67d322e55cba80931c0f0b495e	2026-10-06	-	1		bluetooth: complete reviewed LE MIDI support
+9ecf300c9f8cbe9533831637f1efed4f5b7da362	2026-10-06	-	1		bluetooth: add corrected BLE MIDI support
+05f379df3757ccd66860fecb512dc48c6da8e3d8	2026-10-07	-	1	origin/bluetooth-le-stack-v2	bluetooth: add remaining LE peripheral and GATT support
+bed7baa16cf56ae673b79cc5c7b36fcb666b094d	2026-10-07	-	2		bluetooth: add BLE MIDI class
+6b247cd3c36be0f1c3452569941d6f6843c08b7f	2026-10-07	-	3		raspi-aarch64: add Pi 400/CM4 Bluetooth firmware and license
+c41830f3a39f34d67e6611af2709ab710ef0c656	2026-10-12	-	1		camd: look for a driver's MidiDeviceData at aligned addresses
+84ae568140215617daf457d098a885b4f5c8d79c	2026-10-12	-	1		camd: look for a driver's MidiDeviceData at aligned addresses
+658d7413037f07d44fd81e022644bfb090483a90	2026-10-12	-	4	origin/btmidi-class-v2	btmidi.class: version the adapter, take a BLE MIDI packet whole or not at all
+4c2c7f778a1522695a23ef9a64d1903040779b7a	2026-10-12	-	6	btmidi-class-v3	btmidi.class: F9 and FD, undefined in MIDI 1.0, are left out of the stream
+2710bd6e56c831cc452117755c4bcac4a54f9b6a	2026-10-13	-	1	netmidi-drivers	midi: CAMD drivers for MIDI over the network
+d64eaf76a534c9126d3a8769e326fba0f347c8e1	2026-10-17	-	1		camd: return success after expunge cleanup
+2a902bcbb19de0bc99432e9e4dd9584f6433d064	2026-10-18	-	2		camd: add network MIDI drivers in separate subsystem directories
+0cd7d1a67b38c06700649abfc8ff7eca9aaaaae4	2026-10-19	-	1		debugdriver: store port 0's user data in UserData[0]
+0f570d1300b49e09ad34edbb2ff8a5c864a08321	2026-10-19	-	2		btmidi.class: F9 and FD, undefined in MIDI 1.0, are left out of the stream
+b94f047409202a425d8ca2732a0d0d4399ad98b9	2026-10-19	-	1		camd: keep a driver port open while a receiver is linked to it
+b1d5f2dc1f13a8af729506a784825a9907c5021f	2026-10-19	-	4		camdusbmidi: build for m68k too, with the driver compiled for each target
+0bbf7648bfd78a1b45e4bb2756bfd036efc64d06	2026-10-19	-	4		camd: load drivers added to DEVS:Midi without being asked
+612eee77cb4fa4bc2c281c1087b30efa078887fc	2026-10-19	-	2		netinfo: wait for the worker task to be gone before expunging
+5ddfa98c336f2c47db402915d79b5579fb94bf42	2026-10-19	-	1		camd: report oversized SysEx and honour MIDI_ErrFilter
+6515ae8b9a5a90d04b16cedfc656b32ec45d85b6	2026-10-20	-	5		camd: retry incomplete drivers and document participant notification
+f8054ae7f1c0db6dd892855f856c3aabb30181ad	2026-10-20	-	2		camd: recover SysEx discard state and ignore ineligible receivers
+a605a02d66904cc978ffab4342567e35479f6957	2026-10-20	-	5		camdusbmidi: resume bounded transmit batches after USB consumption
+a8684ee0f08bd9b294b5a35342cafdcaa2c2f1a7	2026-10-20	-	4		netinfo: prevent expunge while an opener waits for worker exit
+835f15562097405d20f1b6a1af37e99288275051	2026-10-20	-	1		camd: skip icon and debug files when rescanning drivers
+a7fe624994e6ca914f99e3ed83e983776980c58e	2026-10-22	-	4		btmidi.class: version 45.2
+4d6c27b7c02e77031dcbb9677dadd8184b1f69e6	2026-10-24	-	1		btmidi.class: report MIDI port exhaustion
+3f5857aa06486a7605967144e63a847e3b604d1a	2026-10-25	-	24	upstream-pr-1859	m68kemu.library: OpenFont/OpenDiskFont, MEMF_CLEAR, GetScreenData
+8f220e83bdc05bb927e43d486fd1adb19d746add	2026-10-25	-	1		pthread: fix m68k test-and-set return value
+cc40ebad9d56a45daac2dc2d10986051486d220e	2026-10-25	-	1		exec: preserve mungwall block alignment when freeing
+d05c6c7032081705cfab9d0c26134c2251b526a1	2026-10-26	-	21	feature/m68kemu-rigel, origin/feature/m68kemu-rigel	docs: recommend the chipset as shared truth, split by kind of call
+7f88690ffab15e8503f524ba14239d1c0c11c81c	2026-10-26	-	1	origin/usergroup-credential-headers	usergroup: drop the function headers the autodoc duplicated
+8abd264af83317066f46c8907ece5cdf0633d6a6	2026-10-26	-	2		mesa: hash CSO keys that are not a whole number of words
+2fe3bb708847f62d70a693a6a2e8eb16c729221e	2026-10-26	-	58	origin/archive/bellatrix-m2a-series	0105-console-handler-omit-the-frame-pointer-on-m68k
+feb88d0d2a5355380cb9c044422077ad4f2e405f	2026-10-27	-	1		camd: wrap the realtime output ring at its own end
+6c01b38b910cca9479440f0a4b141113147937f7	2026-10-29	-	1		camd: wait for every timer reply
+616222a48bd4547dd9f3eb761a25361fc2362130	2026-10-29	-	1		camd: preserve unread driver input on receive overflow
+a8b735f49a0f06ddf39e025fb82ce26f497871ab	2026-10-31	-	2		tmp
+0a12da845d286d21814bf86a78afce6ab785a0d5	2026-11-04	-	28		camd: register drivers already resident in memory
+7d064907db260915680ff23efa894b54ed339759	2026-11-04	-	29		fixup! camd: add the endpoint identity store
+a3c2b3977e80aa1b49361e820933f2820d0cea25	2026-11-04	-	26		camd: expose stored endpoint identities
+a0ca679f449e1ccef23e5cfd5d8276e089f8817a	2026-11-04	-	1	archive/camd42-pr1972, review/camd-v42, origin/archive/camd42-pr1972	camd: add version 42 timing and cluster observation APIs
+aa4428f2b842910be859d6bed6573ebd9e69899d	2026-11-04	-	29		fixup! camd: expose stored endpoint identities
+b8d0473b9d190be6a7718c641f3523090d6cc0e8	2026-11-04	-	28		camd: test the resident driver lifecycle
+4c1510f1d08fad7efb1081b9d005734ef2557c28	2026-11-04	-	28	proposal/camd43-function-block, proposal/camd43-native-ump	camd: test the resident driver lifecycle
+ace6821114fa5f25fbbae8ae0d2c7dcf2dfaf9db	2026-11-04	-	28		camd: test the resident driver lifecycle
+bf63d73303d91dc8b1ea6c0f0e13323b754bc078	2026-11-04	-	3	archive/camd43-old-memory-drivers, review/camd-v43, origin/archive/camd43-old-memory-drivers	camd: add version 43 in-memory driver registration
+78b3b35d18b551d994f189eda40b52d53f644892	2026-11-04	-	29		fixup! camd: expose stored endpoint identities
+8984b2481f35b7c134e3ece1213bb168e65083e3	2026-11-04	-	28		camd: test the resident driver lifecycle
+e82edc928704dcbcc1a231615b38fc0cc1e335ec	2026-11-08	-	31	archive/camd43-pr2101, staging/camd43-series, origin/archive/camd43-pr2101, origin/review/camd-v43	camd: add native UMP driver extension
+4c671f1a465a8fd4d4e0cc2df1d58c3c5b23e8f0	2026-11-09	-	2		tap.device: hold a frame until a read request takes it
+5fbae0b2d73dff6a5f1f2a8f9aaaf6e940f7f701	2026-11-09	-	10		fixup! tap.device: hold a frame until a read request takes it
+af3ba05a506eec3140d97bbc77593a23a0113dde	2026-11-09	-	8		fixup! tap.device: hold a frame until a read request takes it
+8c4448c663c7d6835d70c5db5ff98ea00db1e3be	2026-11-09	-	3		tap.device: hold a frame until a read request takes it
+47bdb36ad3fa9e11be70c9157cb985fdd7cd8a9b	2026-11-09	-	1		timer.device (unix hosted): count the host's monotonic time, not ticks
+07c58489003414c8d4b440cc3ab640e976628643	2026-11-09	-	2		On review/hosted-timer-monotonic: timer-fix
+15ee9fddaeb835958f2ae4c7df60a9ea37b1f14a	2026-11-09	-	2		tap.device: hold a frame until a read request takes it
+26b8f2c69b88eb760c97354fb0b3f148966083b9	2026-11-10	-	1		tap.device: hold a frame until a read request takes it
+3047036b5b83d491eeaab544134c70ed441dd5ee	2026-11-10	-	1		tap.device: hold a frame until a read request takes it
+e9eff32ed29f52695ca77a2e34fbd38f67425ef1	2026-11-10	-	2		fixup! tap.device: hold a frame until a read request takes it
+6c4b84b2439c7c32db0973df7ab5772a3f4be990	2026-11-10	-	1		tap.device: hold a frame until a read request takes it
+a4a5434e9143c5c23a232f1fc8541bd4e8d4c4ed	2026-11-13	-	1		tap.device: report the link (S2_ONEVENT)
+22cd19262c169c583a35318eb3c9ce48fe7781d7	2026-11-13	-	1		tap.device: report the link (S2_ONEVENT)
+28f608842dfe28e6189c39faf5c0001d376e07fe	2026-11-13	-	1		tap.device: report the link (S2_ONEVENT)
+6e64e46c667d875db0b7dab72eedbe17fd37f133	2026-11-13	-	1		tap.device: report the link (S2_ONEVENT)
+94ceb1e49f92fa6bade2405ec9b35c221d371ab0	2026-11-14	-	3		WIP on review/tap-link-events: 0e0171509f tap.device: report the link (S2_ONEVENT)
+09e886005033d472cf0f77310915b275c9a0c273	2026-11-14	-	3		WIP on review/tap-link-events: 0e0171509f tap.device: report the link (S2_ONEVENT)
+cdaf1298907fbad0db49554770cd0194f0b1b187	2026-11-14	-	1		tap.device: report the link (S2_ONEVENT)
+f2d6ba14f8b7087b26e21400fa59d680cb92373b	2026-11-16	-	1	backup/pr2305-orig	timer.device (amiga-m68k): GetUpTime() and GetSysTime() count each second once
+c60bf99bc1503de37029cb49048c272034cf0741	2026-11-20	-	2	refs/audit/2335	posixc: expose pthread worker hook state for fd ownership
+ff487f14ad734dae4321f78eee1638ccba5f83cb	2026-11-20	-	2	backup/pr2332-pre-review	configure: --with-mesagl=no builds nothing from Mesa
+f42c5fe2d2b61234ab4e07688084ac4654bfc5e9	2026-11-29	-	1	backup/b90-v1	intuition: a monitor keeps a reference to the pointer it shows
+d0d4339f3172e9482abaa1cec5ed532f2ce627cd	2026-11-30	-	3	review/entropy-credit, review/entropy-hosted, origin/review/entropy-hosted	entropy.resource: hosted on UNIX, the host's getentropy()
+8ae38dd12a06c0344bc64e331c67a79b31ee340e	2026-11-30	-	7		fixup! entropy.resource: a back-end says what it answers for, RDRAND's by 512 to 1
+78a77c3d4095e0abc3128ebfb27e01a2383f9209	2026-11-30	-	4		entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+b81c06557ed14a0412e65d4b3e5d065b7236408b	2026-11-30	-	5	proto/entropy-d, origin/proto/entropy-d	PROTOTYPE: getentropy() refuses; a source that is not there apart from one that is late
+f29c3c7fb5d94aba499040b4b15c12b375ae1a26	2026-11-30	-	8		fixup! entropy.resource: a back-end says what it answers for, RDRAND's by 512 to 1
+0fc10ae9689b3b16623a8f4301c5670a39b0ec43	2026-11-30	-	6		entropy.resource: the Broadcom RNG's warm-up
+23f17520cb34d76e43b55b1ffca0d5a3b934ddae	2026-11-30	-	2		entropy.resource: credit is for the system's own sources, a seed goes in at once
+628a6a687c63c21bbd0da5e43e5a54534ec76298	2026-11-30	-	7	test/entropy-b2c, origin/test/entropy-b2c	entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+fa29173320aea0da73492025624150cc846bad11	2026-11-30	-	1		wip
+1c2af006c07c735743cc528dc39e85a557c59abe	2026-11-30	-	4		wip2
+e6494562e9d7f79d4b233680a1f646d4551b1c96	2026-11-30	-	6	review/entropy-sources, origin/review/entropy-sources	entropy.resource: the Broadcom RNG's warm-up
+26a393d3e7ed58a0c94dc98092f7c0093e969369	2026-11-30	-	4		entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+1aa57b75bd107b6013cdf8b8e90d5da75923cfeb	2026-11-30	-	6		entropy.resource: the Broadcom RNG's warm-up
+099b725a9051e163e16471cb0da74f3fe256fb89	2026-12-01	-	1		stdc: arc4random()'s fallback goes on from call to call
+92c034b4584dfc1712d65e69ff57be26d9c6a5f3	2026-12-01	-	4	local/entropy-credit4, origin/archive/entropy-2452-as-reviewed	entropy.resource: hosted, the host is not waited for, and asked again
+e03ad701f7ff5c8e40bf4701a05729ae856d7994	2026-12-01	-	2		wip2
+2e6a58b35827da5874915922d90f392ff710b387	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+120986216ddfcda07d183ff6e48b27d663be568a	2026-12-01	-	1	archive/camd43-wip-aros-main, origin/archive/camd43-wip-aros-main	archive: the uncommitted work of aros-main-camd as it was on 2026-12-01
+850fe7c64e3f2d4e46ba2762e283bb231524d9f4	2026-12-01	-	1	review/entropy-bcm-warmup, origin/review/entropy-bcm-warmup	entropy.resource: the Broadcom RNG's warm-up
+d823384b86052d748a864a3c7ec770693736e728	2026-12-01	-	29	archive/camd43-wip-native-ump, origin/archive/camd43-wip-native-ump	archive: the uncommitted work of camd43-ump as it was on 2026-12-01
+b81ddef0be12febde67eeb3fd3a292b5757c2364	2026-12-01	-	6	review/entropy-seeded-crt	entropy.resource 2: GetSeededEntropy(), for the C runtime
+f7c554adc531f24cb9c33fa36177c811d62e5f20	2026-12-01	-	5		entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+92d56b787a415e50639aea576adf75c638fd5cae	2026-12-01	-	29	archive/camd43-wip-function-block, origin/archive/camd43-wip-function-block	archive: the uncommitted work of camd43-fb as it was on 2026-12-01
+d5bf564503dfe9c2221cbb9a56d4b5abcf01e7a2	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+6083e921050ff87ec56dd2cb299487dbb3980906	2026-12-01	-	7	test/entropy-all, origin/test/entropy-all	entropy.resource: the Broadcom RNG's warm-up
+bc4fd95d5213b91fa9bb537063f55b9832b9a967	2026-12-01	-	1		stdc: arc4random()'s fallback goes on from call to call
+ab507b2ab0c707dea7e4596d6fd699765b2e2002	2026-12-01	-	5	local/entropy-credit5, origin/archive/entropy-credit-rdrand	entropy.resource: a back-end says what it answers for, RDRAND's by 512 to 1
+30ae407f05bb0c0659f01953f9987e370c46e7b7	2026-12-01	-	5	review/entropy-seeded, origin/review/entropy-seeded	entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+82aed79bd9d2c52c75a6436e2235f0ef3681fdd9	2026-12-01	-	6		entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+a9ce5393df88ce5a9f1aadb63d7fadce09b12b5a	2026-12-01	-	1	review/stdc-arc4-fallback, origin/review/stdc-arc4-fallback	stdc: arc4random()'s fallback goes on from call to call
+283c88151ff8d84cea1a2cbc2951eec28caf81f9	2026-12-01	-	4		entropy.resource 2: GetSeededEntropy(), and whether it is seeded
+82df76c2bdeb8533264105c1ba1363c27e7d814a	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+6567b8fa195f2578c70d26bd752e22eb63a60e36	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+d58e6f83119a3c03d62282e164c60a61c7812d6c	2026-12-01	-	6	review/entropy-stock, origin/archive/entropy-stock	entropy.resource: a stock for small requests, gone with the seed
+45ba61f78fcc3dad1f1c7843f9a54e2fcdac198c	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+7b142d0162d566cd19663d0892f352487144bc24	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+d37e38756e1da3328e5064f2ebc88e7438e1a47b	2026-12-01	-	1		stdc: arc4random()'s fallback goes on from call to call
+08358454bf87e39ec28771324a32cd3c6701721f	2026-12-01	-	2	review/entropy-mix-hosted, origin/review/entropy-credit	entropy.resource: hosted on UNIX, the host's entropy
+0f7b0c579a2c6066ce6369baea3e01c28e68b7cc	2026-12-01	-	5		wip
+825288a987f9aa03df1ab64f2e18079ac2ac4bb5	2026-12-01	-	6		posixc: getentropy() gives none that could be guessed
+46d9e92fbb79f70d9ca7b4f480956c1c6988e082	2026-12-01	-	5		entropy.resource: a stock for small requests, gone with the seed
+749463f24fb9f0b4a64d65b6dc1d5f931c8ea808	2026-12-01	-	2	review/entropy-rdseed-zero, origin/review/entropy-rdseed-zero	entropy.resource: RDSEED that has nothing just then is not put aside for good
+29536da34290843d1ff4d2b46f96cf3f00b6cdfd	2026-12-01	-	1		stdc: arc4random()'s fallback goes on from call to call
+6449f8a19e6041daeff6d355718bda4ef239b1e3	2026-12-01	-	6	review/entropy-getentropy, origin/review/entropy-getentropy	posixc: getentropy() gives none that could be guessed
+197889f98c9637e0d918ecc057e38afe15a6d629	2026-12-01	-	5		posixc: getentropy() gives none that could be guessed
+6865d6e4582a3e76342103bc1c1a158351d7b7d7	2026-12-01	-	7	review/entropy-crt, origin/archive/entropy-crt-contract	posixc: getentropy() gives none that could be guessed
+2a7d97969fb698b66b6a5b29739f8a43a8a8e8f8	2026-12-09	-	8	ahi-alsa-capture, origin/ahi-alsa-capture	AHI ALSA: advertise qualified capture and duplex capabilities
+6931d316246a5267016f8889496a68a2500efaa1	2026-12-09	-	4		AHI ALSA: scope capture process tags to task creation
+8ed6a6f33437ab4a83d399e006a7ad703449a1b8	2026-12-10	-	1	origin/sdk-toolchain-cache	azure: invalidate toolchains on target SDK header changes
+98b98cb32719a26c93b91864043c3a26bdbdc1a6	2026-12-10	-	3	review-backup-2620	AHI ALSA: support independent full-duplex streaming
+7721e898cdde24a50ef1cb017da691128092b16b	2026-12-11	-	1		AHI ALSA: scale the output volume over the mixer's whole range
+b7080816881f0be657df8bee7ae8e2e802851a8f	2026-12-11	-	1	pr-2665	AHI ALSA: guard the output volume scale
+d85ea359ea453d0bae00eaba5c91bca5521f79a8	2026-12-11	-	1		AHI ALSA: fail initialization when host libc loading fails
+bdd87adca624d6e05965495bae6e8212cb7021c9	2026-12-11	-	1		AHI ALSA: handle mixer initialization failures
+30edafea8189ad57cada2e4438497e00b944cdca	2026-12-11	-	3	ahi-alsa-full-duplex	AHI ALSA: support independent full-duplex streaming
+93de5ef0c3a48bcb9ecb289fe9103b0d4e5abbe7	2026-12-11	-	1		linux-x86_64: preserve XSAVE state across hosted task switches
+e1458696a2875a98ee56545c219cda9ca3d321f6	2026-12-11	-	6		fixup! AHI ALSA: support independent full-duplex streaming
+2cbc528a4cc688cfdc09f2e713da29037af83008	2026-12-11	-	3		AHI ALSA: support independent full-duplex streaming
+e50755a135cfbd2fdc8a6adf67133048c7739777	2026-12-11	-	2		AHI ALSA: add capture to the hosted audio driver
+10ec7065694c338c1db32a17a8361e7f74d3f694	2026-12-11	-	1	review-backup-2659	linux-x86_64: preserve XSAVE state across hosted task switches
+935841c2210a968ce49c5a17e5f4afb55cc74cec	2026-12-12	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+cb3d7a018f78a999c5173c4f8d5d9a9c5b73a774	2026-12-12	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+ccb304c12ae27e4a49c98a4643ead4827a0fe787	2026-12-12	-	1		bluetooth.library: keep the radio's name in the hardware structure
+060e16224d8d2ed01234ec251dcd4630da3bc77b	2026-12-12	-	1		bluetooth.library: a changed BGCA_LocalName reaches the running radios
+0bbe73250468f3f4c9806913a1dd23ebf52ee23b	2026-12-12	-	1		bluetooth.library: a changed BGCA_LocalName reaches the running radios
+c36a08440d4eceb61e6c0450f58d04c35ec430ec	2026-12-12	-	1		bluetooth.library: keep the radio's name in the hardware structure
+781511fe99168eeced751e8e025a4726afff8783	2026-12-12	-	2		bluetooth.library: the local name follows the system's host name
+23d5c8ea7a8da6ee5daef12ca000e23ba327cd2a	2026-12-12	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+fb5a2cade37de0409a7b07f395f0c745f5ae281e	2026-12-12	-	3		WIP on bluetooth-hostname-name: b56acd1215 WIP bluetooth: local name follows the host name
+d3becd0b3eb5c842666dbae8d0f246e26bad2766	2026-12-12	-	2		bluetooth.library: keep the radio's name in the hardware structure
+3a333d54e89f12ba2f0a3477e47677b58a04f562	2026-12-12	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+d42405d1537d583c93761b0ec84ae6342e4bb29f	2026-12-12	-	2	review/bluetooth-hostname-v1	bluetooth.library: the local name follows the system's host name
+79e76bfdb00b26be03ac6f38e0621dfed0bab89f	2026-12-12	-	1		bluetooth.library: keep the radio's name in the hardware structure
+bf5a446d812f38bee7379817de51f458731b26b0	2026-12-12	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+ddd3a3890afbdb63f109fbf5995d2ece77531ed4	2026-12-12	-	4		fixup! bluetooth.library: the local name follows the system's host name
+b10cb67c1022b582294864cecb36531916d377a4	2026-12-13	-	1		bluetooth.library: the configured local name reaches the running radios
+d42a9c26ebab53ceceec73b14f76eec351689a49	2026-12-13	-	3		WIP on review/bluetooth-hostname: d5117ece51 bluetooth.library: a changed BGCA_LocalName reaches the running radios
+6ef9a14c85b4a1613ed664cff5763d9bc33c626a	2026-12-13	-	1		intuition: a monitor keeps a reference to the pointer it shows
+bac46d9b9856ae4e75355e1cf6ab269b6ea9370d	2026-12-13	-	1		bluetooth.library: the configured local name reaches the running radios
+c4dd3a4afc6d0120df14b3d11d8f7e198616557a	2026-12-13	-	2		AHI ALSA: the volume query reports full and silent volume at the ends
+acb9a5b666623184b34b00bfd3c48bbae3e5ae6f	2026-12-13	-	1		exec: preserve mungwall block alignment when freeing
+2869646a0ce5ff91dde6fcfd2f13b6c9882d2044	2026-12-13	-	1		intuition: a monitor keeps a reference to the pointer it shows
+0ccc8173285eb96b6fc9d11e9da543efa5c08938	2026-12-13	-	1		exec: preserve mungwall block alignment when freeing
+509de0b3eb8d289dea9cfe72a510fa1b40aff856	2026-12-15	-	1	codex/hosted-overlay-open, origin/codex/hosted-overlay-open	Defer hosted Linux timer interrupts across writable open
+748913c29bcf701ee4f05645f298f4d0608876b5	2026-12-18	-	31	codex/camd-series-unified, origin/review/camd-v42	camd: add native UMP driver extension
+43e92eb89e5fee2a65e1f4b70a9004e978f07e68	2026-12-18	-	31		camd: add native UMP driver extension
+504d2e9a98b96e331779e061fd2e221a07bed2c0	2026-12-18	-	1	codex/camd-unified, origin/codex/camd-unified	camd: add timing, cluster observation and endpoint APIs
+69f6ba6a76b555701695a5508149d9509f083293	2026-12-18	-	1		camd: add timing, cluster observation and endpoint APIs
+b321fcd7921b029ca17934829405275602bf98f6	2026-12-18	-	2		bluetooth.library: apply stack names only when they change
+1cbfec315ceefd79314c38ed2622e333cf8475b6	2026-12-19	-	1		freetype2: survive a lack of memory in ft_alloc
+8d3f89e322c90ce0e3ed136a477ad25dd4e7d1f2	2026-12-19	-	1	freetype2-alloc-failure, origin/freetype2-alloc-failure	freetype2: survive a lack of memory in ft_alloc
+8442d5443a47dbbd8b198d1e8c7ddcadb62a14db	2026-12-19	-	4	datatypes-errors, origin/datatypes-errors	test: calls of datatypes.library that failed in a wrong way
+09a03512cf6c299f68f8ed1ea610c014c3320725	2026-12-19	-	4		test: calls of datatypes.library that failed in a wrong way
+efd14af700acc5b380ef1e86a1902121511e5dd6	2026-12-19	-	1		freetype2: survive a lack of memory in ft_alloc
+a06107c035f27635ecb774f83ac81230c3704830	2026-12-19	-	1		freetype2: survive a lack of memory in ft_alloc
+1c89a450e8acb7ee2c54821468ab178455346835	2026-12-20	-	1	refs/audit/2855	pthread: let a worker find its own thread id without a search
+a92b2e93245fc1c7d3286eb2bf6921ee11721bca	2026-12-20	-	2	text-marked-text, origin/text-marked-text	test: marked text of text.datatype, with and without TDTM_GETMARKED
+456307dfd54acfffc8e5b8e76165eb5838210b99	2026-12-20	-	1	refs/audit/2812	pthread: initialise static mutexes, conditions and rwlocks only once
+5d99c6969d7ca713e183d8b885b9881a26d9bc98	2026-12-20	-	1		intuition: a monitor keeps a reference to the pointer it shows
+430040874c823dc86e56ad58a599ed9ed66fb45b	2026-12-20	-	2		test: marked text of text.datatype, with and without TDTM_GETMARKED
+57e27d25840aac953d47c3bcaa85c6eba4a41b25	2026-12-21	-	62		fixup! hosted: bring every eligible Linux CPU online as a guest CPU
+834a1fc0a09f1c3e2e6268fac0973c2cdffed4c3	2026-12-21	-	55		Do not strand a task whose affinity changes as it is woken
+2cee493ad8d79c2e01ed8249166ce7d922dd18ae	2026-12-21	-	66		hosted: an idle secondary looks for ready work once a tick
+bc584b309fb2695e40c85425b2ff3174d70c9e0e	2026-12-21	-	55		Do not strand a task whose affinity changes as it is woken
+e05bbf3be11e546351e857547c1e079ea55600f5	2026-12-21	-	61		hosted: change task states in supervisor mode, as the native system call does
+c7247525deb6143ae0fa3051c1b150947d1e3fef	2026-12-22	-	3		WIP C4: hosted SMP copies in the linux smp variant blocks; KrnIsSuper at boot; hosted signal.c
+34c574988d33a9364a14a25cd1191e0f9e059e62	2026-12-22	-	12	claude/hosted-smp-x2, origin/claude/hosted-smp-x2	configure: offer the Linux x86_64 hosted SMP variant
+ac7f2e335ccfae4d1ea0551423b4870e321849df	2026-12-22	-	12		configure: offer the Linux x86_64 hosted SMP variant
+8567a56d1833aa54295f85caccec18137c60cd92	2026-12-22	-	1	refs/audit/2871, claude/x86_64-stackcall-fp, origin/claude/x86_64-stackcall-fp	x86_64: keep the floating-point argument registers across library entry stubs
+4d94ed5a32164cd07ffa96466e38b327e49d5e7d	2026-12-22	-	12		configure: offer the Linux x86_64 hosted SMP variant
+bb0bf10fe74e01b8c56ec28516facf25843ffed6	2026-12-22	-	12	linux-hosted-smp, origin/linux-hosted-smp	configure: offer the Linux x86_64 hosted SMP variant
+1155207bc7343f5e5a0e983df2e02d592f5b069e	2026-12-22	-	1		x86_64: keep the floating-point argument registers across a stack-call entry
+223deca869f45c93dee0c7b606ce99d4c673f9f4	2026-12-22	-	8	claude/hosted-smp-c4	WIP C4: per-CPU SMP reports under D(); AROS_HOSTED_SMP=0 documented
+e4838763a067a12a3620f629a4af1991232221c8	2026-12-22	-	2		x86_64: keep the floating-point argument registers across a rellib stub
+c4f21ec6307b730beec023e3d550d7fb78e1360f	2026-12-22	-	10		kernel, exec (linux smp): scheduler, task eviction and run list changes
+5a610f7a1a11712ef455f47ff884a14b6ecc5b3c	2026-12-22	-	2		x86_64: keep the floating-point argument registers across a rellib stub
+d9836b38b73b4c97833ef830f04c12f4d5fd219c	2026-12-22	-	6		kernel (unix): save a task's errno before reading the CPU clock
+23aa8d919e38e66a60406a68a1890be77d8c28ba	2026-12-24	-	1		preserve: 80 files git was given and no commit has; each is named by its blob
+46f1f5ffdf6a10e5543728c0df8e8975c9d91c3f	2026-12-24	-	1		preserve: not committed in ~/AROS: 110 files

@@ -1,2 +1,0 @@
-# review/arostcp-iovec, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
-413969f00d39-arostcp-sendmsg-and-recvmsg-leave-the-caller-s-vec.patch

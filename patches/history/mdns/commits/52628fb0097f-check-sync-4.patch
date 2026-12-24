@@ -1,0 +1,31 @@
+From 52628fb0097f001e1eb31b8df8916c3474f0499f Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 13 Oct 2026 14:55:38 -0300
+Subject: check: sync 4
+
+---
+ workbench/network/mdns/mdns_packet.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/workbench/network/mdns/mdns_packet.c b/workbench/network/mdns/mdns_packet.c
+index 1a504c7dce10475d9db75c6fc841ea93e1569054..bb71a569095347e2fa31f1be6eff54593a39fab7 100644
+--- a/workbench/network/mdns/mdns_packet.c
++++ b/workbench/network/mdns/mdns_packet.c
+@@ -32,7 +32,7 @@ mdnsHandlePacket(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+ {
+     const struct MDNSHeader *hdr;
+     struct MDNSQuestion q;
+-    LONG offset, consumed, nq = 0, nknown = 0;
++    LONG offset, consumed, nq = 0;
+     UWORD i, flags, answers, authorities, additionals;
+ 
+     if (pktlen < (LONG)sizeof(struct MDNSHeader)) {
+@@ -58,6 +58,8 @@ mdnsHandlePacket(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+     }
+ 
+     if ((flags & DNS_FLAG_QR) == 0) {
++        LONG nknown = 0;
++
+         /*
+          * The answers of a query are what the asker already knows (RFC
+          * 6762 section 7.1): a PTR record it holds, with more than half

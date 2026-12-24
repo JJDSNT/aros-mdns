@@ -1,0 +1,6 @@
+# netmidi-service, on upstream 084dfe66344b67591d34b7adb318d0fc203ddce7
+history/custody/midihub/commits/50c62ad63417-camd-look-for-a-driver-s-mididevicedata-at-aligned.patch
+history/custody/midihub/commits/3770f8838950-midi-camd-drivers-for-midi-over-the-network.patch
+history/custody/midihub/commits/e794cbcc14f8-network-rtp-midi-as-a-link-library.patch
+history/custody/midihub/commits/d01d4ed2e5f7-network-applemidi-sessions-in-the-rtpmidi-library.patch
+history/custody/midihub/commits/f045e5b97a1e-network-netmidid-midi-over-the-network-as-a-servic.patch
