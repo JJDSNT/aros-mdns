@@ -1,0 +1,148 @@
+=== life-h-before2155
+stack=~/aros-mdns/.work/stacks/h-before2155
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=7a6f9850fa85bbd3d3417ffa0b9372617a7b6c8e (workbench/network; the rest of the tree as in 1fafeed102)
+stack_branch=
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+still there after 140 s
+WORK done reopened 1
+the way open again: the data arrives, 160 s after the start
+WORK end
+
+=== life-h-pr2155
+stack=~/aros-mdns/.work/stacks/h-pr2155
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=23ca058260f6e2cd645f92a56fef70210403a088 (workbench/network; the rest of the tree as in 1fafeed102)
+stack_branch=
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+given up after 27 s, error 65
+WORK done reopened 1
+the way open again: nothing arrives, 97 s after the start
+WORK end
+
+=== life-h-pr2194
+stack=~/aros-mdns/.work/stacks/h-pr2194
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=fa93417c952d676f3e4c8b1298ab93acdea6e6b6 (workbench/network; the rest of the tree as in 1fafeed102)
+stack_branch=
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+given up after 27 s, error 65
+WORK done reopened 1
+the way open again: nothing arrives, 27 s after the start
+WORK end
+
+=== life-h-pr2208
+stack=~/aros-mdns/.work/stacks/h-pr2208
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=e0f2b1e9c51a9c15a21ff269d4c7b00330b669fa (workbench/network; the rest of the tree as in 1fafeed102)
+stack_branch=
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+given up after 26 s, error 65
+WORK done reopened 1
+the way open again: nothing arrives, 96 s after the start
+WORK end
+
+=== life-ref
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=the pair
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+given up after 27 s, error 65
+WORK done reopened 1
+the way open again: nothing arrives, 97 s after the start
+WORK end
+
+=== life-integ9
+stack=~/aros-mdns/.work/stacks/integ9
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b74f0bdc79e4a8d3
+date=2026-12-24T01:24:46Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       rtolife: roundtrips 20, shut 1, silent 1, reopened 1; returned 0
+RUN PASS
+--- rtolife
+WORK plan roundtrips 20
+WORK plan shut 1
+WORK plan silent 1
+WORK plan reopened 1
+WORK done roundtrips 20
+WORK done shut 1
+WORK done silent 1
+given up after 104 s, error 65
+WORK done reopened 1
+the way open again: nothing arrives, 174 s after the start
+WORK end
+
+=== of what the h-* stacks were built
+before2155: origin=7a6f9850fa85bbd3d3417ffa0b9372617a7b6c8e (workbench/network; the rest of the tree as in 1fafeed102); 1392ee17e9d63a7d
+pr2155: origin=23ca058260f6e2cd645f92a56fef70210403a088 (workbench/network; the rest of the tree as in 1fafeed102); 3508b3ff6f244a16
+pr2194: origin=fa93417c952d676f3e4c8b1298ab93acdea6e6b6 (workbench/network; the rest of the tree as in 1fafeed102); 9d0b09b81ecfe522
+pr2208: origin=e0f2b1e9c51a9c15a21ff269d4c7b00330b669fa (workbench/network; the rest of the tree as in 1fafeed102); 0951fbc5351e80e6

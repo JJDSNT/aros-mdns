@@ -1,0 +1,542 @@
+=== w2-a
+stack=~/aros-mdns/.work/stacks/m68k-i3
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0
+scripts=e6682133dc27e05c
+date=2026-12-24T00:43:48Z
+stack_origin=b4d4e93ad8198954c79cc5d9126150da1bc5d491
+stack_branch=claude/arostcp-integration-3 (detached)
+tests_origin=bbf9048fe8b74322a9f173d9bff3ef2252ba0a55
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy: 2 tests run, 0 failed, returned None; no return code of this run; stopped in "write()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    drained after 15 s
+    160 connections, 23 ENOBUFS, 43 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg() ...
+    drained after 15 s
+    160 connections, 24 ENOBUFS, 42 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() ...
+
+=== w2-b
+stack=~/aros-mdns/.work/stacks/m68k-i3
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0
+scripts=e6682133dc27e05c
+date=2026-12-24T00:43:48Z
+stack_origin=b4d4e93ad8198954c79cc5d9126150da1bc5d491
+stack_branch=claude/arostcp-integration-3 (detached)
+tests_origin=bbf9048fe8b74322a9f173d9bff3ef2252ba0a55
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy: 1 tests run, 1 failed, returned None; no return code of this run; stopped in "sendmsg()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    drained after 59 s
+    #3 taken 49212 arrived 49212 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #4 taken 65208 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 4: 65208 bytes taken, 32604 arrived
+    #5 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #6 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #7 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #8 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #9 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #10 taken 34828 arrived 34828 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #11 taken 55072 arrived 48936 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 11: 55072 bytes taken, 48936 arrived
+    #12 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #13 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #14 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #15 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #18 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #19 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #20 taken 32604 arrived 32604 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #25 taken 20092 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #49 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #50 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #51 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #52 taken 12464 arrived 12464 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #53 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #54 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #55 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #56 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #57 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #58 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #59 taken 9000 arrived 9000 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #60 taken 31368 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #61 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #62 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #63 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #64 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #65 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #67 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #68 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #69 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #70 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #71 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #72 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #73 taken 11000 arrived 11000 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #74 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #75 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #76 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #77 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #78 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #79 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #81 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #82 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #83 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #84 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #85 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #86 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #87 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #88 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #89 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #90 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #91 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #92 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #93 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #95 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #96 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #97 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #98 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #99 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #100 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #101 taken 15000 arrived 15000 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #102 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #103 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #104 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #105 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #106 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #107 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #108 taken 12228 arrived 12228 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #109 taken 12464 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #110 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #111 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #112 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #113 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #114 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #116 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #117 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #118 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #119 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #120 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #121 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #122 taken 31840 arrived 31840 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #123 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #124 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #125 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #126 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #127 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #128 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #129 taken 19000 arrived 19000 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #130 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #131 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #132 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #133 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #134 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #135 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #136 taken 32076 arrived 32076 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #137 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #138 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #139 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #140 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #141 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #142 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #143 taken 21000 arrived 21000 eof 1; recv errno 54 at 39 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #144 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #145 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #146 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #147 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #148 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #149 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #151 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #152 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #153 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #154 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #155 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #156 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #158 taken 8368 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #159 taken 0 arrived 0 eof 1; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 25 ENOBUFS, 43 short; 2 wrong counts, 0 bad, 4 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy.c:230  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+
+=== w3-a
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T00:53:01Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy: 2 tests run, 2 failed, returned None; no return code of this run; stopped in "write()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 4, 1021 KB, data 722 header 44
+    pool draining 24 s: mbufs 768 free 579, clusters 412 free 316, 1021 KB, data 176 header 11; read 656280, still owed 211820, open 39
+    pool draining 27 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 104044, still owed 107776, open 3
+    pool draining 30 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 0, still owed 107776, open 3
+    pool draining 33 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 0, still owed 107776, open 3
+    pool draining 36 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 0, still owed 107776, open 3
+    pool draining 39 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 0, still owed 107776, open 3
+    pool draining 42 s: mbufs 768 free 654, clusters 412 free 366, 1021 KB, data 112 header 0; read 0, still owed 107776, open 3
+    dropped with ETIMEDOUT: 6, 0 of them had sent nothing
+    drained after 44 s
+    #11 taken 40736 arrived 32604 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #23 taken 21584 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #60 taken 8132 arrived 0 eof 1; recv errno 54 at 24 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 60: 8132 bytes taken, 0 arrived
+    #109 taken 16324 arrived 0 eof 1; recv errno 54 at 24 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 109: 16324 bytes taken, 0 arrived
+    #143 taken 21000 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #150 taken 32604 arrived 0 eof 1; recv errno 54 at 24 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 150: 32604 bytes taken, 0 arrived
+    160 connections, 26 ENOBUFS, 41 short; 3 wrong counts, 0 bad, 3 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy.c:249  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 16, 1021 KB, data 695 header 71
+    pool draining 28 s: mbufs 768 free 674, clusters 412 free 374, 1021 KB, data 89 header 3; read 748860, still owed 87572, open 41
+    pool draining 31 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 24992, still owed 62580, open 5
+    pool draining 34 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 0, still owed 62580, open 5
+    pool draining 37 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 0, still owed 62580, open 5
+    pool draining 40 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 0, still owed 62580, open 5
+    pool draining 43 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 0, still owed 62580, open 5
+    pool draining 46 s: mbufs 768 free 691, clusters 412 free 387, 1021 KB, data 75 header 0; read 0, still owed 62580, open 5
+    dropped with ETIMEDOUT: 26, 4 of them had sent nothing
+    drained after 48 s
+    #18 taken 55148 arrived 32604 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #23 taken 32604 arrived 16332 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #60 taken 6320 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #109 taken 9076 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #158 taken 8368 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 24 ENOBUFS, 42 short; 0 wrong counts, 0 bad, 5 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy.c:249  - CU_ASSERT_EQUAL(stalled,0)
+  Test: write() ...
+
+=== w3-b
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T00:53:01Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy: 2 tests run, 1 failed, returned None; no return code of this run; stopped in "write()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 16, 1021 KB, data 698 header 68
+    pool draining 43 s: mbufs 768 free 608, clusters 412 free 343, 1021 KB, data 151 header 7; read 679036, still owed 158572, open 39
+    pool draining 46 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 114404, still owed 44168, open 4
+    pool draining 49 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 0, still owed 44168, open 4
+    pool draining 52 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 0, still owed 44168, open 4
+    pool draining 55 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 0, still owed 44168, open 4
+    pool draining 58 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 0, still owed 44168, open 4
+    pool draining 61 s: mbufs 768 free 693, clusters 412 free 397, 1021 KB, data 73 header 0; read 0, still owed 44168, open 4
+    dropped with ETIMEDOUT: 123, 95 of them had sent nothing
+    drained after 63 s
+    #11 taken 53244 arrived 32604 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #60 taken 6320 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #109 taken 8840 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #158 taken 8368 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 24 ENOBUFS, 38 short; 0 wrong counts, 0 bad, 4 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy.c:249  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 24, 1021 KB, data 683 header 83
+    pool draining 7 s: mbufs 768 free 665, clusters 412 free 380, 1021 KB, data 95 header 6; read 739688, still owed 78100, open 42
+    dropped with ETIMEDOUT: 0, 0 of them had sent nothing
+    drained after 8 s
+    160 connections, 22 ENOBUFS, 44 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 29, 1021 KB, data 692 header 74
+
+=== w3-c
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T00:53:01Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy: 3 tests run, 0 failed, returned None; no return code of this run; stopped in "send() on a blocking socket", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 21, 1021 KB, data 716 header 50
+    pool draining 9 s: mbufs 768 free 630, clusters 412 free 362, 1021 KB, data 130 header 6; read 713780, still owed 119320, open 39
+    dropped with ETIMEDOUT: 0, 0 of them had sent nothing
+    drained after 10 s
+    160 connections, 28 ENOBUFS, 38 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 13, 1021 KB, data 718 header 48
+    pool draining 6 s: mbufs 768 free 628, clusters 412 free 355, 1021 KB, data 130 header 8; read 714700, still owed 130288, open 40
+    pool draining 9 s: mbufs 768 free 697, clusters 412 free 409, 1021 KB, data 69 header 0; read 108628, still owed 21660, open 1
+    dropped with ETIMEDOUT: 0, 0 of them had sent nothing
+    drained after 9 s
+    160 connections, 25 ENOBUFS, 40 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 11, 1021 KB, data 721 header 45
+    pool draining 13 s: mbufs 768 free 604, clusters 412 free 342, 1021 KB, data 155 header 7; read 693652, still owed 161048, open 40
+    dropped with ETIMEDOUT: 0, 0 of them had sent nothing
+    drained after 15 s
+    160 connections, 26 ENOBUFS, 40 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 12, 1021 KB, data 705 header 61
+
+=== w4-a
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:00:26Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy4: 2 tests run, 1 failed, returned None; no return code of this run; stopped in "write()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy4
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    tcp writing up 42746 ms date 1545602477 s: rexmt timeouts 3, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 1, sndacks 350, rcvpack 57, dup 1
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 710 header 56
+    tcp writing up 43802 ms date 1545602478 s: rexmt timeouts 8, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 7, rcvpack 6, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 717 header 48
+    tcp writing up 45132 ms date 1545602479 s: rexmt timeouts 18, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 17, rcvpack 21, dup 0
+    pool writing 24 s: mbufs 768 free 6, clusters 412 free 6, 1021 KB, data 711 header 45
+    tcp writing up 46167 ms date 1545602480 s: rexmt timeouts 11, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 719 header 43
+    tcp at the end of the writes up 51880 ms date 1545602486 s: rexmt timeouts 74, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 922, rcvpack 30, dup 0
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 20, 1021 KB, data 697 header 69
+    pass 1: rto 4294967295..0 us, rexmitted 0, gone 160
+    tcp pass up 67346 ms date 1545602501 s: rexmt timeouts 44, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 2170, rcvpack 0, dup 0
+    tcp draining up 78172 ms date 1545602512 s: rexmt timeouts 472, timeoutdrop 5, keepdrop 0, keeptimeo 0, persist 0, drops 9, ackwar 0, paws 0, rexmit pkts 0, sndacks 1692, rcvpack 129, dup 127
+    pool draining 26 s: mbufs 768 free 647, clusters 412 free 366, 1021 KB, data 115 header 4; read 723688, still owed 107956, open 41
+    pass 2: rto 200000..64000000 us, rexmitted 0, gone 8
+    tcp pass up 78617 ms date 1545602513 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 3: rto 200000..64000000 us, rexmitted 0, gone 8
+    tcp pass up 78977 ms date 1545602513 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 4: rto 200000..64000000 us, rexmitted 0, gone 8
+    tcp pass up 79330 ms date 1545602513 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 5: rto 200000..64000000 us, rexmitted 0, gone 8
+    tcp pass up 79694 ms date 1545602514 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 6: rto 200000..64000000 us, rexmitted 0, gone 8
+    tcp pass up 80053 ms date 1545602514 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    tcp draining up 80565 ms date 1545602515 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 29 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 41496, still owed 66460, open 4
+    tcp draining up 83550 ms date 1545602518 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 32 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 0, still owed 66460, open 4
+    tcp draining up 86575 ms date 1545602521 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 35 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 0, still owed 66460, open 4
+    tcp draining up 89559 ms date 1545602524 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 38 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 0, still owed 66460, open 4
+    tcp draining up 92544 ms date 1545602527 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 41 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 0, still owed 66460, open 4
+    tcp draining up 95569 ms date 1545602530 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 44 s: mbufs 768 free 682, clusters 412 free 386, 1021 KB, data 84 header 0; read 0, still owed 66460, open 4
+    tcp end up 98552 ms date 1545602533 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    dropped with ETIMEDOUT: 8, 2 of them had sent nothing
+    drained after 47 s
+    #24 taken 37112 arrived 16332 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #25 taken 4236 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #109 taken 8840 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #150 taken 32604 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 24 ENOBUFS, 44 short; 0 wrong counts, 0 bad, 4 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy4.c:276  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+    tcp writing up 109449 ms date 1545602543 s: rexmt timeouts 1, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 4, ackwar 0, paws 0, rexmit pkts 0, sndacks 500, rcvpack 54, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 713 header 53
+    tcp writing up 110492 ms date 1545602544 s: rexmt timeouts 7, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 7, rcvpack 6, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 721 header 45
+    tcp writing up 111821 ms date 1545602546 s: rexmt timeouts 20, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 22, rcvpack 23, dup 0
+    pool writing 24 s: mbufs 768 free 16, clusters 412 free 12, 1021 KB, data 701 header 45
+    tcp writing up 112787 ms date 1545602547 s: rexmt timeouts 7, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 718 header 44
+    tcp at the end of the writes up 118023 ms date 1545602552 s: rexmt timeouts 24, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 3, drops 0, ackwar 0, paws 0, rexmit pkts 6, sndacks 789, rcvpack 19, dup 0
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 16, 1021 KB, data 706 header 60
+    tcp draining up 128921 ms date 1545602563 s: rexmt timeouts 209, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 1728, rcvpack 145, dup 58
+    pool draining 11 s: mbufs 768 free 639, clusters 412 free 363, 1021 KB, data 119 header 8; read 724662, still owed 113354, open 40
+    tcp end up 130729 ms date 1545602565 s: rexmt timeouts 2, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 2, rcvpack 2, dup 0
+    dropped with ETIMEDOUT: 0, 0 of them had sent nothing
+    drained after 13 s
+    160 connections, 24 ENOBUFS, 41 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() ...
+    tcp writing up 142139 ms date 1545602576 s: rexmt timeouts 3, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 507, rcvpack 52, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 715 header 51
+    tcp writing up 143224 ms date 1545602577 s: rexmt timeouts 11, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 5, rcvpack 6, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 2, 1021 KB, data 723 header 43
+    tcp writing up 144683 ms date 1545602579 s: rexmt timeouts 21, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 21, rcvpack 17, dup 0
+    pool writing 24 s: mbufs 768 free 0, clusters 412 free 15, 1021 KB, data 726 header 39
+    tcp writing up 145939 ms date 1545602580 s: rexmt timeouts 17, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 1, sndacks 14, rcvpack 5, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 13, 1021 KB, data 723 header 42
+
+=== w4-b
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:00:26Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy4: 1 tests run, 1 failed, returned None; no return code of this run; stopped in "sendmsg()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy4
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    tcp writing up 39501 ms date 1545602473 s: rexmt timeouts 3, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 349, rcvpack 56, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 711 header 55
+    tcp writing up 40632 ms date 1545602475 s: rexmt timeouts 10, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 6, rcvpack 6, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 719 header 47
+    tcp writing up 41971 ms date 1545602476 s: rexmt timeouts 18, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 1, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 18, rcvpack 22, dup 0
+    pool writing 24 s: mbufs 768 free 2, clusters 412 free 7, 1021 KB, data 715 header 46
+    tcp writing up 42936 ms date 1545602477 s: rexmt timeouts 9, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 4, 1021 KB, data 718 header 45
+    tcp at the end of the writes up 53329 ms date 1545602487 s: rexmt timeouts 131, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 4, sndacks 1996, rcvpack 20, dup 0
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 15, 1021 KB, data 705 header 61
+    pass 1: rto 4294967295..0 us, rexmitted 0, gone 160
+    tcp pass up 72270 ms date 1545602506 s: rexmt timeouts 75, timeoutdrop 5, keepdrop 0, keeptimeo 0, persist 2, drops 5, ackwar 0, paws 0, rexmit pkts 4, sndacks 3008, rcvpack 0, dup 0
+    tcp draining up 80872 ms date 1545602515 s: rexmt timeouts 157, timeoutdrop 1, keepdrop 0, keeptimeo 0, persist 0, drops 16, ackwar 0, paws 0, rexmit pkts 0, sndacks 1355, rcvpack 137, dup 92
+    pool draining 28 s: mbufs 768 free 642, clusters 412 free 357, 1021 KB, data 122 header 2; read 718624, still owed 123152, open 41
+    pass 2: rto 200000..12111000 us, rexmitted 0, gone 20
+    tcp pass up 81333 ms date 1545602515 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 3: rto 200000..12111000 us, rexmitted 0, gone 20
+    tcp pass up 81716 ms date 1545602516 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 1, rcvpack 1, dup 0
+    pass 4: rto 200000..12111000 us, rexmitted 0, gone 20
+    tcp pass up 82060 ms date 1545602516 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 5: rto 200000..12111000 us, rexmitted 0, gone 20
+    tcp pass up 82435 ms date 1545602516 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 6: rto 200000..12111000 us, rexmitted 0, gone 20
+    tcp pass up 82833 ms date 1545602517 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    tcp draining up 83570 ms date 1545602518 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 31 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 48928, still owed 74224, open 5
+    tcp draining up 86555 ms date 1545602521 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 34 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 0, still owed 74224, open 5
+    tcp draining up 89560 ms date 1545602524 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 37 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 0, still owed 74224, open 5
+    tcp draining up 92585 ms date 1545602527 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 40 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 0, still owed 74224, open 5
+    tcp draining up 95590 ms date 1545602530 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 43 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 0, still owed 74224, open 5
+    tcp draining up 98574 ms date 1545602533 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 46 s: mbufs 768 free 678, clusters 412 free 380, 1021 KB, data 88 header 0; read 0, still owed 74224, open 5
+    tcp end up 101560 ms date 1545602536 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    dropped with ETIMEDOUT: 20, 0 of them had sent nothing
+    drained after 49 s
+    #23 taken 32604 arrived 16332 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #24 taken 8744 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #66 taken 16560 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #150 taken 18372 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #158 taken 14276 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 25 ENOBUFS, 43 short; 0 wrong counts, 0 bad, 5 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy4.c:276  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+    tcp writing up 112249 ms date 1545602546 s: rexmt timeouts 1, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 5, ackwar 0, paws 0, rexmit pkts 0, sndacks 485, rcvpack 50, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 716 header 50
+    tcp writing up 113332 ms date 1545602547 s: rexmt timeouts 12, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 9, rcvpack 8, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 5, 1021 KB, data 723 header 43
+    tcp writing up 114689 ms date 1545602549 s: rexmt timeouts 14, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 3, drops 0, ackwar 0, paws 0, rexmit pkts 1, sndacks 20, rcvpack 18, dup 0
+    pool writing 24 s: mbufs 768 free 0, clusters 412 free 2, 1021 KB, data 723 header 41
+    tcp writing up 115749 ms date 1545602550 s: rexmt timeouts 21, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 725 header 39
+    tcp at the end of the writes up 123174 ms date 1545602557 s: rexmt timeouts 104, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 1, drops 0, ackwar 0, paws 0, rexmit pkts 4, sndacks 1261, rcvpack 20, dup 0
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 12, 1021 KB, data 711 header 55
+
+=== w4-c
+stack=~/aros-mdns/.work/stacks/m68k-i4
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:00:26Z
+stack_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+stack_branch=claude/at-t11-tcpinfo-acks (detached)
+tests_origin=e81b05197bc4bc4f16b05e040e91cb098d4fe794
+UNFINISHED guest: did not get to the end of its script
+UNFINISHED cunit-net-sendwhy4: 1 tests run, 1 failed, returned None; no return code of this run; stopped in "sendmsg()", tests after it unknown
+RUN UNFINISHED
+--- cunit-net-sendwhy4
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send() ...
+    tcp writing up 38883 ms date 1545602473 s: rexmt timeouts 3, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 347, rcvpack 52, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 715 header 51
+    tcp writing up 39926 ms date 1545602474 s: rexmt timeouts 9, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 8, rcvpack 8, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 721 header 45
+    tcp writing up 41303 ms date 1545602475 s: rexmt timeouts 22, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 2, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 19, rcvpack 20, dup 0
+    pool writing 24 s: mbufs 768 free 0, clusters 412 free 14, 1021 KB, data 721 header 44
+    tcp writing up 42295 ms date 1545602476 s: rexmt timeouts 11, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 10, 1021 KB, data 723 header 42
+    tcp at the end of the writes up 49437 ms date 1545602483 s: rexmt timeouts 65, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 3, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 1235, rcvpack 9, dup 0
+    pool at the end of the writes 0 s: mbufs 768 free 0, clusters 412 free 12, 1021 KB, data 718 header 48
+    pass 1: rto 4294967295..0 us, rexmitted 0, gone 160
+    tcp pass up 68806 ms date 1545602503 s: rexmt timeouts 52, timeoutdrop 3, keepdrop 0, keeptimeo 0, persist 4, drops 3, ackwar 0, paws 0, rexmit pkts 0, sndacks 2968, rcvpack 0, dup 0
+    tcp draining up 110543 ms date 1545602544 s: rexmt timeouts 1310, timeoutdrop 105, keepdrop 0, keeptimeo 0, persist 2, drops 215, ackwar 0, paws 0, rexmit pkts 0, sndacks 8996, rcvpack 147, dup 18
+    pool draining 61 s: mbufs 768 free 604, clusters 412 free 334, 1021 KB, data 157 header 5; read 675636, still owed 175124, open 42
+    pass 2: rto 200000..64000000 us, rexmitted 0, gone 117
+    tcp pass up 111012 ms date 1545602545 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 3: rto 200000..64000000 us, rexmitted 0, gone 117
+    tcp pass up 111353 ms date 1545602545 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 4: rto 200000..64000000 us, rexmitted 0, gone 117
+    tcp pass up 111689 ms date 1545602546 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 5: rto 200000..64000000 us, rexmitted 0, gone 117
+    tcp pass up 112036 ms date 1545602546 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pass 6: rto 200000..64000000 us, rexmitted 0, gone 117
+    tcp pass up 112355 ms date 1545602546 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    tcp draining up 112619 ms date 1545602547 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 64 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 65252, still owed 109872, open 6
+    tcp draining up 115602 ms date 1545602550 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 67 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 0, still owed 109872, open 6
+    tcp draining up 118607 ms date 1545602553 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 70 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 0, still owed 109872, open 6
+    tcp draining up 121612 ms date 1545602556 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 73 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 0, still owed 109872, open 6
+    tcp draining up 124639 ms date 1545602559 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 76 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 0, still owed 109872, open 6
+    tcp draining up 127601 ms date 1545602562 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    pool draining 79 s: mbufs 768 free 652, clusters 412 free 365, 1021 KB, data 114 header 0; read 0, still owed 109872, open 6
+    tcp end up 130625 ms date 1545602565 s: rexmt timeouts 0, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 0, rcvpack 0, dup 0
+    dropped with ETIMEDOUT: 117, 94 of them had sent nothing
+    drained after 82 s
+    #4 taken 40736 arrived 32604 eof 1; recv errno 54 at 62 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 4: 40736 bytes taken, 32604 arrived
+    #11 taken 42784 arrived 32604 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #22 taken 32604 arrived 16332 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #23 taken 5416 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #66 taken 14276 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #150 taken 32604 arrived 16332 eof 1; recv errno 54 at 62 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    connection 150: 32604 bytes taken, 16332 arrived
+    #157 taken 23000 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    #158 taken 16324 arrived 0 eof 0; recv errno 0 at -1 s, sender's SO_ERROR 60, state 0 rto 0 cwnd 0
+    160 connections, 24 ENOBUFS, 41 short; 2 wrong counts, 0 bad, 6 stalled FAILED
+    1. exhaust:/tmp/claude-1000/s/067215722718/scratchpad/cunit-net-sendwhy4.c:276  - CU_ASSERT_EQUAL(stalled,0)
+  Test: sendmsg() ...
+    tcp writing up 140282 ms date 1545602574 s: rexmt timeouts 3, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 6, ackwar 0, paws 0, rexmit pkts 0, sndacks 392, rcvpack 57, dup 0
+    pool writing 0 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 709 header 57
+    tcp writing up 141355 ms date 1545602575 s: rexmt timeouts 9, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 4, rcvpack 4, dup 0
+    pool writing 12 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 719 header 47
+    tcp writing up 142733 ms date 1545602577 s: rexmt timeouts 23, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 1, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 15, rcvpack 16, dup 0
+    pool writing 24 s: mbufs 768 free 4, clusters 412 free 0, 1021 KB, data 720 header 39
+    tcp writing up 143791 ms date 1545602578 s: rexmt timeouts 13, timeoutdrop 0, keepdrop 0, keeptimeo 0, persist 0, drops 0, ackwar 0, paws 0, rexmit pkts 0, sndacks 8, rcvpack 2, dup 0
+    pool writing 36 s: mbufs 768 free 0, clusters 412 free 0, 1021 KB, data 724 header 39
+

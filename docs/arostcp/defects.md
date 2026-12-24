@@ -41,9 +41,11 @@ owner's fork. **None is upstream.** [Evidence](evidence/2026-12-23-send-ifupdown
 | AT-M29 | Of a Router Advertisement only the options in the first mbuf are read. **Reproduced** with frames from the wire: 4 of 20 prefixes, 3 of 3. [Assessment](ipv6-limits.md) | Low to medium: prefixes, routes or DNS servers of a long announcement are lost in silence | no | corrected on the fork, `claude/at-m29-ndoptions`, with AT-M31 |
 | AT-M30 | `netstat -m` always shows 0 requests denied: `m_drops` is never counted, its only line is a comment. **Reproduced** during exhaustion | Low: hides what one looks for | observes it | **open**, with AT-P02 |
 | AT-M31 | Two more with AT-M29's cause. The options of a Neighbor Solicitation or Advertisement were read to the end of the message from the first mbuf only, so **beyond it, in memory that is not the message's**. A Redirect of more than an mbuf's data was dropped, as `m_pullup()` does not do that much; routers put the redirected packet into it. **Reproduced**: 0 of 10 solicitations with 200 bytes of options answered, a Redirect of 1 KB ignored. What the read beyond can cause besides was not tried. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md) | High: any host on the link can cause the read; Redirects of larger packets never work | no | corrected on the fork with AT-M29 |
-| AT-M32 | IPv6 reassembly: a fragment that comes twice, as networks do now and then, and the datagram never arrives. **Reproduced**: 3 fragments, one of them twice. By reading: overlapping fragments keep the queue for 30 s instead of ending it (RFC 8200, 4.5), and nothing checks that the end is within 65535 bytes; such a one did not arrive. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md) | Medium: loss under duplication, until the sender tries again with another number | no | **open** |
-| AT-M33 | The hop limit a router announces on one link becomes everyone's (`ip6_defhlim`), and the one kept for the interface is not read; the Reachable Time announced is kept and a constant used. **By reading**, not reproduced. [Assessment](ipv6-limits.md) | Low | no | **open**, after AT-M22: it needs that state |
-| AT-M34 | An interface that comes back after its device was offline does not ask for routers again: it has its link-local address already, and only a finished detection asks (RFC 4861, 6.3.7: also when it is initialized again after a failure). The network may be another one. **By reading**, not reproduced. | Low to medium: until the next periodic announcement | no | **open**, found with AT-M24, small on top of it |
+| AT-M32 | IPv6 reassembly: a fragment that comes twice, as networks do now and then, and the datagram never arrives. **Reproduced**: 3 fragments, one of them twice. By reading: overlapping fragments keep the queue for 30 s instead of ending it (RFC 8200, 4.5), and nothing checks that the end is within 65535 bytes; such a one did not arrive. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md) | Medium: loss under duplication, until the sender tries again with another number | no | corrected on the fork, `claude/at-m32-fragdup`, on AT-M28: the second is dropped; those at odds end the datagram. [Evidence](evidence/2026-12-23-m32-m35/README.md) |
+| AT-M33 | The hop limit a router announces on one link becomes everyone's (`ip6_defhlim`), and the one kept for the interface is not read; the Reachable Time announced is kept and a constant used. **Reproduced**: 33 announced on eth0 is the hop limit to ::1. [Assessment](ipv6-limits.md) | Low | no | corrected on the fork, `claude/at-m33-linkparams`, on AT-M22. [Evidence](evidence/2026-12-23-m32-m35/README.md) |
+| AT-M34 | An interface that comes back after its device was offline does not ask for routers again: it has its link-local address already, and only a finished detection asks (RFC 4861, 6.3.7: also when it is initialized again after a failure). The network may be another one. **Reproduced**: down and up, 0 solicitations. | Low to medium: until the next periodic announcement | no | corrected on the fork, `claude/at-m34-resolicit`, on AT-M24. [Evidence](evidence/2026-12-23-m32-m35/README.md) |
+| AT-M35 | IPv6 reassembly with a header in front of the Fragment header (Hop-by-Hop Options): the whole datagram's protocol was written into the IPv6 header, so that the header in front was read as UDP or TCP; and the length in front was taken from whichever fragment came first. **Reproduced**: such a datagram never arrives. Found by reading for AT-M32 | Low: few send such | no | corrected on the fork, `claude/at-m35-reasshdr`, on AT-M32. [Evidence](evidence/2026-12-23-m32-m35/README.md) |
+| AT-M36 | **A TCP connection without an answer gives up after 26 s, not 100** (RFC 1122, 4.2.3.5): the timeout was doubled from the measured value, some 50 ms on a near network, and only the product raised to the minimum of 200 ms. **Reproduced**, without the pool: 32 s of silence and the connection is gone. **A regression of ours, #2155**, [on an inherited weakness that did no harm](#at-m36-inherited-order-our-regression). Found as the cause of `cunit-net-sendmem`'s lost connections on m68k | **High**: any near connection, half a minute of outage; the peer may wait for good | exhaustion can be the silence; it is not the cause | corrected on the fork, `claude/at-m36-rtobackoff`: the minimum before the doubling, as FreeBSD and NetBSD. 104 s. [Evidence](evidence/2026-12-23-m36-m68k/README.md) |
 | AT-P01, AT-P02 | With the pool at its maximum the stack runs out of mbufs of 256 bytes while 2.3 MB of clusters are idle. **Reproduced** in 9 runs of 9, the reference included. [Study](pool-study.md) | High under load: connections stall, transfers break, until TIME_WAIT ends; recovers by itself | **the pool itself** | **P01 corrected** on the fork, `claude/at-p01-tcp-header`; P02 **open**, cause known, no architecture chosen |
 
 ### AT-M12: IPv6 after a reload
@@ -147,6 +149,45 @@ The four return codes other than 0 of earlier runs (5, 5, 10, 10) were the contr
 | `modstop`, 8 tests | for `inet` and for `inet6`: stop and start; unload and load; ten cycles of each without losing memory | other programs of the guest hold sockets (4 and 1 users) |
 | `netconfig`, 3 tests | a reload reads `db/netdb` and drops the reader; it is refused without the reader; ten reloads leave memory as it was | no `ENV:AROSTCP/db/netdb` in the guest |
 
+## AT-M36: inherited order, our regression
+
+Asked by the owner: what is history, what is an inherited weakness, and what is ours.
+
+**1. The order is inherited.** Twelve retransmissions, each time the timeout times `tcp_backoff[]`, then `TCPT_RANGESET()`:
+
+| | How the timeout is made | Least it can be |
+|---|---|---|
+| 4.2BSD (1983) | bounded first, then multiplied, and bounded again | 1 s before the backoff |
+| 4.3BSD (1986, `tcp_timer.c` 7.1) | multiplied first, **bounded only after**. No reason given that we found | - |
+| 4.3BSD-Reno, Net/2, 4.4BSD (1990 to 1995) | the same, with `TCP_REXMTVAL()` | `t_rttmin`, 2 ticks of 500 ms, after the backoff |
+| AROSTCP, import of 2009 (`25a943599a`), until #2153 | the same, line for line | the same |
+
+**2. There it did no harm.** Time was counted in ticks of 500 ms, and van Jacobson's estimate, with its bias, rests at 3 ticks, never
+under the minimum of 2: bounding before or after gives the same. NetBSD's commit says so ("the old Van Jacobson RTO code would return a
+minimum of 3"), and #2155's own text had measured "3 to 5 ticks" here. **By experiment:** the commit before #2155 holds out for more than 140 s.
+A weakness that needs somebody to change the estimate, then, and not a defect to be seen.
+
+**3. The BSDs met the same defect, in the same way, 28 years ago.** A finer estimate, and the order that had been harmless:
+
+| | Commit | What it says |
+|---|---|---|
+| FreeBSD, the cause | [`233e8c18e8`](https://github.com/freebsd/freebsd-src/commit/233e8c18e86b368bf2ce830e320342d4d7be4464), 1996-03-22, Wollman | the estimate after Brakmo and Peterson, "Performance Problems in BSD4.4 TCP" |
+| FreeBSD, in part | [`588c92252f`](https://github.com/freebsd/freebsd-src/commit/588c92252f44), 1996-06-03, Polstra | persist state only: "caused perfectly good connections to be dropped [...] over a LAN, where [...] `TCP_REXMTVAL(tp)` returned 0" |
+| NetBSD | [`ec14dd70a1`](https://github.com/NetBSD/src/commit/ec14dd70a1676e7e6272c03ecf0aa04a70b80ac3), 1998-03-19, kml | "ensures that `t_rttmin` is used everywhere as a lower bound"; before, "12 retransmissions, each 1 second apart" |
+| FreeBSD | [`552b7df4c1`](https://github.com/freebsd/freebsd-src/commit/552b7df4c150cdd39d72efbb07b8766bba57174a), 1998-04-24, Greenman, PR 6068 | "TCP connections could time out extremely quickly (in 12 seconds)"; the bound goes into `TCP_REXMTVAL()` |
+
+**4. The behaviour is ours.** [#2155](https://github.com/aros-development-team/AROS/pull/2155) (`23ca058260`, 2026-11-09) went to milliseconds, as
+FreeBSD, with FreeBSD's minimum of 200 ms and a formula of its own that goes down to 50 ms (`TCP_FASTHZ_MS`), but
+**without the bound that FreeBSD has in the same macro**: its comment says "the caller bounds it", which is right for the first timeout
+and wrong for those after it. **By experiment:** 27 s from that commit on. #2194 and #2208 touch the timers and change nothing of
+this: 27 and 26 s. The change itself stays right: it brought recovery from a loss down from over 1 s to 0.2 s.
+
+**Responsibility, stated plainly: this regression is ours.** Pull request #2155, written by us, introduced it, and it has been upstream since
+2026-11-09. The order of the operations is history, from 4.3BSD in 1986; it was a weakness and not a fault as long as the estimate could
+not fall below the minimum. We removed that condition, took FreeBSD's minimum and not the bound FreeBSD had learned to need, and did not test for it. The correction is FreeBSD's. Its upstream PR waits for the owner, and is worth being early among them.
+
+**What we take from it:** a test of the timers has to go to the *end* of a connection. Those of #2155 measured the first retransmissions, which were right.
+
 ## Defects of the tests
 
 | ID | Defect | State |
@@ -160,6 +201,8 @@ The four return codes other than 0 of earlier runs (5, 5, 10, 10) were the contr
 | AT-T08 | `cunit-net-scope6` reads without a time limit: if the datagram does not come, it hangs instead of failing | **open**, low: does not happen once the address is ready; `summary.sh` reports it as UNFINISHED |
 | AT-T09 | `cunit-net-addr6` takes any route to a destination for the prefix's own: `has_route()` looks only at whether `RTM_GET` was answered. With a default route (here a 6in4 tunnel's `::/0`) its two deletion tests fail, 2 of 2 times on both stacks. **The stack is right:** `routeleft` shows the prefix's /64 gone and `::/0` answering ([output](evidence/2026-12-23-at-m01/routeleft.txt)) | **open**, low, the test's alone: it should compare the destination and netmask of the answer. Does not show in the suite, which has no default IPv6 route |
 | AT-T10 | **A false pass.** A new test of `cunit-net-redirect6` wrote 8 bytes past a buffer, which set `ready` to 0; the next one then skipped by its old `CU_PASS("... skipping")` and was counted as passed, on the corrected stack and on the reference. Found by hand 2026-12-23, reading the output, and corrected; the runs of that form are not counted | the case is corrected, and the class is guarded against, [see below](#at-t10-a-skip-that-counts-as-a-pass) |
+| AT-T11 | **Two tests sized for a large machine**, seen on m68k with the reference and our stack alike. `cunit-net-tcpinfo` sent 326640 bytes from a buffer of 28960 (it read past it on every machine) in one task, which on m68k waited for itself for good; `cunit-net-udpio` asks for a receive buffer of 64 KB, which m68k's limit rightly refuses | corrected on the fork, `claude/at-t11-tcpinfo-acks`; both pass on hosted x86_64 and m68k |
+| AT-T12 | `sock_wait()` of `socktest.h` has an `fd_set` of 64 descriptors; `cunit-net-sendmem` has over 300 open. A bit was written beside it, and what the stack held there was waited for. Seen on m68k: once, 61 of 160 connections made; that this was the reason is an inference | corrected on the fork, `claude/at-t12-sockwait`: 1024, more is refused |
 | AT-T05 | 12 checks are not made in these guests: see [what is left out](#what-is-left-out) | **open**, low: give the guest `ENV:AROSTCP/db`; see whether the others can run |
 
 ### AT-T10: a skip that counts as a pass

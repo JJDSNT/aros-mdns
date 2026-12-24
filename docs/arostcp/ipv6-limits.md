@@ -49,5 +49,5 @@ correction for all, where ICMPv6 hands the message over. **From the wire too**, 
 13 places were free. **Correction:** bring the message together before the loop.
 
 **Found by reading, small:** the Reachable Time announced is stored and a constant used; the hop limit of any interface's router becomes
-everyone's (`ip6_defhlim`), while the one kept for the interface is not read. **AT-M33**, apart from AT-M22, on whose state it builds. The limit of 20 multicast groups
+everyone's (`ip6_defhlim`), while the one kept for the interface is not read. **AT-M33**, apart from AT-M22, on whose state it builds. **Since corrected on the fork.** The limit of 20 multicast groups
 for a socket gives an error and is no defect.

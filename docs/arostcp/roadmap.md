@@ -33,8 +33,9 @@ submission upstream is authorized.
 | 3c | AT-M21, next free number with a generation | brought forward, right after AT-P01 | **done on the fork**, `claude/at-m21-ifindex`, on AT-M14 |
 | 3d | AT-M28, reassembly; AT-M29 with AT-M31, options of Neighbor Discovery | AT-M31 found on the way, same cause | **done on the fork**, `claude/at-m28-reassembly`, `claude/at-m29-ndoptions`, independent |
 | 3e | AT-M22 with AT-M27 | state by interface | **done on the fork**, `claude/at-m22-ndstate`, `claude/at-m27-perlink`, independent of each other |
-| ? | AT-M32, a fragment that comes twice; AT-M34, no solicitation after the device was offline; AT-M33 | **found 2026-12-23, place to be decided**: all small, beside what is done | not started |
 | 3f | AT-M23, AT-M24 | on AT-M22's state | **done on the fork**, `claude/at-m23-linkmtu`, `claude/at-m24-solicit`, each on AT-M22 |
+| 3g | AT-M32, AT-M33, AT-M34; AT-M35, found with AT-M32 | **approved by the owner 2026-12-23**, before the pool's measures on m68k | **on the fork's side**, each on a branch, tested one by one ([evidence](evidence/2026-12-23-m32-m35/README.md)); summed in `claude/arostcp-integration-4`; the whole suites run once, at the end |
+| 3h | AT-M36, the cause of the connections lost on m68k | a regression of ours (#2155), High | **on the fork's side**, `claude/at-m36-rtobackoff`, independent of the others; in `claude/arostcp-integration-5`. [Origin and genealogy](defects.md#at-m36-inherited-order-our-regression) |
 | 4 | Characterization on m68k | before the pool's architecture | **begun**: `run-m68k.sh` runs the tests in Amiberry; the reference passes a first 44 over the loopback ([output](evidence/2026-12-23-m22-m27-m23-m24/m68k-first.txt)). The corrected stack and the pool's measures are next |
 | 5 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open** | not started |
 | 6 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30; AT-T03, T05, T08, T09 | | open, lower |

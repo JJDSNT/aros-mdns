@@ -1,0 +1,132 @@
+=== m36-before-ref
+stack=ref
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b81c041668e52431
+date=2026-12-24T01:07:32Z
+stack_origin=the pair
+tests_origin=aae1127b75a9392a751ac720f128c05fc2ca3826
+FAIL       cunit-net-rtobackoff: 1 tests run, 1 failed, returned 0
+RUN FAIL
+--- cunit-net-rtobackoff
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: RTOBACKOFF_Suite
+  Test: a connection outlasts half a minute of silence ...
+    timeout 200 ms; 3200 ms after 5 s of silence, 0 ms after 32 s
+    the way open again: nothing arrives, error 65
+FAILED
+    1. testRTOBACKOFF:cunit-net-rtobackoff.c:117  - CU_ASSERT_EQUAL(err,0)
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       10         3       n/a       n/a
+     Tests        :        1         1         0         0
+Elapsed Time: 62.020(s)
+    timeout 200 ms; 3200 ms after 5 s of silence, 0 ms after 32 s
+    the way open again: nothing arrives, error 65
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       10         3       n/a       n/a
+     Tests        :        1         1         0         0
+Elapsed Time: 62.020(s)
+
+=== m36-before-integ8
+stack=~/aros-mdns/.work/stacks/integ8
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b81c041668e52431
+date=2026-12-24T01:07:32Z
+stack_origin=13dae43ed81ead2745c343c097f4995f1b530e1c
+stack_branch=claude/arostcp-integration-4
+tests_origin=aae1127b75a9392a751ac720f128c05fc2ca3826
+FAIL       cunit-net-rtobackoff: 1 tests run, 1 failed, returned 0
+RUN FAIL
+--- cunit-net-rtobackoff
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: RTOBACKOFF_Suite
+  Test: a connection outlasts half a minute of silence ...
+    timeout 200 ms; 3200 ms after 5 s of silence, 0 ms after 32 s
+    the way open again: nothing arrives, error 65
+FAILED
+    1. testRTOBACKOFF:cunit-net-rtobackoff.c:117  - CU_ASSERT_EQUAL(err,0)
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       10         3       n/a       n/a
+     Tests        :        1         1         0         0
+Elapsed Time: 62.040(s)
+    timeout 200 ms; 3200 ms after 5 s of silence, 0 ms after 32 s
+    the way open again: nothing arrives, error 65
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       10         3       n/a       n/a
+     Tests        :        1         1         0         0
+Elapsed Time: 62.020(s)
+
+=== m36-x86
+stack=~/aros-mdns/.work/stacks/integ9
+guest_net=0
+smp=no net_cpus= test_cpus=
+scripts=b81c041668e52431
+date=2026-12-24T01:12:05Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       cunit-net-rtobackoff: 1 tests run, 0 failed, returned 0
+PARTIAL    cunit-net-tcpinfo: 25 tests run, 0 failed, returned 0
+PASS       cunit-net-timers: 2 tests run, 0 failed, returned 0
+RUN PARTIAL
+--- cunit-net-rtobackoff
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: RTOBACKOFF_Suite
+  Test: a connection outlasts half a minute of silence ...
+    timeout 200 ms; 3200 ms after 5 s of silence, 12800 ms after 32 s
+    the way open again: the data arrives, error 0
+passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :        9         0       n/a       n/a
+     Tests        :        1         0         0         0
+Elapsed Time: 38.420(s)
+    timeout 200 ms; 3200 ms after 5 s of silence, 12800 ms after 32 s
+    the way open again: the data arrives, error 0
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :        9         0       n/a       n/a
+     Tests        :        1         0         0         0
+Elapsed Time: 38.420(s)
+
+=== m36-68
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:12:10Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+UNFINISHED guest: did not get to the end of its script
+PASS       cunit-net-rtobackoff: 1 tests run, 0 failed, returned 0
+UNFINISHED poolstat: did not return; phase observe did not end; did not reach its end
+RUN UNFINISHED
+--- cunit-net-rtobackoff
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: RTOBACKOFF_Suite
+  Test: a connection outlasts half a minute of silence ...
+    timeout 200 ms; 3200 ms after 5 s of silence, 12800 ms after 32 s
+    the way open again: the data arrives, error 0
+passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :        9         0       n/a       n/a
+     Tests        :        1         0         0         0
+Elapsed Time: 38.900(s)
+    timeout 200 ms; 3200 ms after 5 s of silence, 12800 ms after 32 s
+    the way open again: the data arrives, error 0
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :        9         0       n/a       n/a
+     Tests        :        1         0         0         0
+Elapsed Time: 38.720(s)
+

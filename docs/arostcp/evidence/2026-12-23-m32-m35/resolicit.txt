@@ -1,0 +1,158 @@
+### g2-m24-a-1 cunit-net-ndstate6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m24-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:07:57Z
+stack_origin=17437be325e6a37611a2b447ad06bddb7f2c5730
+stack_branch=claude/at-m24-solicit
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+tests_changes=0
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-ndstate6: 5 tests run, 1 failed, returned 0
+RUN FAIL
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth0, index 3: given up after 3.3 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth0, index 21, 3 s announced: given up after 9.4 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 56 and 96 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+  Test: and again when the interface was down ...
+    Router Solicitations: 0, and 1 of others on the link after down and up
+
+    Router Solicitations: 0, and 0 of others on the link; the first was answered
+FAILED
+    1. testNDSTATE6_AGAIN:cunit-net-ndstate6.c:400  - CU_ASSERT_EQUAL(n,1)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       70         2       n/a       n/a
+     Tests        :        5         1         0         0
+
+### g2-m24-a-2 cunit-net-ndstate6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m24-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:07:57Z
+stack_origin=17437be325e6a37611a2b447ad06bddb7f2c5730
+stack_branch=claude/at-m24-solicit
+stack_patches=
+stack_scripts=a8dbacabce6f15f5
+tests_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+tests_changes=0
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-ndstate6: 5 tests run, 1 failed, returned 0
+RUN FAIL
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.4 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 9.4 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 56 and 90 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+  Test: and again when the interface was down ...
+    Router Solicitations: 0, and 1 of others on the link after down and up
+
+    Router Solicitations: 0, and 0 of others on the link; the first was answered
+FAILED
+    1. testNDSTATE6_AGAIN:cunit-net-ndstate6.c:400  - CU_ASSERT_EQUAL(n,1)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       70         2       n/a       n/a
+     Tests        :        5         1         0         0
+
+### g2-m34-a-1 cunit-net-ndstate6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m34-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:07:57Z
+stack_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+stack_branch=claude/at-m34-resolicit
+stack_patches=
+stack_scripts=13ebbd3512aede82
+tests_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+tests_changes=0
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+PASS       cunit-net-ndstate6: 5 tests run, 0 failed, returned 0
+RUN PASS
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth0, index 3: given up after 3.4 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth0, index 21, 3 s announced: given up after 9.4 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 56 and 96 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+  Test: and again when the interface was down ...
+    Router Solicitations: 3, and 1 of others on the link after down and up
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       70         0       n/a       n/a
+     Tests        :        5         0         0         0
+
+### g2-m34-a-2 cunit-net-ndstate6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m34-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:07:57Z
+stack_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+stack_branch=claude/at-m34-resolicit
+stack_patches=
+stack_scripts=13ebbd3512aede82
+tests_origin=fab002e7fde4e8e390007db507d94be1dea195bd
+tests_changes=0
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+PASS       cunit-net-ndstate6: 5 tests run, 0 failed, returned 0
+RUN PASS
+Suite: NDSTATE6_Suite
+  Test: an interface put back begins with the defaults ...
+    eth1, index 4: given up after 3.5 s
+passed
+  Test: an interface with a high number keeps what its router announces ...
+    eth1, index 22, 3 s announced: given up after 9.4 s
+passed
+  Test: routers are asked for three times ...
+    Router Solicitations: 3, and 1 of others on the link, at 16, 55 and 96 tenths of a second
+passed
+  Test: and no more once one has answered ...
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+  Test: and again when the interface was down ...
+    Router Solicitations: 3, and 1 of others on the link after down and up
+
+    Router Solicitations: 1, and 0 of others on the link; the first was answered
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       70         0       n/a       n/a
+     Tests        :        5         0         0         0
+

@@ -102,8 +102,11 @@ TARGET=m68k tests/arostcp/build-tests.sh <AROS tree>            # into .work/bin
 tests/arostcp/run-m68k.sh NAME 300 ref cunit-net-tcp cunit-net-inet6
 ```
 
-The central pair's image in Amiberry (68030, 64 MB), with the manifest, checks and judge of `run-guest.sh`. Loopback only: a test that needs
-an interface skips. Big-endian and 32 bits are real there; times are the emulator's and prove nothing.
+The central pair's image in Amiberry (68030, 64 MB), with the manifest, checks and judge of `run-guest.sh`. Big-endian and 32 bits are real
+there; times are the emulator's and prove nothing. **`GUEST_NET=1`** puts an A2065 board on the tap aros0 of a network namespace of its own
+(eth0 192.168.166.2; driver `A2065=FILE`); without it, loopback only, and a test that needs an interface skips. There is no second
+interface. At most four to six guests at once, with 900 s and more: with nine, one takes three minutes to start.
+Tests of `getifaddrs()` need `NETLIB=DIR` with an m68k `libnet.a`.
 
 ## Fault injection (`fault/`)
 
@@ -145,7 +148,7 @@ the end, so that BUILD holds the plain stack.
 
 ## The public getifaddrs() (AT-M02)
 
-`build-tests.sh` links a test that includes `<ifaddrs.h>` with `NETLIB=DIR` (default `.work/at-m02`):
+`build-tests.sh` links a test that includes `<ifaddrs.h>` with `NETLIB=DIR` (default `.work/at-m25`):
 `include/ifaddrs.h` and `lib/libnet.a` of a build, as the central pair has neither.
 
 - `getifa [stop]`: the list and `errno` on whatever stack there is; `stop` ends the stack with the list in
@@ -195,5 +198,7 @@ the end, so that BUILD holds the plain stack.
 
 - `poolstat [SECONDS [STEP]]`: the pool's composition, the PCBs by state, and whether a connection and 1 MB go through.
 - `poolstat during C:PROGRAM`: the same, whenever it moves by much, while PROGRAM runs.
+- `rtolife [LIMIT]`: how long a connection that gets no answer holds out (AT-M36); asks for nothing newer than `SO_ERROR`, to run on old stacks.
+- `pairopen ROUNDS [PAIRS]`: opens connections, many at once, and says at which step one fails (AT-T12).
 - `poolstat idle N client|server|both`: N connections closed by one end first or by both; what stays, and for how long.
 - `afterclose N`: N connections one after another, then whether new ones work.

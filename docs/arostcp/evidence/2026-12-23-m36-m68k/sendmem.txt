@@ -1,0 +1,120 @@
+=== p2-during-m68k-i3
+stack=~/aros-mdns/.work/stacks/m68k-i3
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0
+scripts=e6682133dc27e05c
+date=2026-12-24T00:43:31Z
+stack_origin=b4d4e93ad8198954c79cc5d9126150da1bc5d491
+stack_branch=claude/arostcp-integration-3 (detached)
+tests_origin=bbf9048fe8b74322a9f173d9bff3ef2252ba0a55
+PASS       poolstat: program 1, samples 401; returned 0
+FAIL       cunit-net-sendmem: 5 tests run, 1 failed, returned 0
+RUN FAIL
+--- cunit-net-sendmem
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 24 ENOBUFS, 44 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg(), three vectors ...
+    connection 4: 93588 bytes taken, 48988 arrived
+    160 connections, 24 ENOBUFS, 43 short; 1 wrong counts, 0 bad, 7 stalled FAILED
+    1. exhaust:cunit-net-sendmem.c:217  - CU_ASSERT_EQUAL(stalled,0)
+  Test: write() on the descriptor ...
+    160 connections, 24 ENOBUFS, 42 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 27 ENOBUFS, 37 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         2       n/a       n/a
+     Tests        :        5         1         0         0
+Elapsed Time: 179.460(s)
+
+=== m36-mem-a
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:12:10Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+RUN PASS
+--- cunit-net-sendmem
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 23 ENOBUFS, 45 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg(), three vectors ...
+    160 connections, 25 ENOBUFS, 38 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 23 ENOBUFS, 43 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 24 ENOBUFS, 42 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         0       n/a       n/a
+     Tests        :        5         0         0         0
+Elapsed Time: 151.000(s)
+
+=== m36-mem-b
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:12:10Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+PASS       cunit-net-sendmem: 5 tests run, 0 failed, returned 0
+RUN PASS
+--- cunit-net-sendmem
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    160 connections, 27 ENOBUFS, 38 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: sendmsg(), three vectors ...
+    160 connections, 23 ENOBUFS, 43 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 24 ENOBUFS, 42 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 26 ENOBUFS, 40 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         0       n/a       n/a
+     Tests        :        5         0         0         0
+Elapsed Time: 127.060(s)
+
+=== m36-mem-c
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=0
+scripts=b81c041668e52431
+date=2026-12-24T01:12:10Z
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+tests_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+FAIL       cunit-net-sendmem: 5 tests run, 1 failed, returned 0
+RUN FAIL
+--- cunit-net-sendmem
+     CUnit - A unit testing framework for C - Version 3.5.5-cunity
+     http://cunit.sourceforge.net/
+Suite: SENDMEM_Suite
+  Test: send(): takes what it says, out of buffers ...
+    61 connections, 16 ENOBUFS, 50 short; 0 wrong counts, 0 bad, 0 stalled FAILED
+    1. exhaust:cunit-net-sendmem.c:156  - CU_ASSERT_EQUAL(made,PAIRS)
+  Test: sendmsg(), three vectors ...
+    160 connections, 23 ENOBUFS, 45 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: write() on the descriptor ...
+    160 connections, 26 ENOBUFS, 39 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: send() on a blocking socket ...
+    160 connections, 25 ENOBUFS, 41 short; 0 wrong counts, 0 bad, 0 stalled passed
+  Test: a transfer afterwards ...passed
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         1       n/a       n/a
+     Tests        :        5         1         0         0
+Elapsed Time: 136.360(s)
+

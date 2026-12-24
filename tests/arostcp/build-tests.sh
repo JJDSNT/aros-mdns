@@ -42,7 +42,7 @@ if [ "${NETLIB:-}" = none ]; then
 	k=; for x; do if grep -q "<ifaddrs.h>" "$x.c"; then echo "left out, needs NETLIB: $x"; else k="$k $x"; fi; done; set -- $k
 fi
 export HONEST="$bin/honest.o -Wl,--wrap=CU_assertImplementation,--wrap=CU_basic_run_tests"
-export W bin; export NETLIB=${NETLIB:-$W/at-m02}
+export W bin; export NETLIB=${NETLIB:-$W/at-m25}
 printf '%s\n' "$@" | xargs -P"$(nproc)" -I{} sh -c \
 	'grep -q "<ifaddrs.h>" "$1.c" && net="-I$NETLIB/include $NETLIB/lib/libnet.a"; $CC -O2 -Wall -Wno-unused-function $INC -o "$bin/$1" "$1.c" $HONEST "$LIB/libcunit.a" -lposixc ${net:-} > "$bin/$1.log" 2>&1 || { echo "FAIL $1"; exit 1; }' sh {}
 echo "built $# tests"

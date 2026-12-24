@@ -1,0 +1,64 @@
+### g1-m22-a cunit-net-ndparams6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m22-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:04:59Z
+stack_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+stack_branch=claude/at-m22-ndstate
+stack_patches=
+stack_scripts=1854d5f9a3206b6e
+tests_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+tests_changes=11
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-ndparams6: 3 tests run, 2 failed, returned 0
+RUN FAIL
+Suite: NDPARAMS6_Suite
+  Test: the hop limit a router announces is used on its link ...
+    UDP, TCP, ICMPv6: 64 64 64, 33 33 33 with 33 announced, then 64 64 64
+passed
+  Test: and nowhere else ...
+    to ::1: 64, with 33 announced on eth0: 33
+FAILED
+    1. testNDPARAMS6_ELSEWHERE:cunit-net-ndparams6.c:271  - CU_ASSERT_EQUAL(with,64)
+  Test: a neighbour is probed after the reachable time announced ...
+    not probed within 13 s
+FAILED
+    1. testNDPARAMS6_REACHABLE:cunit-net-ndparams6.c:298  - at >= 50 && at <= 110
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         2       n/a       n/a
+     Tests        :        3         2         0         0
+
+### g2-m33-a cunit-net-ndparams6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m33-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:07:57Z
+stack_origin=9bec6a57f962422ac9b573cdb07c70e4bd604872
+stack_branch=claude/at-m33-linkparams
+stack_patches=
+stack_scripts=13ebbd3512aede82
+tests_origin=ae92bc10664d40c52d9169f1c21add0a424c35fd
+tests_changes=11
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+PASS       cunit-net-ndparams6: 3 tests run, 0 failed, returned 0
+RUN PASS
+Suite: NDPARAMS6_Suite
+  Test: the hop limit a router announces is used on its link ...
+    UDP, TCP, ICMPv6: 64 64 64, 33 33 33 with 33 announced, then 64 64 64
+passed
+  Test: and nowhere else ...
+    to ::1: 64, with 33 announced on eth0: 64
+passed
+  Test: a neighbour is probed after the reachable time announced ...
+    probed after 9.4 s
+passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       26         0       n/a       n/a
+     Tests        :        3         0         0         0
+

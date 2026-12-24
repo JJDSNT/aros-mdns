@@ -87,4 +87,7 @@ other two's as upstream does ([matrix](evidence/2026-12-23-at-m01/matrix.txt)): 
 - **State in each:** run on hosted x86_64, one CPU and SMP; compiled for m68k, not run; nothing big-endian.
 
 **Before any of these goes upstream:** `~/aros-sdk/tools/precodacy.sh` on each branch. Run on AT-M22 on 2026-12-23 it names a parameter that can be
-`const` and `strlen`, `strncpy`, `strcpy` in the new test. The other branches of AT-M21 to AT-M29 were not run through it.
+`const` and `strlen`, `strncpy`, `strcpy` in the new test. The branches of AT-M21 to AT-M29, AT-M32 to AT-M35 and AT-P01 were run
+through it the same day: only style (`const`, scope, bounded copies), nearly all in tests, to be settled when a branch is
+prepared. Two warnings about null pointers in the stack were read and are none: `rtinfo_update()` (AT-M27) returns when
+`MALLOC()` gave nothing, and `getifaddrs()` (AT-M25) adds to a null list only with no interface, and does not use it.

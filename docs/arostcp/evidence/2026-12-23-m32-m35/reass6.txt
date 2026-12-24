@@ -1,0 +1,154 @@
+### e2-ref cunit-net-reass6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=ref
+scripts=13ebbd3512aede82
+date=2026-12-24T00:00:50Z
+stack_origin=the pair
+tests_origin=93db48408be29939ccac8a08b78738d7af9538c1
+tests_changes=1
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-reass6: 11 tests run, 8 failed, returned 0; failed in each run: 7, 8
+RUN FAIL
+Suite: REASS6_Suite
+  Test: a datagram in fragments ...passed
+  Test: after more fragments than are held ...
+    6 of 20 arrived
+FAILED
+    1. testREASS6_ORPHANS:cunit-net-reass6.c:103  - CU_ASSERT_EQUAL(good,20)
+  Test: between fragments of others ...
+    10 of 10 arrived
+passed
+  Test: after a datagram of too many ...FAILED
+    1. testREASS6_TOO_MANY:cunit-net-reass6.c:122  - whole()
+  Test: fragments out of order ...FAILED
+    1. testREASS6_ORDER:cunit-net-reass6.c:215  - CU_ASSERT_EQUAL(arrived(),1)
+  Test: a fragment that comes twice ...FAILED
+    1. testREASS6_TWICE:cunit-net-reass6.c:234  - CU_ASSERT_EQUAL(arrived(),1)
+  Test: fragments that overlap ...passed
+  Test: fragments that disagree about the end ...passed
+  Test: an end past what a packet can have ...FAILED
+    1. testREASS6_TOO_LONG:cunit-net-reass6.c:283  - whole()
+  Test: a header in front of the fragments ...FAILED
+    1. testREASS6_HEADERS:cunit-net-reass6.c:294  - CU_ASSERT_EQUAL(arrived(),1)
+  Test: headers that differ in length ...FAILED
+    1. testREASS6_HEADERS_DIFFER:cunit-net-reass6.c:303  - CU_ASSERT_EQUAL(arrived(),1)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       79        11       n/a       n/a
+     Tests        :       11         7         0         0
+
+### e2-m32-a cunit-net-reass6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m32-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:00:50Z
+stack_origin=928e333e2329200109734810005929a105e8d6b4
+stack_branch=claude/at-m32-fragdup
+stack_patches=
+stack_scripts=13ebbd3512aede82
+tests_origin=93db48408be29939ccac8a08b78738d7af9538c1
+tests_changes=1
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-reass6: 11 tests run, 2 failed, returned 0
+RUN FAIL
+Suite: REASS6_Suite
+  Test: a datagram in fragments ...passed
+  Test: after more fragments than are held ...
+    20 of 20 arrived
+passed
+  Test: between fragments of others ...
+    10 of 10 arrived
+passed
+  Test: after a datagram of too many ...passed
+  Test: fragments out of order ...passed
+  Test: a fragment that comes twice ...passed
+  Test: fragments that overlap ...passed
+  Test: fragments that disagree about the end ...passed
+  Test: an end past what a packet can have ...passed
+  Test: a header in front of the fragments ...FAILED
+    1. testREASS6_HEADERS:cunit-net-reass6.c:294  - CU_ASSERT_EQUAL(arrived(),1)
+  Test: headers that differ in length ...FAILED
+    1. testREASS6_HEADERS_DIFFER:cunit-net-reass6.c:303  - CU_ASSERT_EQUAL(arrived(),1)
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       79         3       n/a       n/a
+     Tests        :       11         2         0         0
+
+### e2-m35-a cunit-net-reass6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m35-a
+scripts=13ebbd3512aede82
+date=2026-12-24T00:00:50Z
+stack_origin=93db48408be29939ccac8a08b78738d7af9538c1
+stack_branch=claude/at-m35-reasshdr
+stack_patches=
+stack_scripts=13ebbd3512aede82
+tests_origin=93db48408be29939ccac8a08b78738d7af9538c1
+tests_changes=1
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+PASS       cunit-net-reass6: 11 tests run, 0 failed, returned 0
+RUN PASS
+Suite: REASS6_Suite
+  Test: a datagram in fragments ...passed
+  Test: after more fragments than are held ...
+    20 of 20 arrived
+passed
+  Test: between fragments of others ...
+    10 of 10 arrived
+passed
+  Test: after a datagram of too many ...passed
+  Test: fragments out of order ...passed
+  Test: a fragment that comes twice ...passed
+  Test: fragments that overlap ...passed
+  Test: fragments that disagree about the end ...passed
+  Test: an end past what a packet can have ...passed
+  Test: a header in front of the fragments ...passed
+  Test: headers that differ in length ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       79         0       n/a       n/a
+     Tests        :       11         0         0         0
+
+### d1-m28-a cunit-net-reass6
+pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+stack=~/aros-mdns/.work/stacks/m28-a
+scripts=13ebbd3512aede82
+date=2026-12-23T23:57:34Z
+stack_origin=d467a046e02bba948845710e317630bb7a8de60c
+stack_branch=claude/at-m28-reassembly
+stack_patches=
+stack_scripts=abb14f67189c8f0d
+tests_origin=db54ddc4501d114fc2d7c0679693789537e34e9c
+tests_changes=2
+tests_scripts=13ebbd3512aede82
+tests_pair=~/aros-sdk/hosted-x86_64/2026-12-22-d02e9b6ff6-gcc10.5
+FAIL       cunit-net-reass6: 9 tests run, 2 failed, returned 0
+RUN FAIL
+Suite: REASS6_Suite
+  Test: a datagram in fragments ...passed
+  Test: after more fragments than are held ...
+    20 of 20 arrived
+passed
+  Test: between fragments of others ...
+    10 of 10 arrived
+passed
+  Test: after a datagram of too many ...passed
+  Test: fragments out of order ...passed
+  Test: a fragment that comes twice ...FAILED
+    1. testREASS6_TWICE:cunit-net-reass6.c:213  - CU_ASSERT_EQUAL(arrived(),1)
+  Test: fragments that overlap ...passed
+  Test: fragments that disagree about the end ...FAILED
+    1. testREASS6_ENDS:cunit-net-reass6.c:235  - CU_ASSERT_EQUAL(arrived(),0)
+  Test: an end past what a packet can have ...passed
+
+Run Summary       -      Run    Failed  Inactive   Skipped
+     Suites       :        1         0         0         0
+     Asserts      :       66         4       n/a       n/a
+     Tests        :        9         2         0         0
+
