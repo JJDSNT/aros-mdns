@@ -1,0 +1,79 @@
+From 206f05867ff7c64503c4ebf27a28b2e4837bfec2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 14 Nov 2026 01:11:08 -0300
+Subject: mdns: the credits to amigazen Bonami where its code remains
+
+With bonami.library gone, the code of mdnsd and the tools that derives
+from amigazen Bonami stays, and so does its credit: mdns_dns.h, which came
+with mdns_dns.c from Bonami, had no notice at all and has amigazen's (and
+the SPDX line) now; LICENSE names both copyright holders of the files it
+covers; and the README says which parts derive from Bonami, that each
+keeps amigazen's notice, and that bonami.library itself is the Bonami
+project's.
+---
+ workbench/network/mdns/LICENSE    |  1 +
+ workbench/network/mdns/README.md  | 15 +++++++++++++--
+ workbench/network/mdns/mdns_dns.c |  1 +
+ workbench/network/mdns/mdns_dns.h |  4 ++++
+ 4 files changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/network/mdns/LICENSE b/workbench/network/mdns/LICENSE
+index 325b129ecdbf17b2fa051f5d85f12712e25c2c81..c356d4eec3ed8342d74d4f4e53b421bdad1cbf62 100644
+--- a/workbench/network/mdns/LICENSE
++++ b/workbench/network/mdns/LICENSE
+@@ -1,6 +1,7 @@
+ # BSD 2-Clause License
+ 
+ Copyright 2026 amigazen project
++Copyright 2026 Jaime Dias
+ 
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+diff --git a/workbench/network/mdns/README.md b/workbench/network/mdns/README.md
+index fde3812ba38ee8261d6682e2d7c7b95c4851e336..d7ee63826a652cb5e4961fc1eebf330da745a58f 100644
+--- a/workbench/network/mdns/README.md
++++ b/workbench/network/mdns/README.md
+@@ -186,5 +186,16 @@ Started by hand it runs until Ctrl-C.
+ | `tools/` | `dnssd`, `Nearby`, `Share`, `Handshake` |
+ | `services.d/mdns` | the service manager's entry |
+ 
+-Derived from [amigazen Bonami](https://github.com/amigazen/Bonami), under
+-its BSD 2-Clause license; see `LICENSE`.
++## Credits
++
++mdnsd and the tools are derived from
++[amigazen Bonami](https://github.com/amigazen/Bonami), under its BSD
++2-Clause license (`LICENSE`): the responder's DNS wire code, its answers
++for the host's name and for registered services, its main loop
++(`mdns_dns.c`, `mdns_host.c`, `mdns_net.c`, `mdns_packet.c`, `mdns_reg.c`,
++`mdnsd.c`, `mdnsd.h`), and the tools with their helpers and table of
++service types (`tools/`). Each of those files keeps amigazen's copyright
++notice. `bonami.library` itself, amigazen's interface, is no longer part
++of AROS: programs that use it take it from the Bonami project.
++`dnssd.library`, the cache, the link inventory and the session protocol
++are AROS's own.
+diff --git a/workbench/network/mdns/mdns_dns.c b/workbench/network/mdns/mdns_dns.c
+index 6473b4b7d7d1e92a3afa8443415470d0a1816c0e..983f8d8be60a94c68624338087e0fbbfbcaa711c 100644
+--- a/workbench/network/mdns/mdns_dns.c
++++ b/workbench/network/mdns/mdns_dns.c
+@@ -1,6 +1,7 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause
+  * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
+  *
+  * mdns_dns.c - DNS wire encode/decode (C89)
+  */
+diff --git a/workbench/network/mdns/mdns_dns.h b/workbench/network/mdns/mdns_dns.h
+index 03a0e7c1622767669ebf7e9b82a3775251d0f45e..d561385e2612293d62c29bc7b258594394580e7e 100644
+--- a/workbench/network/mdns/mdns_dns.h
++++ b/workbench/network/mdns/mdns_dns.h
+@@ -1,4 +1,8 @@
+ /*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
+  * mdns_dns.h - DNS wire format helpers (RFC 1035 / mDNS)
+  */
+ 

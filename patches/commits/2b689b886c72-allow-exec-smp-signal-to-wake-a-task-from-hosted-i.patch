@@ -1,0 +1,24 @@
+From 2b689b886c7270477e080cf7eec6dab48d7e076e Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 21:39:37 -0300
+Subject: Allow Exec SMP Signal to wake a task from hosted idle
+
+---
+ rom/exec/signal.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/rom/exec/signal.c b/rom/exec/signal.c
+index f9a853751cc6e008ec8f7ee0cd5f87312bfce9e0..c5eaefe17cdf1959aacbffd11b7f8c60a4b17646 100644
+--- a/rom/exec/signal.c
++++ b/rom/exec/signal.c
+@@ -334,8 +334,8 @@ void Exec_SignalSlow(struct Task *task, ULONG signalSet, struct ExecBase *SysBas
+                 krnSysCallReschedTask(task, TS_READY);
+             }
+ 
+-            /* Has it a higher priority than the running task? */
+-            if ((targetPri > thisTask->tc_Node.ln_Pri) && (thisTask->tc_State == TS_RUN))
++            /* An idle CPU checks TaskReady on return from the interrupt. */
++            if (thisTask && targetPri > thisTask->tc_Node.ln_Pri && thisTask->tc_State == TS_RUN)
+             {
+                 D(bug("[Exec] %s: Task has higher priority ...\n", __func__);)
+                 /*

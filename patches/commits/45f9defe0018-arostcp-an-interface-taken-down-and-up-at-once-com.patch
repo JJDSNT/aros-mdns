@@ -1,0 +1,634 @@
+From 45f9defe00189088c786f5e70f57875129fcbcd8 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 13:14:38 -0300
+Subject: AROSTCP: an interface taken down and up at once comes up
+
+SIOCSIFFLAGS put the device online only if no read was with the driver.
+The reads sana_down() aborts count until sana_poll() has seen them, so an
+interface put up again before the stack's task ran stayed offline: IFF_UP
+was set, the reads went back to the driver, failed there, and the
+interface went down by itself and stayed down. The test was IFF_UP itself
+until 23816a56a4, which had to tell an IFF_UP set before sana_up().
+
+- SSF_ONLINE says whether the device was put online and not taken offline
+  since. It replaces the count of reads for SIOCSIFFLAGS, a new address,
+  the configuration and the reads of a new link type.
+- Every request carries the generation of the interface it was sent in,
+  which changes when the device goes offline. The reply to an older one
+  says nothing about the device now: a read that comes back with
+  S2ERR_OUTOFSERVICE after the interface is up again, as drivers that
+  flush at S2_OFFLINE give it, does not take it down, and an ONLINE event
+  from before SIOCSIFFLAGS took it down does not put it up. Both were so
+  since AmiTCP.
+- Requests are sent with ln_Type cleared, as SendIO() does and the event
+  request did already, so CheckIO() is right about them.
+
+cunit-net-ifupdown takes an interface down and up after 0 to 50 ticks,
+over and over, idle and with traffic, and pings the neighbour through it.
+---
+ .../test/net/socket/cunit-net-ifupdown.c      | 317 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |   4 +
+ .../stacks/AROSTCP/bsdsocket/net/if_sana.c    |  91 +++--
+ .../stacks/AROSTCP/bsdsocket/net/if_sana.h    |   5 +
+ 5 files changed, 393 insertions(+), 25 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-ifupdown.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ifupdown.c b/developer/debug/test/net/socket/cunit-net-ifupdown.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..49d94bda926dde0965301886e00edf4dc200a269
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-ifupdown.c
+@@ -0,0 +1,317 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for an interface taken down and brought up (SIOCSIFFLAGS)
++    after 0 to 50 ticks, over and over, idle and with traffic both ways: it
++    is up as soon as the second request returns, stays up, takes what is
++    sent, and packets go out and come in again. The reads aborted by the
++    first request had not been seen by the stack at a second one that came
++    at once, so the device was not put online again and the interface went
++    down by itself.
++
++    Usage:  cunit-net-ifupdown [IFNAME [NEIGHBOUR]]  (default eth0, and its
++    address with 1 as its last octet - on hosted AROS, the host side of the
++    tap - which has to answer pings). An interface found down is put up; the
++    tests are skipped, with the reason, when what they need is not there.
++
++    What it was made for shows only when the interface is the one user of
++    its device: with another opener, also of another unit, the stack does
++    not put the device offline.
++*/
++
++#define __CONFIG_ROADSHOW__     /* inet_pton() */
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <netinet/in_systm.h>
++#include <netinet/ip.h>
++#include <netinet/ip_icmp.h>
++
++struct Library *SocketBase = NULL;
++
++static const char *ifname = "eth0";
++static struct in_addr ours, peer;
++static const char *why;         /* why the tests are left out, NULL if not */
++static int icmp = -1;
++static unsigned short seq;
++
++#define PING_ID 0x4955
++#define BURST   32
++
++#define NEED_IF() do { if (why != NULL) { ST_SKIP(why); return; } } while (0)
++
++static int init_suite(void) { return SocketBase == NULL ? -1 : 0; }
++static int clean_suite(void) { return 0; }
++
++/* The interface's flags; with set, IFF_UP set (up 1) or cleared first. */
++static int flags(int set, int up)
++{
++    struct ifreq ifr;
++    int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++    if (s < 0)
++        return -1;
++    bzero(&ifr, sizeof(ifr));
++    snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++    r = IoctlSocket(s, SIOCGIFFLAGS, (char *)&ifr);
++    if (r == 0 && set) {
++        if (up)
++            ifr.ifr_flags |= IFF_UP;
++        else
++            ifr.ifr_flags &= ~IFF_UP;
++        r = IoctlSocket(s, SIOCSIFFLAGS, (char *)&ifr);
++    }
++    CloseSocket(s);
++    return r == 0 ? (ifr.ifr_flags & 0xffff) : -1;
++}
++
++/* An echo request with len bytes of data to the neighbour; 0 or errno. */
++static int ping(int len)
++{
++    static union {
++        struct icmp h;
++        unsigned short w[(ICMP_MINLEN + 1400) / 2];
++    } p;
++    struct sockaddr_in d;
++    unsigned long sum = 0;
++    int i;
++
++    bzero(&p, sizeof(p));
++    p.h.icmp_type = ICMP_ECHO;
++    p.h.icmp_id = htons(PING_ID);
++    p.h.icmp_seq = htons(++seq);
++    /* one's complement: the sum is the same in either byte order */
++    for (i = 0; i < (ICMP_MINLEN + len) / 2; i++)
++        sum += p.w[i];
++    sum = (sum >> 16) + (sum & 0xffff);
++    sum += sum >> 16;
++    p.h.icmp_cksum = (unsigned short)~sum;
++    bzero(&d, sizeof(d));
++    d.sin_len = sizeof(d);
++    d.sin_family = AF_INET;
++    d.sin_addr = peer;
++    return sendto(icmp, &p, ICMP_MINLEN + len, 0, (struct sockaddr *)&d, sizeof(d)) < 0 ?
++           Errno() : 0;
++}
++
++/* Whether the answer to ping from or a later one is there. */
++static int answered(unsigned short from)
++{
++    static union {
++        struct ip ip;
++        unsigned char b[2048];
++    } r;
++    int n, ok = 0;
++
++    while ((n = recv(icmp, &r, sizeof(r), MSG_DONTWAIT)) > 0) {
++        int hl = r.ip.ip_hl << 2;
++        struct icmp ic;
++
++        if (n < hl + ICMP_MINLEN || r.ip.ip_src.s_addr != peer.s_addr)
++            continue;
++        bzero(&ic, sizeof(ic));
++        memcpy(&ic, r.b + hl, ICMP_MINLEN);
++        if (ic.icmp_type == ICMP_ECHOREPLY && ntohs(ic.icmp_id) == PING_ID &&
++                (short)(ntohs(ic.icmp_seq) - from) >= 0)
++            ok = 1;
++    }
++    return ok;
++}
++
++/*
++ * One cycle: down, ticks, up. Returns what went wrong, 0 if nothing: 1 not up
++ * when the request returned, 2 went down later, 4 a packet was refused,
++ * 8 nothing came in within 2 s. An interface found down is recovered for the
++ * next cycle, after what it did was noted.
++ */
++static int cycle(int ticks, int traffic)
++{
++    unsigned short from;
++    int i, bad = 0, got = 0;
++
++    for (i = 0; traffic && i < BURST; i++)
++        ping(1400);         /* may find the queue full */
++    if (flags(1, 0) < 0)
++        return -1;
++    if (ticks)
++        Delay(ticks);
++    if (flags(1, 1) < 0)
++        return -1;
++    if (!(flags(0, 0) & IFF_UP))
++        bad |= 1;
++    from = seq + 1;
++    for (i = 0; i < 50 && !got; i++) {
++        if (i % 5 == 0 && ping(56) != 0)
++            bad |= 4;
++        Delay(2);
++        got = answered(from);
++        if (!(flags(0, 0) & IFF_UP))
++            bad |= 2;
++    }
++    if (!got)
++        bad |= 8;
++    if (bad) {
++        flags(1, 0);
++        Delay(TICKS_PER_SECOND / 2);
++        flags(1, 1);
++        Delay(TICKS_PER_SECOND / 2);
++    }
++    return bad;
++}
++
++static void matrix(int traffic)
++{
++    static const int wait[] = { 0, 1, 2, 5, 10, 50 };
++    int w, r;
++
++    for (w = 0; w < (int)(sizeof(wait) / sizeof(wait[0])); w++) {
++        int reps = wait[w] == 50 ? 3 : 8, failed = 0, how = 0;
++
++        for (r = 0; r < reps; r++) {
++            int bad = cycle(wait[w], traffic);
++
++            failed += bad != 0;
++            how |= bad;
++        }
++        printf("\n    %2d ticks: %d of %d cycles failed (%x) ", wait[w], failed, reps, how);
++        CU_ASSERT_EQUAL(failed, 0);
++    }
++}
++
++void testIFUPDOWN_IDLE(void)
++{
++    NEED_IF();
++    matrix(0);
++}
++
++void testIFUPDOWN_TRAFFIC(void)
++{
++    NEED_IF();
++    matrix(1);
++}
++
++/* Cycles with nothing between them, then one that is looked at. */
++void testIFUPDOWN_TIMES(void)
++{
++    int i, t;
++
++    NEED_IF();
++    for (t = 0; t < 2; t++) {
++        for (i = 0; i < 20; i++) {
++            if (t)
++                ping(1400);
++            CU_ASSERT(flags(1, 0) >= 0);
++            CU_ASSERT(flags(1, 1) >= 0);
++        }
++        CU_ASSERT_EQUAL(cycle(0, t), 0);
++    }
++}
++
++/* Down it stays down, with the requests of before all back. */
++void testIFUPDOWN_DOWN(void)
++{
++    int i, up = 0, r;
++
++    NEED_IF();
++    for (i = 0; i < BURST; i++)
++        ping(1400);
++    CU_ASSERT(flags(1, 0) >= 0);
++    r = ping(56);
++    for (i = 0; i < 20; i++) {
++        up += (flags(0, 0) & IFF_UP) != 0;
++        Delay(5);
++    }
++    CU_ASSERT_EQUAL(up, 0);
++    CU_ASSERT_EQUAL(r, ENETDOWN);
++    CU_ASSERT(flags(1, 1) >= 0);
++    CU_ASSERT_EQUAL(cycle(0, 0), 0);
++}
++
++/*
++ * What the tests need, had or said to be missing (the reason, NULL if
++ * nothing is): an interface with an IPv4 address, up - one that an earlier
++ * program or test left down is put up - the address no longer probed, and a
++ * neighbour that answers.
++ */
++static const char *prepare(const char *neighbour)
++{
++    struct ifreq ifr;
++    int i, f;
++
++    bzero(&ifr, sizeof(ifr));
++    snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++    icmp = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
++    if (icmp < 0)
++        return "no raw ICMP socket";
++    f = flags(0, 0);
++    if (f < 0)
++        return "no such interface";
++    if (IoctlSocket(icmp, SIOCGIFADDR, (char *)&ifr) != 0 ||
++            ((struct sockaddr_in *)&ifr.ifr_addr)->sin_family != AF_INET)
++        return "no IPv4 address on the interface";
++    ours = peer = ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr;
++    ((unsigned char *)&peer)[3] = 1;
++    if (neighbour != NULL && inet_pton(AF_INET, neighbour, &peer) != 1)
++        return "the neighbour given is not an IPv4 address";
++    if (!(f & IFF_UP)) {
++        printf("%s was down: put up for the tests\n", ifname);
++        flags(1, 0);
++        Delay(TICKS_PER_SECOND / 2);
++        flags(1, 1);
++        Delay(TICKS_PER_SECOND);
++        if (!(flags(0, 0) & IFF_UP))
++            return "the interface is down and does not come up";
++    }
++    if (!st_ready_wait(ifname, ours))
++        return "the interface's IPv4 address is not usable";
++    for (i = 0; i < 50; i++) {
++        if (i % 5 == 0)
++            ping(56);
++        Delay(2);
++        if (answered(1))
++            return NULL;
++    }
++    return "the neighbour does not answer pings";
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++
++    if (argc > 1)
++        ifname = argv[1];
++    SocketBase = OpenLibrary("bsdsocket.library", 3);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping IFUPDOWN tests\n");
++        return 0;
++    }
++    if (st_skip_program("cunit-net-ifupdown", ST_V4)) {
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    why = prepare(argc > 2 ? argv[2] : NULL);
++
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("IFUPDOWN_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "down and up, idle", testIFUPDOWN_IDLE) ||
++        !CU_add_test(p, "down and up under traffic", testIFUPDOWN_TRAFFIC) ||
++        !CU_add_test(p, "one after another", testIFUPDOWN_TIMES) ||
++        !CU_add_test(p, "down it stays down", testIFUPDOWN_DOWN))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    /* once, without the automated run of the others: it takes over a minute */
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_cleanup_registry();
++    if (icmp >= 0)
++        CloseSocket(icmp);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index e7fb686fd77453c2fe76241ef41cc1d2dcf8c8fb..1c4c86c91a377b77aa5f7b510c2e15293919b125 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -34,6 +34,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-icmp6err \
+     cunit-net-ifalias \
+     cunit-net-iflist \
++    cunit-net-ifupdown \
+     cunit-net-inet6 \
+     cunit-net-iovec \
+     cunit-net-keepalive \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 10b9ffb0f750e352be3e02b24fc85995083e37f7..2bf82e4c2b3fbf383e4f67f0c6f686003ec9cb5d 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -1269,6 +1269,10 @@ locals before summing rather than reading them through a `u_int16_t *` taken fro
+   on it would `Remove()` it from the port again, through stale links. The request is made again
+   when the interface is next online; one the driver answered "offline" just before, still waiting
+   on the port when the interface is put down and up again, is taken back and sent again.
++- Whether the device is online is `SSF_ONLINE`, not `IFF_UP` (which can be set before `sana_up()`)
++  nor the count of reads with the driver (which includes those `sana_down()` aborted until
++  `sana_poll()` has seen them). Requests carry the interface's generation (`ss_gen`), which changes
++  when the device goes offline: a reply to an older request says nothing about its state now.
+ - **DHCP across several interfaces.** The DHCP client (`kern/amiga_dhcp.c` launching `dhclient`) runs
+   one socket per interface, each bound to its link, so a second interface (e.g. a Bluetooth PAN
+   alongside ethernet) also gets an address; the default route, name servers and search domain follow
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+index 57c477daa4cf65a8781c7a1c78fe5035dc69fff8..6e1b962549f17a410aabac0b276317833bc77777 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+@@ -116,19 +116,40 @@ static int sana_linktype_wanted(int i);
+ static int sana_watchdog(int unit);
+ 
+ /*
+- * Whether the interface has been brought online by sana_up(): it has read
+- * requests with its driver. Of any link type - which families are part of
+- * the running stack decides which types are read.
++ * Every request of an interface goes to its driver here: stamped with the
++ * interface's generation (ss_gen), and in flight - ln_Type cleared, as
++ * SendIO() does - until the driver replies to it, which is what CheckIO() and
++ * WaitIO() go by whatever the driver does with the request meanwhile.
++ * MUST be called at splimp()
+  */
+-static inline int
+-sana_reading(struct sana_softc *ssc)
++static inline void
++sana_submit(struct sana_softc *ssc, struct IOIPReq *req)
+ {
+-    int i;
++    req->ioip_gen = ssc->ss_gen;
++    req->ioip_s2.ios2_Req.io_Message.mn_Node.ln_Type = 0;
++    BeginIO((struct IORequest *)req);
++}
+ 
+-    for(i = 0; i < SANA_PT_MAX; i++)
+-        if(ssc->ss_pt[i].sent != 0)
+-            return 1;
+-    return 0;
++/*
++ * Whether a reply is of a request from before the interface last went
++ * offline (sana_offline()). A driver may give it at any time after that, also
++ * once the interface is online again, and with any error: it tells nothing
++ * about the state the device is in now. A read is just sent again, and if
++ * the device is offline that one fails with the generation of now.
++ */
++#define sana_stale(ssc, req) ((req)->ioip_gen != (ssc)->ss_gen)
++
++/*
++ * The device is offline, or about to be: what is with the driver now is of
++ * the past, and SIOCSIFFLAGS, an address or the configuration puts the
++ * interface online again.
++ * MUST be called at splimp()
++ */
++static inline void
++sana_offline(struct sana_softc *ssc)
++{
++    ssc->ss_cflags &= ~SSF_ONLINE;
++    ssc->ss_gen++;
+ }
+ 
+ /*
+@@ -648,12 +669,15 @@ sana_ioctl(register struct ifnet *ifp, int cmd, caddr_t data)
+ 
+         /*
+          * Bring the device online if the user wants IFF_UP, the driver
+-         * has been initialised (IFF_DRV_RUNNING), but sana_up() hasn't
+-         * actually been called yet (no read requests queued).
++         * has been initialised (IFF_DRV_RUNNING), but it is not online:
++         * sana_up() not called yet, or sana_down() since. Not told by
++         * IFF_UP, which can be set before sana_up(), nor by the reads
++         * with the driver: those sana_down() aborted count until
++         * sana_poll() has seen them.
+          */
+         if((ifr->ifr_flags & IFF_UP) &&
+                 (ssc->ss_if.if_flags & IFF_DRV_RUNNING) &&
+-                !sana_reading(ssc)) {
++                !(ssc->ss_cflags & SSF_ONLINE)) {
+             D(bug("[AROSTCP:SANA] %s: SIFFLAGS bringing interface up .. \n", __func__));
+             sana_up(ssc);
+         }
+@@ -696,12 +720,12 @@ sana_ioctl(register struct ifnet *ifp, int cmd, caddr_t data)
+             sana_run(ssc, ssc->ss_reqno, ifa);
+         }
+         /*
+-         * Use "no read requests sent" instead of !IFF_UP to detect whether
++         * Use SSF_ONLINE instead of !IFF_UP to detect whether
+          * the device has actually been brought online.  IFF_UP may already be
+          * set by a prior SIOCSIFFLAGS from the DHCP client's PREINIT phase, but
+          * that does not mean sana_up() (CmdOnline + CmdRead) has been called.
+          */
+-        if((ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !sana_reading(ssc)) {
++        if((ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !(ssc->ss_cflags & SSF_ONLINE)) {
+             if(ssc->ss_cflags & SSF_NOUP) {
+                 D(bug("[AROSTCP:SANA] %s: SIFADDR Clearing interface NOUP flag .. \n", __func__));
+                 ssc->ss_cflags &= ~SSF_NOUP;
+@@ -725,7 +749,7 @@ sana_ioctl(register struct ifnet *ifp, int cmd, caddr_t data)
+             D(bug("[AROSTCP:SANA] %s: SIOCAIFADDR_IN6 set interface as running ..\n", __func__));
+             sana_run(ssc, ssc->ss_reqno, ifa);
+         }
+-        if((ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !sana_reading(ssc)) {
++        if((ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !(ssc->ss_cflags & SSF_ONLINE)) {
+             if(ssc->ss_cflags & SSF_NOUP) {
+                 D(bug("[AROSTCP:SANA] %s: SIOCAIFADDR_IN6 Clearing interface NOUP flag ..\n", __func__));
+                 ssc->ss_cflags &= ~SSF_NOUP;
+@@ -773,7 +797,7 @@ sana_bringup(struct ifnet *ifp, int online)
+     s = splimp();
+     if(!(ssc->ss_if.if_flags & IFF_DRV_RUNNING))
+         sana_run(ssc, ssc->ss_reqno, NULL);
+-    if(online && (ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !sana_reading(ssc)) {
++    if(online && (ssc->ss_if.if_flags & IFF_DRV_RUNNING) && !(ssc->ss_cflags & SSF_ONLINE)) {
+         /* the line said UP: nothing is left for a first address to hold back */
+         ssc->ss_cflags &= ~SSF_NOUP;
+         sana_up(ssc);
+@@ -977,7 +1001,7 @@ sana_send_read(struct sana_softc *ssc, WORD count, ULONG type, ULONG mtu,
+         req->ioip_s2.ios2_Req.io_Flags = flags;
+         if(!ioip_alloc_mbuf(req, mtu))
+             goto no_resources;
+-        BeginIO((struct IORequest *)req);
++        sana_submit(ssc, req);
+     }
+     return i;
+ 
+@@ -1081,7 +1105,7 @@ sana_linktype_resume(int index)
+ 
+         /* online: put there by sana_up(), and reading */
+         if((ssc->ss_if.if_flags & (IFF_UP | IFF_DRV_RUNNING)) != (IFF_UP | IFF_DRV_RUNNING) ||
+-                !sana_reading(ssc) || pt->reqno <= pt->sent)
++                !(ssc->ss_cflags & SSF_ONLINE) || pt->reqno <= pt->sent)
+             continue;
+         sent = sana_send_read(ssc, pt->reqno - pt->sent, pt->type,
+                               lt->lt_mtu ? lt->lt_mtu : ssc->ss_if.if_mtu,
+@@ -1157,6 +1181,7 @@ sana_restore(struct sana_softc *ssc)
+ 
+     s = splimp();
+     ssc->ss_if.if_flags |= IFF_UP;
++    ssc->ss_cflags |= SSF_ONLINE;
+     GetSysTime(&now);
+     ssc->ss_if.if_data.ifi_aros_ontime.tv_secs = now.tv_secs;
+     ssc->ss_if.if_data.ifi_aros_ontime.tv_micro = now.tv_micro;
+@@ -1247,6 +1272,7 @@ sana_down(struct sana_softc *ssc)
+ 
+     DSANA(__log(LOG_DEBUG, "sana_down(%s%d) called", ssc->ss_if.if_name, ssc->ss_if.if_unit);)
+     gui_set_interface_state(&ssc->ss_if, MIAMIPANELV_AddInterface_State_GoingOffline);
++    sana_offline(ssc);
+     /* Completed, Remove()'d requests are not aborted */
+     while(req) {
+         if(!CheckIO((struct IORequest *)req)) {
+@@ -1312,14 +1338,17 @@ sana_read(struct sana_softc *ssc, struct IOIPReq *req,
+     case S2ERR_OUTOFSERVICE:
+         /*
+          * Somebody put Sana-II driver offline.
+-         * We put down also the network interface
++         * We put down also the network interface - unless the read is
++         * from before sana_down(): a driver may fail those with this
++         * error, and the interface may be online again by now.
+          */
+-        if(ssc->ss_if.if_flags & IFF_UP) {
++        if((ssc->ss_if.if_flags & IFF_UP) && !sana_stale(ssc, req)) {
+             /* Show a log message */
+             sana2perror(ssc->ss_if.if_name, (struct IOSana2Req *)req);
+ 
+             /* tell it to protocols */
+             if_down((struct ifnet *)ssc);
++            sana_offline(ssc);
+ 
+             /* Free mbufs allocated for packet */
+             m_freem(req->ioip_reserved);
+@@ -1328,9 +1357,10 @@ sana_read(struct sana_softc *ssc, struct IOIPReq *req,
+             /* Order an notify when driver is put back online */
+             ssc->ss_eventsent++;
+             req->ioip_s2.ios2_Req.io_Command = S2_ONEVENT;
++            req->ioip_s2.ios2_Req.io_Flags = 0;
+             req->ioip_s2.ios2_WireError = S2EVENT_ONLINE;
+             req->ioip_dispatch = sana_online;
+-            BeginIO((struct IORequest *)req);
++            sana_submit(ssc, req);
+             req = NULL;
+             ssc->ss_if.if_flags &= ~IFF_UP;
+             gui_set_interface_state(&ssc->ss_if, MIAMIPANELV_AddInterface_State_Offline);
+@@ -1364,7 +1394,7 @@ sana_read(struct sana_softc *ssc, struct IOIPReq *req,
+         }
+         if(ready) {
+             req->ioip_s2.ios2_Req.io_Flags = flags;
+-            BeginIO((struct IORequest *)req);
++            sana_submit(ssc, req);
+             splx(s);
+             return m;
+         }
+@@ -1551,6 +1581,17 @@ sana_online(struct sana_softc *ssc, struct IOIPReq *req)
+ {
+     LONG events = req->ioip_s2.ios2_WireError;
+ 
++    /*
++     * Not needed any more: the interface was put online meanwhile - or down
++     * (sana_down()), and an event that had already come does not undo that.
++     */
++    if((ssc->ss_cflags & SSF_ONLINE) || sana_stale(ssc, req)) {
++        ssc->ss_eventsent--;
++        req->ioip_dispatch = NULL;
++        AddHead((struct List *)&ssc->ss_freereq, (struct Node *)req);
++        return;
++    }
++
+     if(req->ioip_s2.ios2_Req.io_Error == 0 &&
+             events & S2EVENT_ONLINE) {
+         ssc->ss_eventsent--;
+@@ -1566,7 +1607,7 @@ sana_online(struct sana_softc *ssc, struct IOIPReq *req)
+         sana2perror("sana_online", (struct IOSana2Req *)req);
+         req->ioip_s2.ios2_Req.io_Command = S2_ONEVENT;
+         req->ioip_s2.ios2_WireError = S2EVENT_ONLINE;
+-        BeginIO((struct IORequest *)req);
++        sana_submit(ssc, req);
+     } else {
+         /* Aborted -- probably because "ifconfig xxx/0 down" */
+         ssc->ss_eventsent--;
+@@ -1677,7 +1718,7 @@ sana_start(struct sana_softc *ssc)
+         if(m->m_flags & (M_BCAST | M_MCAST))
+             ifp->if_omcasts++;
+ 
+-        BeginIO((struct IORequest *)req);
++        sana_submit(ssc, req);
+     }
+ }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
+index 660c73e8d101b70dc6bbe13b54284d5e8471dbe6..c17ccd17cf51b84dcce8eee4efef9ad1dc3b235b 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
+@@ -48,6 +48,7 @@ struct IOIPReq {
+   struct mbuf       *ioip_reserved;   /* reserved for packet */
+   struct mbuf       *ioip_packet;     /* packet */
+   struct IOIPReq    *ioip_next;	      /* allocation queue */
++  ULONG              ioip_gen;	      /* ss_gen when it was sent */
+ };
+ 
+ /*
+@@ -190,6 +191,7 @@ struct sana_softc {
+   ULONG           ss_execunit;
+   UBYTE           ss_name[IFNAMSIZ];
+   ULONG           ss_reloadseen;      /* reload generation this iface was last in config */
++  ULONG              ss_gen;	      /* counts the times it went offline */
+   struct sana_softc *ss_next;
+ };
+ 
+@@ -206,6 +208,9 @@ struct sana_softc {
+ #define SSF_NOUP    (1<<1)	      /* do not put online with the address */
+ #define SSF_DELAYUP (1<<2)	      /* configure once the API is shown */
+ 
++/* The device was put online (sana_restore()) and not offline since. */
++#define SSF_ONLINE  (1<<3)
++
+ /* Default configuration flags */
+ #define SS_CFLAGS (SSF_TRACK)
+ 

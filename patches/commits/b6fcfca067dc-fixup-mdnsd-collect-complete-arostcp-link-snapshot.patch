@@ -1,0 +1,38 @@
+From b6fcfca067dc4f8c941bf1855ac05e60494e86dc Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Thu, 12 Nov 2026 18:24:43 -0300
+Subject: fixup! mdnsd: collect complete AROSTCP link snapshots
+
+---
+ workbench/network/mdns/dnssd_link_aros.c | 2 +-
+ workbench/tools/InstallAROS/catalogs     | 2 +-
+ workbench/tools/SysExplorer/catalogs     | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/workbench/network/mdns/dnssd_link_aros.c b/workbench/network/mdns/dnssd_link_aros.c
+index d4bb37abea9dba07a661711c9ef92642fab01615..68afacaa6a2ec2ad3fcbdbaeb803810d33b4ccae 100644
+--- a/workbench/network/mdns/dnssd_link_aros.c
++++ b/workbench/network/mdns/dnssd_link_aros.c
+@@ -146,7 +146,7 @@ static int next_ipv4(const struct raw_snapshot *snapshot, size_t *offset,
+     item = (const struct ifreq *)((const char *)snapshot->ipv4 + *offset);
+     address = &item->ifr_addr;
+     step = address->sa_len < sizeof(*address) ?
+-        IFNAMSIZ + sizeof(*address) : IFNAMSIZ + address->sa_len;
++        IFNAMSIZ + sizeof(*address) : IFNAMSIZ + (size_t)address->sa_len;
+     if (step == 0u || step > snapshot->ipv4_used - *offset)
+         return -1;
+     *request = item;
+diff --git a/workbench/tools/InstallAROS/catalogs b/workbench/tools/InstallAROS/catalogs
+index f0aa0d24470a4ad772523c2a8e4b7b753b630f59..2399a01a7ced698415cbcf6322052aca6812b11f 160000
+--- a/workbench/tools/InstallAROS/catalogs
++++ b/workbench/tools/InstallAROS/catalogs
+@@ -1 +1 @@
+-Subproject commit f0aa0d24470a4ad772523c2a8e4b7b753b630f59
++Subproject commit 2399a01a7ced698415cbcf6322052aca6812b11f
+diff --git a/workbench/tools/SysExplorer/catalogs b/workbench/tools/SysExplorer/catalogs
+index fe9e98c539e4eed3686ee3856f9e16db9f132a62..cfd5d2a8551a345b27a2a70d44d208a0efac55d0 160000
+--- a/workbench/tools/SysExplorer/catalogs
++++ b/workbench/tools/SysExplorer/catalogs
+@@ -1 +1 @@
+-Subproject commit fe9e98c539e4eed3686ee3856f9e16db9f132a62
++Subproject commit cfd5d2a8551a345b27a2a70d44d208a0efac55d0

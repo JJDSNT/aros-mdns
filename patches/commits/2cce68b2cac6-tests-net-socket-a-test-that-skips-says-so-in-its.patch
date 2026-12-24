@@ -1,0 +1,1417 @@
+From 2cce68b2cac6d17982544f1c54f9b4bfde91278c Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 14:27:16 -0300
+Subject: tests/net/socket: a test that skips says so in its output
+
+A test that found what it needs missing left with
+CU_PASS("... - skipping"). CUnit counts that as passed and does not print
+the text, so the log of a run looked the same with the test done or not.
+Some returned with a line in no fixed form, one without any.
+
+ST_SKIP() in socktest.h prints "SKIP <test>: <reason>", the form
+st_add_test() and st_skip_program() have, and ST_SKIP_PART() "SKIP part of
+<test>: <reason>" when only some of a test was not done. CUnit's result is
+the same as before: a failure before a skip stays a failure.
+
+79 CU_PASS() and 12 other places, in 54 programs, use them. No condition,
+assertion or return of a test changes; the 12 count one assertion more. The
+Readme's section on tests has the convention.
+
+cunit-net-modlib uses them too, and cunit-net-netconfig has a line for each
+of the three tests it leaves out, not one for all.
+
+cunit-net-skip tests the two: each skip of a test has its line, a test that
+fails before or after one stays failed, and the ones after it run.
+---
+ .../debug/test/net/socket/cunit-net-acd.c     |   2 +-
+ .../debug/test/net/socket/cunit-net-addr6.c   |   2 +-
+ .../test/net/socket/cunit-net-addrflags6.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-addrsig.c |   4 +-
+ .../test/net/socket/cunit-net-adminmod.c      |  10 +-
+ .../test/net/socket/cunit-net-arpqueue.c      |   4 +-
+ .../test/net/socket/cunit-net-bindtodev6.c    |   4 +-
+ .../test/net/socket/cunit-net-clockstep.c     |   8 +-
+ .../debug/test/net/socket/cunit-net-cmsg.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-config.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-demand.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-filter6.c |   8 +-
+ .../debug/test/net/socket/cunit-net-frag6.c   |   2 +-
+ .../test/net/socket/cunit-net-hostname.c      |   2 +-
+ .../test/net/socket/cunit-net-icmp6err.c      |   2 +-
+ .../debug/test/net/socket/cunit-net-ifalias.c |   2 +-
+ .../debug/test/net/socket/cunit-net-iflist.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-inet6.c   |   6 +-
+ .../debug/test/net/socket/cunit-net-mcast6.c  |   2 +-
+ .../test/net/socket/cunit-net-mcast6if.c      |   2 +-
+ .../test/net/socket/cunit-net-mcastgone.c     |   2 +-
+ .../debug/test/net/socket/cunit-net-mld6.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-modlib.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-module.c  |   6 +-
+ .../test/net/socket/cunit-net-naflags6.c      |   2 +-
+ .../test/net/socket/cunit-net-narouter6.c     |   2 +-
+ .../test/net/socket/cunit-net-nd6cache.c      |   2 +-
+ .../test/net/socket/cunit-net-nd6limits.c     |   2 +-
+ .../test/net/socket/cunit-net-ndqueue6.c      |   6 +-
+ .../test/net/socket/cunit-net-netconfig.c     |  18 +-
+ .../debug/test/net/socket/cunit-net-netdb.c   |   4 +-
+ .../debug/test/net/socket/cunit-net-nud6.c    |   2 +-
+ .../test/net/socket/cunit-net-packetmod.c     |   3 +-
+ .../debug/test/net/socket/cunit-net-pfil.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-pktinfo.c |   4 +-
+ .../debug/test/net/socket/cunit-net-pmtu4.c   |   4 +-
+ .../debug/test/net/socket/cunit-net-pmtu6.c   |   4 +-
+ .../test/net/socket/cunit-net-prefix6if.c     |   2 +-
+ .../debug/test/net/socket/cunit-net-raw6.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-rdnss.c   |   6 +-
+ .../test/net/socket/cunit-net-redirect6.c     |   2 +-
+ .../test/net/socket/cunit-net-resolver.c      |   2 +-
+ .../test/net/socket/cunit-net-resolvermod.c   |  10 +-
+ .../debug/test/net/socket/cunit-net-rio6.c    |   2 +-
+ .../debug/test/net/socket/cunit-net-route6.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-scope6.c  |   2 +-
+ .../debug/test/net/socket/cunit-net-sendto6.c |   2 +-
+ .../debug/test/net/socket/cunit-net-skip.c    | 167 ++++++++++++++++++
+ .../debug/test/net/socket/cunit-net-slaac6.c  |   2 +-
+ .../test/net/socket/cunit-net-slaaclife.c     |   2 +-
+ .../debug/test/net/socket/cunit-net-socket.c  |   6 +-
+ .../test/net/socket/cunit-net-srcaddr6.c      |   2 +-
+ .../debug/test/net/socket/cunit-net-tcpinfo.c |  14 +-
+ .../debug/test/net/socket/cunit-net-tcpmss6.c |   2 +-
+ .../debug/test/net/socket/cunit-net-tcpsyn6.c |   2 +-
+ .../debug/test/net/socket/cunit-net-udppmtu.c |   9 +-
+ .../test/net/socket/cunit-net-unreach6.c      |   2 +-
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ developer/debug/test/net/socket/socktest.h    |  34 +++-
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |   6 +
+ 60 files changed, 317 insertions(+), 101 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-skip.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-acd.c b/developer/debug/test/net/socket/cunit-net-acd.c
+index f21ba31791625238b7330e373d4227f1527aa6f4..c7c516cf60c611cef6fccb717fac8fef00c0f457 100644
+--- a/developer/debug/test/net/socket/cunit-net-acd.c
++++ b/developer/debug/test/net/socket/cunit-net-acd.c
+@@ -28,7 +28,7 @@ static const char *ifname = "eth0";
+ static struct in_addr ifaddr4;          /* the interface's own address */
+ static int ready;
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no IPv4 address on the interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no IPv4 address on the interface"); return; } } while (0)
+ 
+ static int ipctl(int leaf, LONG *val, LONG *nval)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-addr6.c b/developer/debug/test/net/socket/cunit-net-addr6.c
+index f11d0ab334208a112ce9ac08cf69bb5ab40511df..d84ac4c32a9ab3ab3d9f8ae7c41d1f2f6efa1e1f 100644
+--- a/developer/debug/test/net/socket/cunit-net-addr6.c
++++ b/developer/debug/test/net/socket/cunit-net-addr6.c
+@@ -168,7 +168,7 @@ static void watch(const char *target, int secs, int *dad_ns, int *rs)
+     }
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-addrflags6.c b/developer/debug/test/net/socket/cunit-net-addrflags6.c
+index d16058861c2578a5a00b4f712df787bea5177a20..196495720edde46e29e43c40be71c082477f366c 100644
+--- a/developer/debug/test/net/socket/cunit-net-addrflags6.c
++++ b/developer/debug/test/net/socket/cunit-net-addrflags6.c
+@@ -39,7 +39,7 @@ static struct in6_addr linklocal;
+ static int ready;
+ static ULONG sigmask;
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ static int index_of(const char *name, unsigned *index)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-addrsig.c b/developer/debug/test/net/socket/cunit-net-addrsig.c
+index 1c802e5d0b1abd704590c9e80de590095b611a92..6e1ba72d288882adb93c11acfae3f79d96ef8c1b 100644
+--- a/developer/debug/test/net/socket/cunit-net-addrsig.c
++++ b/developer/debug/test/net/socket/cunit-net-addrsig.c
+@@ -31,8 +31,8 @@ static int ready;        /* the interface is there and the signal is ours */
+ static int ready6;       /* ...and it has a link-local address */
+ static ULONG sigmask;
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
+-#define NEED_IF6() do { if (!ready6) { CU_PASS("no link-local address on the interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
++#define NEED_IF6() do { if (!ready6) { ST_SKIP("no link-local address on the interface"); return; } } while (0)
+ 
+ /* The interface's index: asked of a socket of whichever family there is. */
+ static int index_of(const char *name, unsigned *index)
+diff --git a/developer/debug/test/net/socket/cunit-net-adminmod.c b/developer/debug/test/net/socket/cunit-net-adminmod.c
+index ecccea8364a3aedab911b0164ad6058bd6400ebe..b8a61a14de8dc9244bbd344903be25ff104f8552 100644
+--- a/developer/debug/test/net/socket/cunit-net-adminmod.c
++++ b/developer/debug/test/net/socket/cunit-net-adminmod.c
+@@ -370,7 +370,7 @@ static void testADMIN_ROUTE_SOCKET(void)
+     int rs, got;
+ 
+     if (!need_out()) {
+-        CU_PASS("module in use - skipping");
++        ST_SKIP("module in use");
+         return;
+     }
+     CU_ASSERT_FALSE_FATAL(admin_running());
+@@ -417,7 +417,7 @@ static void testADMIN_LISTS(void)
+     struct List *l;
+ 
+     if (!need_out()) {
+-        CU_PASS("module in use - skipping");
++        ST_SKIP("module in use");
+         return;
+     }
+ 
+@@ -455,11 +455,11 @@ static void testADMIN_ADDRSIG_WITHOUT_MODULE(void)
+     int v4 = st_have_family(AF_INET);
+ 
+     if (sigmask == 0) {
+-        CU_PASS("no signal - skipping");
++        ST_SKIP("no signal");
+         return;
+     }
+     if (!need_out()) {
+-        CU_PASS("module in use - skipping");
++        ST_SKIP("module in use");
+         return;
+     }
+     SetSignal(0, sigmask);
+@@ -482,7 +482,7 @@ static void testADMIN_NOT_INSTALLED(void)
+     int builtin, rs;
+ 
+     if (!need_out()) {
+-        CU_PASS("module in use - skipping");
++        ST_SKIP("module in use");
+         return;
+     }
+     builtin = admin_builtin();
+diff --git a/developer/debug/test/net/socket/cunit-net-arpqueue.c b/developer/debug/test/net/socket/cunit-net-arpqueue.c
+index d67cd19debbfe009c0a795c732e5b9f371946fb8..f729769aa1101e2184ffc5763c7448f629a2cf90 100644
+--- a/developer/debug/test/net/socket/cunit-net-arpqueue.c
++++ b/developer/debug/test/net/socket/cunit-net-arpqueue.c
+@@ -149,7 +149,7 @@ static void watch(struct in_addr addr, int ticks, int *requests, int *replied,
+     }
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+@@ -168,7 +168,7 @@ void testARPQ_FRAGMENTS(void)
+     CU_ASSERT_EQUAL(send_to(peer, BIG), BIG);
+     watch(peer, 20, &requests, &replied, &frags, &bytes, &last);
+     if (!requests || !replied) {
+-        CU_PASS("the neighbour did not answer ARP - skipping");
++        ST_SKIP("the neighbour did not answer ARP");
+         return;
+     }
+     CU_ASSERT_EQUAL(frags, 3);
+diff --git a/developer/debug/test/net/socket/cunit-net-bindtodev6.c b/developer/debug/test/net/socket/cunit-net-bindtodev6.c
+index 33b4a0c7a1b0cc658011e52bcabd772e91cfb0f1..493ea8b2f56a89455394d027f2f9953f2ad9437c 100644
+--- a/developer/debug/test/net/socket/cunit-net-bindtodev6.c
++++ b/developer/debug/test/net/socket/cunit-net-bindtodev6.c
+@@ -31,7 +31,7 @@ static struct in6_addr linklocal[2];
+ static int exists[2];    /* the interface is there */
+ static int have[2];      /* ...and has a link-local address */
+ 
+-#define NEED_IF(n) do { if (!have[0] || ((n) > 1 && !have[1])) { CU_PASS("no suitable interfaces - skipping"); return; } } while (0)
++#define NEED_IF(n) do { if (!have[0] || ((n) > 1 && !have[1])) { ST_SKIP("no suitable interfaces"); return; } } while (0)
+ 
+ /* The interface's index: asked of a socket of whichever family there is. */
+ static int index_of(const char *name, unsigned *index)
+@@ -292,7 +292,7 @@ void testBINDTODEV6_TCP4_LISTENER(void)
+     int l;
+ 
+     if (!exists[0]) {
+-        CU_PASS("no such interface - skipping");
++        ST_SKIP("no such interface");
+         return;
+     }
+     CU_ASSERT_FATAL((l = tcp_listener(AF_INET, 0, &port)) >= 0);
+diff --git a/developer/debug/test/net/socket/cunit-net-clockstep.c b/developer/debug/test/net/socket/cunit-net-clockstep.c
+index 098ca7783565bd139459d2ea4e8da530d10a6ba7..41dcdc42f0733727f1984a8c7e6d5fb5f3f51f20 100644
+--- a/developer/debug/test/net/socket/cunit-net-clockstep.c
++++ b/developer/debug/test/net/socket/cunit-net-clockstep.c
+@@ -49,7 +49,7 @@ static int ready, dns_ready;
+ 
+ #define DAY     86400
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ #define ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(long) - 1))) : sizeof(long))
+ 
+@@ -519,7 +519,7 @@ void testCLOCKSTEP_RDNSS_FORWARD(void)
+ {
+     NEED_IF();
+     if (!dns_ready) {
+-        CU_PASS("the test's DNS server is not running - skipping");
++        ST_SKIP("the test's DNS server is not running");
+         return;
+     }
+     CU_ASSERT_EQUAL_FATAL(send_rdnss(600), 0);
+@@ -569,7 +569,7 @@ void testCLOCKSTEP_DNSCACHE_FORWARD(void)
+ {
+     NEED_IF();
+     if (!dns_ready) {
+-        CU_PASS("the test's DNS server is not running - skipping");
++        ST_SKIP("the test's DNS server is not running");
+         return;
+     }
+     CU_ASSERT_EQUAL_FATAL(send_rdnss(600), 0);
+@@ -586,7 +586,7 @@ void testCLOCKSTEP_DNSCACHE_BACK(void)
+ {
+     NEED_IF();
+     if (!dns_ready) {
+-        CU_PASS("the test's DNS server is not running - skipping");
++        ST_SKIP("the test's DNS server is not running");
+         return;
+     }
+     CU_ASSERT_EQUAL_FATAL(send_rdnss(600), 0);
+diff --git a/developer/debug/test/net/socket/cunit-net-cmsg.c b/developer/debug/test/net/socket/cunit-net-cmsg.c
+index 1b73970551c18072e1b4daa4ceb9349e3c99595b..7ae83787aa1a7ab4904b1fda87afbf2ce071e317 100644
+--- a/developer/debug/test/net/socket/cunit-net-cmsg.c
++++ b/developer/debug/test/net/socket/cunit-net-cmsg.c
+@@ -469,7 +469,7 @@ void testCMSG_V4_MCAST(void)
+     if (IoctlSocket(s, SIOCGIFADDR, (char *)&ifr) != 0 ||
+             ((struct sockaddr_in *)&ifr.ifr_addr)->sin_family != AF_INET) {
+         CloseSocket(s);
+-        CU_PASS("no IPv4 address on the interface - skipping");
++        ST_SKIP("no IPv4 address on the interface");
+         return;
+     }
+     r = socket(AF_INET, SOCK_DGRAM, 0);     /* on the wildcard address */
+diff --git a/developer/debug/test/net/socket/cunit-net-config.c b/developer/debug/test/net/socket/cunit-net-config.c
+index f7cb167176b0f002f79232581b81fb19e6738a25..567fc000696edc6260686ff261a0e2c32f03203b 100644
+--- a/developer/debug/test/net/socket/cunit-net-config.c
++++ b/developer/debug/test/net/socket/cunit-net-config.c
+@@ -111,7 +111,7 @@ static void testTCP(void)
+     int l = socket(AF_INET, SOCK_STREAM, 0), c = socket(AF_INET, SOCK_STREAM, 0);
+ 
+     if (MiamiBase == NULL) {
+-        CU_PASS("no miami.library - skipping");
++        ST_SKIP("no miami.library");
+     } else if (l >= 0 && c >= 0 && bind(l, (struct sockaddr *)&ss, len) == 0 &&
+                listen(l, 1) == 0 && getsockname(l, (struct sockaddr *)&ss, &len) == 0 &&
+                connect(c, (struct sockaddr *)&ss, len) == 0 && sock_wait(l, 0, 5) > 0) {
+diff --git a/developer/debug/test/net/socket/cunit-net-demand.c b/developer/debug/test/net/socket/cunit-net-demand.c
+index 6bfac856dbfbbea0042695cdba8fc0cdfc094c96..8bae2e94591cf624a456224759174cbcd427afbc 100644
+--- a/developer/debug/test/net/socket/cunit-net-demand.c
++++ b/developer/debug/test/net/socket/cunit-net-demand.c
+@@ -511,7 +511,7 @@ static void testDEMAND_FILTER_AS_BEFORE(void)
+         memset(&st, 0, sizeof(st));
+         if (IoctlSocket(s, SIOCGETFS, (char *)&st) == 0 && (st.enabled || st.rule_count != 0)) {
+             /* somebody's firewall: not to be stopped by a test */
+-            printf("\n    the filter is in use here: only asked, not stopped");
++            ST_SKIP_PART("the filter is in use here: only asked, not stopped");
+             CloseSocket(s);
+             return;
+         }
+diff --git a/developer/debug/test/net/socket/cunit-net-filter6.c b/developer/debug/test/net/socket/cunit-net-filter6.c
+index 7a1a133fa182e63eede04d519d9b5d8b3e2bc6ef..327f19006e9a4a3d33791d481db1f50a97e44dc3 100644
+--- a/developer/debug/test/net/socket/cunit-net-filter6.c
++++ b/developer/debug/test/net/socket/cunit-net-filter6.c
+@@ -118,7 +118,7 @@ static int init_suite(void) { return 0; }
+ static int clean_suite(void) { return 0; }
+ 
+ #define NOT_USABLE() \
+-    do { if (!usable) { printf("\n    not tested here (see above)"); return; } } while (0)
++    do { if (!usable) { ST_SKIP("the filter cannot be had here"); return; } } while (0)
+ 
+ /*
+  * A connection to the port: established (1), or not within 2 s (0). The
+@@ -300,7 +300,7 @@ static void testFILTER6_PORT_BEHIND_DSTOPTS(void)
+     filter_on();
+     e = raw6_send(IPPROTO_DSTOPTS, pkt, sizeof(pkt));
+     if (e == -1) {
+-        printf("\n    no raw IPv6 socket of next header 60 here: not tested");
++        ST_SKIP_PART("no raw IPv6 socket of next header 60 here");
+         filter_reset();
+         return;
+     }
+@@ -367,7 +367,7 @@ static void testFILTER_LATER_FRAGMENT(void)
+         pkt[3] = 0x01;                          /* offset 0, more fragments */
+         e = raw6_send(IPPROTO_FRAGMENT, pkt, sizeof(pkt));
+         if (e == -1)
+-            printf("\n    no raw IPv6 socket of next header 44 here: IPv6 not tested");
++            ST_SKIP_PART("no raw IPv6 socket of next header 44 here");
+         else {
+             CU_ASSERT_EQUAL(e, EHOSTUNREACH);
+             pkt[2] = 0x00; pkt[3] = 0x08;       /* offset 8, the last */
+@@ -386,7 +386,7 @@ static void testFILTER_LATER_FRAGMENT(void)
+         LONG e;
+ 
+         if (s < 0 || setsockopt(s, IPPROTO_IP, IP_HDRINCL, &on, sizeof(on)) != 0) {
+-            printf("\n    no raw IPv4 socket with IP_HDRINCL here: IPv4 not tested");
++            ST_SKIP_PART("no raw IPv4 socket with IP_HDRINCL here");
+             if (s >= 0) CloseSocket(s);
+             return;
+         }
+diff --git a/developer/debug/test/net/socket/cunit-net-frag6.c b/developer/debug/test/net/socket/cunit-net-frag6.c
+index 99971cfd1df296a6fe69bf05318dcc8a54f3fb77..c73a06ea11accdcb277363c9817ef1b673a39498 100644
+--- a/developer/debug/test/net/socket/cunit-net-frag6.c
++++ b/developer/debug/test/net/socket/cunit-net-frag6.c
+@@ -146,7 +146,7 @@ static int send_group(int size, unsigned char fill)
+     return r;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-hostname.c b/developer/debug/test/net/socket/cunit-net-hostname.c
+index 66dfcca4ef4db98ce70f4047d51bc9a8f6371cc1..1074a07fe339d605afc82c1a4f0b137600f97055 100644
+--- a/developer/debug/test/net/socket/cunit-net-hostname.c
++++ b/developer/debug/test/net/socket/cunit-net-hostname.c
+@@ -35,7 +35,7 @@ static char original[MAXHOSTNAMELEN + 1];
+ 
+ /* The stack took the mask (a stack without the signal refuses the tag). */
+ #define NEED_MASK() CU_ASSERT_FATAL(hostmask != 0)
+-#define NEED_MIAMI() do { NEED_MASK(); if (MiamiBase == NULL) { CU_PASS("no miami.library - skipping"); return; } } while (0)
++#define NEED_MIAMI() do { NEED_MASK(); if (MiamiBase == NULL) { ST_SKIP("no miami.library"); return; } } while (0)
+ 
+ /* Whether the signals in mask came since the last look, and clear them. */
+ static int signalled(ULONG mask)
+diff --git a/developer/debug/test/net/socket/cunit-net-icmp6err.c b/developer/debug/test/net/socket/cunit-net-icmp6err.c
+index 1b3e7468d856d33b84a85c3a1ff3c384a7878671..1514da3172a1ada82bf57b70da7829fc7f6ecf52 100644
+--- a/developer/debug/test/net/socket/cunit-net-icmp6err.c
++++ b/developer/debug/test/net/socket/cunit-net-icmp6err.c
+@@ -154,7 +154,7 @@ static int pending_error(int s, int secs)
+     return Errno();
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no interface with a link-local address - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no interface with a link-local address"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-ifalias.c b/developer/debug/test/net/socket/cunit-net-ifalias.c
+index 346ee3ab670da7f4714cbe83aa6e04d782a362b9..cc9dc53b623fb229b2b2863da950077dc3575a86 100644
+--- a/developer/debug/test/net/socket/cunit-net-ifalias.c
++++ b/developer/debug/test/net/socket/cunit-net-ifalias.c
+@@ -127,7 +127,7 @@ static int alias_set(int add)
+     return r;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no IPv4 address on the interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no IPv4 address on the interface"); return; } } while (0)
+ 
+ int init_suite(void)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-iflist.c b/developer/debug/test/net/socket/cunit-net-iflist.c
+index cfe88cc9121779da3e54ba9d060de37e33c5a9be..4e92de6baaa7766299358a7c6a5a00ba8b4df911 100644
+--- a/developer/debug/test/net/socket/cunit-net-iflist.c
++++ b/developer/debug/test/net/socket/cunit-net-iflist.c
+@@ -160,7 +160,7 @@ void testIFLIST_INTERFACE(void)
+     ULONG mtu, ia = ifioctl(SIOCGIFADDR);
+ 
+     if (ia == 0) {
+-        CU_PASS("no IPv4 address on the interface - skipping");
++        ST_SKIP("no IPv4 address on the interface");
+         return;
+     }
+     CU_ASSERT_EQUAL(query(ifname, &mtu, &a, &m, &b), 0);
+diff --git a/developer/debug/test/net/socket/cunit-net-inet6.c b/developer/debug/test/net/socket/cunit-net-inet6.c
+index cfeae4b5b531cf0520ff2ec182edefac5d6baf74..88593a35003be7a77309c20fbee32f597966f5dc 100644
+--- a/developer/debug/test/net/socket/cunit-net-inet6.c
++++ b/developer/debug/test/net/socket/cunit-net-inet6.c
+@@ -126,7 +126,7 @@ void testV6_V6ONLY(void)
+             &val, &len), 0);
+         CU_ASSERT(val != 0);
+     } else {
+-        CU_PASS("IPV6_V6ONLY not supported - skipping");
++        ST_SKIP_PART("IPV6_V6ONLY not supported");
+     }
+     CloseSocket(s);
+ }
+@@ -183,7 +183,7 @@ void testV6_DUAL_ACCEPT(void)
+ 
+     l = dual_listener(0, &port);
+     if (l < 0) {
+-        CU_PASS("IPV6_V6ONLY cannot be cleared - skipping");
++        ST_SKIP("IPV6_V6ONLY cannot be cleared");
+         return;
+     }
+ 
+@@ -269,7 +269,7 @@ void testV6_HOPS(void)
+             &val, &len), 0);
+         CU_ASSERT_EQUAL(val, 47);
+     } else {
+-        CU_PASS("IPV6_UNICAST_HOPS not supported - skipping");
++        ST_SKIP_PART("IPV6_UNICAST_HOPS not supported");
+     }
+     CloseSocket(s);
+ }
+diff --git a/developer/debug/test/net/socket/cunit-net-mcast6.c b/developer/debug/test/net/socket/cunit-net-mcast6.c
+index 97d9ab7d36c7bb70da8f090bf83ea539c0e0d6b0..9bd63265f6b4612220042ba91a68d339afee9320 100644
+--- a/developer/debug/test/net/socket/cunit-net-mcast6.c
++++ b/developer/debug/test/net/socket/cunit-net-mcast6.c
+@@ -157,7 +157,7 @@ static int got_hlim(int s, const char *msg, int secs)
+     return -1;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no multicast interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no multicast interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-mcast6if.c b/developer/debug/test/net/socket/cunit-net-mcast6if.c
+index cd6877a35577c150573d2e05cab465fec4e2a94c..5d9af0077eef0a98f97279d4c0298a404a05c044 100644
+--- a/developer/debug/test/net/socket/cunit-net-mcast6if.c
++++ b/developer/debug/test/net/socket/cunit-net-mcast6if.c
+@@ -32,7 +32,7 @@ static int ready;
+ 
+ #define GROUP   "ff02::4d54:64"
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no two suitable interfaces - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no two suitable interfaces"); return; } } while (0)
+ 
+ static int index_of(const char *name, unsigned *index)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-mcastgone.c b/developer/debug/test/net/socket/cunit-net-mcastgone.c
+index a4a91eedc0667ad7534c519cccf2eb5dae7c7efc..278249e0a1dbc677fe81e45a6656b732e713ac87 100644
+--- a/developer/debug/test/net/socket/cunit-net-mcastgone.c
++++ b/developer/debug/test/net/socket/cunit-net-mcastgone.c
+@@ -153,7 +153,7 @@ static int load_config(void)
+ }
+ 
+ static int ready;
+-#define NEED_IF() do { if (!ready) { CU_PASS("no two interfaces or no configuration - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no two interfaces or no configuration"); return; } } while (0)
+ 
+ /* Joins up to MAX_MEMBERSHIPS groups on STAY; how many it could. */
+ static int fill4(int s, struct in_addr on)
+diff --git a/developer/debug/test/net/socket/cunit-net-mld6.c b/developer/debug/test/net/socket/cunit-net-mld6.c
+index 7cbccd3cb781c61e836d5c6125ecf209915f9d6d..8d9d5ea09d8a9da79d8b1bc70e9077e835b29f3a 100644
+--- a/developer/debug/test/net/socket/cunit-net-mld6.c
++++ b/developer/debug/test/net/socket/cunit-net-mld6.c
+@@ -179,7 +179,7 @@ static int addr6(int add, const char *addr)
+     return r;
+ }
+ 
+-#define NEED_IF() do { if (bpf < 0) { CU_PASS("no multicast interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (bpf < 0) { ST_SKIP("no multicast interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-modlib.c b/developer/debug/test/net/socket/cunit-net-modlib.c
+index 3bebb846b74b1e38f339027283db1bd71dfa0db0..d3938970b1146092677fe3b0aeb99329024b7418 100644
+--- a/developer/debug/test/net/socket/cunit-net-modlib.c
++++ b/developer/debug/test/net/socket/cunit-net-modlib.c
+@@ -296,7 +296,7 @@ static void testMODLIB_REFUSALS(void)
+        (flags & NCMMF_STARTED) && !(flags & NCMMF_LIBRARY)) {
+         CU_ASSERT_EQUAL(module_cmd(NCMD_MODULE_UNLOAD, "admin", NULL, &flags, NULL), EPERM);
+     } else
+-        printf("SKIP a module of the stack program is not unloaded: no such module in this build\n");
++        ST_SKIP_PART("no module is part of the stack program in this build: its refusal is not tested");
+ }
+ 
+ /*
+diff --git a/developer/debug/test/net/socket/cunit-net-module.c b/developer/debug/test/net/socket/cunit-net-module.c
+index 2741712f61c8d4383911fc633fdb06ab352ce946..b14bdf803b105a6c692c407d84b64a416a6059c0 100644
+--- a/developer/debug/test/net/socket/cunit-net-module.c
++++ b/developer/debug/test/net/socket/cunit-net-module.c
+@@ -386,8 +386,8 @@ static int packet_missing(void)
+         err = Errno();
+     CloseSocket(s);
+     if (r != 0) {
+-        printf("\n    the packet services cannot be had here (errno %ld): not tested",
+-               (long)err);
++        printf("\n    errno %ld", (long)err);
++        ST_SKIP("the packet services cannot be had here");
+         CU_ASSERT_EQUAL(err, ENOENT);
+         return 1;
+     }
+@@ -413,7 +413,7 @@ static int filter_in_use(void)
+     struct ipf_state st;
+ 
+     if (packet_started() && filter_state(&st) == 0 && (st.enabled || st.rule_count != 0)) {
+-        printf("\n    the filter is in use here: not tested");
++        ST_SKIP("the filter is in use here");
+         return 1;
+     }
+     return 0;
+diff --git a/developer/debug/test/net/socket/cunit-net-naflags6.c b/developer/debug/test/net/socket/cunit-net-naflags6.c
+index e95f7625a5042c624b91b6f8517dfd7e77ad6bb4..db6e0c6b10c8542fdade26dd7acb16baa076cb3d 100644
+--- a/developer/debug/test/net/socket/cunit-net-naflags6.c
++++ b/developer/debug/test/net/socket/cunit-net-naflags6.c
+@@ -40,7 +40,7 @@ static int ready;
+ 
+ #define NEIGHBOUR   "fe80::4d54:6e"   /* no other test uses it: it is left REACHABLE */
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* -------------------------------------------------------------- capture */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-narouter6.c b/developer/debug/test/net/socket/cunit-net-narouter6.c
+index 71a7142d3d9db3dfb8910466d1b6b5af092b6018..ca64db79a08e60922314317d72d56d84626aca63 100644
+--- a/developer/debug/test/net/socket/cunit-net-narouter6.c
++++ b/developer/debug/test/net/socket/cunit-net-narouter6.c
+@@ -180,7 +180,7 @@ static int no_route(const char *dst)
+     return route_get(dst, &gw) == 0;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ #define DEST    "2001:db8:ffff::1"
+ #define RIONET  "2001:db8:4d54:d0::"
+diff --git a/developer/debug/test/net/socket/cunit-net-nd6cache.c b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+index 9c69b9db5db658270e2251577dd65d6fd58cded5..0a6717de13af12d466a2d91d15eacdd4247eb59e 100644
+--- a/developer/debug/test/net/socket/cunit-net-nd6cache.c
++++ b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+@@ -279,7 +279,7 @@ static void watch(int i, const struct in6_addr *addr, const unsigned char *want,
+     }
+ }
+ 
+-#define NEED_IFS() do { if (!have_ifs) { CU_PASS("no two suitable interfaces - skipping"); return; } } while (0)
++#define NEED_IFS() do { if (!have_ifs) { ST_SKIP("no two suitable interfaces"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-nd6limits.c b/developer/debug/test/net/socket/cunit-net-nd6limits.c
+index db8693c0e909ffcf76a54db5ca0dc3ad357ea046..83fcd33ee28b383320b28c2bac73bf754e81768f 100644
+--- a/developer/debug/test/net/socket/cunit-net-nd6limits.c
++++ b/developer/debug/test/net/socket/cunit-net-nd6limits.c
+@@ -28,7 +28,7 @@ struct Library *MiamiBase = NULL;
+ static const char *ifname = "eth0";
+ static unsigned ifindex;
+ 
+-#define NEED_IF() do { if (ifindex == 0) { CU_PASS("no IPv6 interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (ifindex == 0) { ST_SKIP("no IPv6 interface"); return; } } while (0)
+ 
+ int init_suite(void) { return SocketBase != NULL && MiamiBase != NULL ? 0 : -1; }
+ int clean_suite(void) { return 0; }
+diff --git a/developer/debug/test/net/socket/cunit-net-ndqueue6.c b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+index bbacb6ca22e264110b16a656f0e452c7020aa860..952852d7911d4da13cd2b61e4530b4dfcaae0b74 100644
+--- a/developer/debug/test/net/socket/cunit-net-ndqueue6.c
++++ b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+@@ -222,7 +222,7 @@ static void watch(const struct in6_addr *addr, int secs, int *ns, int *frags, in
+     }
+ }
+ 
+-#define NEED_IF() do { if (!have_if) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!have_if) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+@@ -237,7 +237,7 @@ void testND6_QUEUE_FRAGMENTS(void)
+     int s, ns, frags, bytes, last;
+     NEED_IF();
+     if (!have_peer) {
+-        CU_PASS("no neighbour answers - skipping");
++        ST_SKIP("no neighbour answers");
+         return;
+     }
+     forget_neighbour(&peer);
+@@ -251,7 +251,7 @@ void testND6_QUEUE_FRAGMENTS(void)
+     watch(&peer, 3, &ns, &frags, &bytes, &last);
+     CloseSocket(s);
+     if (!ns) {
+-        CU_PASS("the neighbour entry could not be deleted - skipping");
++        ST_SKIP("the neighbour entry could not be deleted");
+         return;
+     }
+     CU_ASSERT_EQUAL(frags, 3);
+diff --git a/developer/debug/test/net/socket/cunit-net-netconfig.c b/developer/debug/test/net/socket/cunit-net-netconfig.c
+index e8c60063a85a73e23db470ec0e814909a0ec4074..4b9ed57bb1fcb2e4d09832b653bdd789b07b34aa 100644
+--- a/developer/debug/test/net/socket/cunit-net-netconfig.c
++++ b/developer/debug/test/net/socket/cunit-net-netconfig.c
+@@ -340,6 +340,11 @@ static void testNETCONFIG_RELOADS_NO_DRIFT(void)
+ 
+ /* ---- main ------------------------------------------------------------- */
+ 
++/* the tests that reload, left out without db/netdb */
++#define RELOAD_READS_NAME      "a reload reads db/netdb through the reader and drops it"
++#define RELOAD_REFUSED_NAME    "without the reader a reload is refused and the stack runs on"
++#define RELOADS_NO_DRIFT_NAME  "ten reloads leave memory as it was"
++
+ int main(int argc, char **argv)
+ {
+     CU_pSuite p;
+@@ -361,8 +366,11 @@ int main(int argc, char **argv)
+     /* left over from an interrupted run */
+     DeleteVar(NETCONFIG_SWITCH, GVF_GLOBAL_ONLY);
+     files = netdb_find() == 0 && netdb_save() == 0;
+-    if (!files)
+-        printf("SKIP the reload tests: the stack's db/netdb was not found (%s)\n", netdb_file);
++    if (!files) {
++        printf("SKIP %s: the stack's db/netdb was not found (%s)\n", RELOAD_READS_NAME, netdb_file);
++        printf("SKIP %s: the stack's db/netdb was not found (%s)\n", RELOAD_REFUSED_NAME, netdb_file);
++        printf("SKIP %s: the stack's db/netdb was not found (%s)\n", RELOADS_NO_DRIFT_NAME, netdb_file);
++    }
+ 
+     if (CU_initialize_registry() != CUE_SUCCESS) {
+         CloseLibrary(SocketBase);
+@@ -373,9 +381,9 @@ int main(int argc, char **argv)
+         !st_add_test(p, "the reader's library is not in memory before any message", testNETCONFIG_NO_LIBRARY_BEFORE_ANY_MESSAGE, ST_NONE) ||
+         !st_add_test(p, "after the start the reader is not loaded", testNETCONFIG_NOT_LOADED_AFTER_START, ST_NONE) ||
+         (files && (
+-        !st_add_test(p, "a reload reads db/netdb through the reader and drops it", testNETCONFIG_RELOAD_READS_AND_DROPS, ST_NONE) ||
+-        !st_add_test(p, "without the reader a reload is refused and the stack runs on", testNETCONFIG_RELOAD_REFUSED_WITHOUT, ST_ANY) ||
+-        !st_add_test(p, "ten reloads leave memory as it was", testNETCONFIG_RELOADS_NO_DRIFT, ST_NONE))))
++        !st_add_test(p, RELOAD_READS_NAME, testNETCONFIG_RELOAD_READS_AND_DROPS, ST_NONE) ||
++        !st_add_test(p, RELOAD_REFUSED_NAME, testNETCONFIG_RELOAD_REFUSED_WITHOUT, ST_ANY) ||
++        !st_add_test(p, RELOADS_NO_DRIFT_NAME, testNETCONFIG_RELOADS_NO_DRIFT, ST_NONE))))
+     {
+         CU_cleanup_registry();
+         restore_all();
+diff --git a/developer/debug/test/net/socket/cunit-net-netdb.c b/developer/debug/test/net/socket/cunit-net-netdb.c
+index 9380ad9cbdc8a2fbe3014d8fffa1688eb3158058..ed25831326c4e1871884afd4afc34a44d34ec512 100644
+--- a/developer/debug/test/net/socket/cunit-net-netdb.c
++++ b/developer/debug/test/net/socket/cunit-net-netdb.c
+@@ -44,7 +44,7 @@ void testNETDB_BYNAME(void)
+     struct netent *n = getnetbyname("loopback");
+ 
+     if (n == NULL) {
+-        CU_PASS("no loopback network in db/networks - skipping");
++        ST_SKIP("no loopback network in db/networks");
+         return;
+     }
+     CU_ASSERT_EQUAL(n->n_addrtype, AF_INET);
+@@ -57,7 +57,7 @@ void testNETDB_BYADDR(void)
+     struct netent *n;
+ 
+     if (getnetbyname("loopback") == NULL) {
+-        CU_PASS("no loopback network in db/networks - skipping");
++        ST_SKIP("no loopback network in db/networks");
+         return;
+     }
+     n = getnetbyaddr(127, AF_INET);
+diff --git a/developer/debug/test/net/socket/cunit-net-nud6.c b/developer/debug/test/net/socket/cunit-net-nud6.c
+index 531cbc59975de23416fa445e5188f09c956a4d97..bf78fd8820c50fd253856877fdfaf23fc90f326a 100644
+--- a/developer/debug/test/net/socket/cunit-net-nud6.c
++++ b/developer/debug/test/net/socket/cunit-net-nud6.c
+@@ -39,7 +39,7 @@ static int ready;
+ #define SILENT      "fe80::4d54:71"     /* never answers */
+ static const u_char probed_mac[6] = { 0x02, 0x00, 0x4d, 0x54, 0x00, 0x70 };
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* -------------------------------------------------------------- capture */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-packetmod.c b/developer/debug/test/net/socket/cunit-net-packetmod.c
+index 0bf6c69f2bac352833a13877d8b8a4743ec4023a..7cad6a89e9589dcd0c8a50ef481be03eb37da7a3 100644
+--- a/developer/debug/test/net/socket/cunit-net-packetmod.c
++++ b/developer/debug/test/net/socket/cunit-net-packetmod.c
+@@ -102,7 +102,8 @@ static int packet_down_or_say(void)
+     LONG r = packet_down();
+ 
+     if (r != 0 && r != ENOENT) {
+-        printf("\n    the packet services are in use here (error %ld): not tested", (long)r);
++        printf("\n    error %ld", (long)r);
++        ST_SKIP("the packet services are in use here");
+         return 0;
+     }
+     CU_ASSERT_FALSE(packet_running());
+diff --git a/developer/debug/test/net/socket/cunit-net-pfil.c b/developer/debug/test/net/socket/cunit-net-pfil.c
+index e8e70068caee983ad08298fa5b328ca610c24382..4c1ce529f00734f8d7294d32fa4bd73970769db6 100644
+--- a/developer/debug/test/net/socket/cunit-net-pfil.c
++++ b/developer/debug/test/net/socket/cunit-net-pfil.c
+@@ -220,7 +220,7 @@ static void testPFIL_ARP(void)
+     char b = 'x';
+ 
+     if (!first_lan(ifname, &addr, &mask)) {
+-        printf("\n    no interface but the loopback has an IPv4 address: ARP not tested");
++        ST_SKIP("no interface but the loopback has an IPv4 address");
+         return;
+     }
+     peer = (addr & mask) | htonl(1);
+diff --git a/developer/debug/test/net/socket/cunit-net-pktinfo.c b/developer/debug/test/net/socket/cunit-net-pktinfo.c
+index e6089e94ff1da6925275fc7673fb0131b9a0f761..a359f6c02696a876ea2af6887eee6da4a9b9fd39 100644
+--- a/developer/debug/test/net/socket/cunit-net-pktinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-pktinfo.c
+@@ -37,8 +37,8 @@ static unsigned ifindex, ifindex2;
+ 
+ #define GROUP "239.255.77.1"
+ 
+-#define NEED_IF() do { if (ifaddr.s_addr == INADDR_ANY) { CU_PASS("no IPv4 address on the interface - skipping"); return; } } while (0)
+-#define NEED_TWO() do { if (ifaddr.s_addr == INADDR_ANY || ifaddr2.s_addr == INADDR_ANY) { CU_PASS("no second interface with an IPv4 address - skipping"); return; } } while (0)
++#define NEED_IF() do { if (ifaddr.s_addr == INADDR_ANY) { ST_SKIP("no IPv4 address on the interface"); return; } } while (0)
++#define NEED_TWO() do { if (ifaddr.s_addr == INADDR_ANY || ifaddr2.s_addr == INADDR_ANY) { ST_SKIP("no second interface with an IPv4 address"); return; } } while (0)
+ 
+ /* A control buffer aligned for struct cmsghdr. */
+ typedef union { struct cmsghdr h; char b[256]; } ctlbuf;
+diff --git a/developer/debug/test/net/socket/cunit-net-pmtu4.c b/developer/debug/test/net/socket/cunit-net-pmtu4.c
+index 6cafd9e4ac1dc29d4c054203058cb423149693f9..c5279ec67e8e80a3ba336f9500b4d9915667619c 100644
+--- a/developer/debug/test/net/socket/cunit-net-pmtu4.c
++++ b/developer/debug/test/net/socket/cunit-net-pmtu4.c
+@@ -176,7 +176,7 @@ static unsigned long now(void)
+     return (unsigned long)time(NULL);
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+@@ -278,7 +278,7 @@ void testPMTU4_TCP_DF(void)
+     }
+     CloseSocket(s);
+     if (!seen) {
+-        CU_PASS("no SYN seen (the neighbour did not answer ARP) - skipping");
++        ST_SKIP("no SYN seen (the neighbour did not answer ARP)");
+         return;
+     }
+     CU_ASSERT(df);
+diff --git a/developer/debug/test/net/socket/cunit-net-pmtu6.c b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+index 9796439743543b72aa0e317b34e7c56ec572613c..0504f03aaff45d33f6ed575b7024a357e3b912fc 100644
+--- a/developer/debug/test/net/socket/cunit-net-pmtu6.c
++++ b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+@@ -255,7 +255,7 @@ static unsigned long now(void)
+     return (unsigned long)time(NULL);
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+@@ -380,7 +380,7 @@ void testPMTU6_TWO_LINKS(void)
+ 
+     NEED_IF();
+     if (ifindex2 == 0 || IN6_IS_ADDR_UNSPECIFIED(&linklocal2)) {
+-        CU_PASS("no second interface with a link-local address - skipping");
++        ST_SKIP("no second interface with a link-local address");
+         return;
+     }
+     snprintf(ll, sizeof(ll), "fe80::4d54:d:%x", (unsigned)((now() + n++) & 0xffff));
+diff --git a/developer/debug/test/net/socket/cunit-net-prefix6if.c b/developer/debug/test/net/socket/cunit-net-prefix6if.c
+index b45ec5fa9f323894fd4ef8d7a707c8e43b942599..65662c6dfd98bf4c20448845380d681e65647d46 100644
+--- a/developer/debug/test/net/socket/cunit-net-prefix6if.c
++++ b/developer/debug/test/net/socket/cunit-net-prefix6if.c
+@@ -41,7 +41,7 @@ static int ready;
+ 
+ #define ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(long) - 1))) : sizeof(long))
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no two suitable interfaces - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no two suitable interfaces"); return; } } while (0)
+ 
+ static int index_of(const char *name, unsigned *index)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-raw6.c b/developer/debug/test/net/socket/cunit-net-raw6.c
+index f7ebfa9ebbc37135e9bab520b9afd94201995d21..b7fbe88a41e366ec1f9ebf7524e342a0da1b3d89 100644
+--- a/developer/debug/test/net/socket/cunit-net-raw6.c
++++ b/developer/debug/test/net/socket/cunit-net-raw6.c
+@@ -158,7 +158,7 @@ static int wire_hlim(int seq, int secs)
+     return -1;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-rdnss.c b/developer/debug/test/net/socket/cunit-net-rdnss.c
+index c2ff0f7f282fbbf12e1f932cc902d83878be9840..649c5f4fa339a9b6ea261c06f4eab1622916cf14 100644
+--- a/developer/debug/test/net/socket/cunit-net-rdnss.c
++++ b/developer/debug/test/net/socket/cunit-net-rdnss.c
+@@ -42,7 +42,7 @@ static int ready;
+ 
+ #define LIFETIME    30
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface or server - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface or server"); return; } } while (0)
+ 
+ static int index_of(const char *name, unsigned *index)
+ {
+@@ -248,7 +248,7 @@ void testRDNSS_DHCP(void)
+ {
+     NEED_IF();
+     if (MiamiBase == NULL) {
+-        CU_PASS("miami.library not available - skipping");
++        ST_SKIP("miami.library not available");
+         return;
+     }
+     ra_begin();
+@@ -290,7 +290,7 @@ void testRDNSS_LOCK_HELD(void)
+ {
+     NEED_IF();
+     if (MiamiBase == NULL) {
+-        CU_PASS("miami.library not available - skipping");
++        ST_SKIP("miami.library not available");
+         return;
+     }
+     ClearDynDomain();                   /* holds it until EndDynDomain() */
+diff --git a/developer/debug/test/net/socket/cunit-net-redirect6.c b/developer/debug/test/net/socket/cunit-net-redirect6.c
+index 7f38ba26c5578f5d5ef65e09424eaf7983507670..d16c5a31c8a7328f002ce1d435b07ee2540547bb 100644
+--- a/developer/debug/test/net/socket/cunit-net-redirect6.c
++++ b/developer/debug/test/net/socket/cunit-net-redirect6.c
+@@ -55,7 +55,7 @@ static const u_char none[1];     /* no options */
+ #define T1  "fe80::4d54:9"
+ #define T2  "fe80::4d54:a"
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ------------------------------------------------------------- messages */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-resolver.c b/developer/debug/test/net/socket/cunit-net-resolver.c
+index 366767106fdb535930180eef89bbdb1a912aada1..3b02e76406e02cbe3188cdad6fb5bb6d6b95b2f7 100644
+--- a/developer/debug/test/net/socket/cunit-net-resolver.c
++++ b/developer/debug/test/net/socket/cunit-net-resolver.c
+@@ -33,7 +33,7 @@ static int ready;
+ static LONG added = -1;         /* what AddDomainNameServer() said */
+ static const char *server_addr = "127.0.0.1";
+ 
+-#define NEED_SERVER() do { if (!ready) { CU_PASS("no server of our own - skipping"); return; } } while (0)
++#define NEED_SERVER() do { if (!ready) { ST_SKIP("no server of our own"); return; } } while (0)
+ 
+ int init_suite(void) { return (SocketBase != NULL) ? 0 : -1; }
+ int clean_suite(void) { return 0; }
+diff --git a/developer/debug/test/net/socket/cunit-net-resolvermod.c b/developer/debug/test/net/socket/cunit-net-resolvermod.c
+index 02a44e6c156cd19d121ce769d0e9290d5025820e..b8f14f63f0f715a90a225ec7d2193af542e1dea1 100644
+--- a/developer/debug/test/net/socket/cunit-net-resolvermod.c
++++ b/developer/debug/test/net/socket/cunit-net-resolvermod.c
+@@ -547,7 +547,7 @@ static void testRESMOD_FIRST_CALL_LOADS(void)
+ static void testRESMOD_NAME_RESOLVES(void)
+ {
+     if (!ready) {
+-        CU_PASS("no DNS server of our own - skipping");
++        ST_SKIP("no DNS server of our own");
+         return;
+     }
+     res_reset();
+@@ -744,7 +744,7 @@ static void testRESMOD_BUSY_REFUSED(void)
+     char host[64], serv[16];
+ 
+     if (!ready || progpath[0] == '\0') {
+-        CU_PASS("no DNS server of our own, or this program cannot be found - skipping");
++        ST_SKIP("no DNS server of our own, or this program cannot be found");
+         return;
+     }
+     /* the silent server takes the place of dnstest.h's, at the same address */
+@@ -765,7 +765,7 @@ static void testRESMOD_BUSY_REFUSED(void)
+     if (asked == NULL) {
+         if (other != NULL)
+             ReplyMsg(&other->hm_Msg);
+-        CU_PASS("the question never reached our server (another name server answered) - skipping");
++        ST_SKIP("the question never reached our server (another name server answered)");
+         return;
+     }
+     CU_ASSERT_EQUAL(res_out(), EBUSY);
+@@ -818,8 +818,10 @@ static void testRESMOD_LIST_AFTER_UNLOAD(void)
+     m_freeaddrinfo(r1);
+     freeaddrinfo(r2);
+ 
+-    if (builtin)
++    if (builtin) {
++        ST_SKIP_PART("the resolver is part of the stack program: nothing to unload");
+         return;
++    }
+     for (i = 0; i < 2; i++) {
+         CU_ASSERT_EQUAL_FATAL(numeric_nameinfo(host, serv), 0);
+         CU_ASSERT_EQUAL_FATAL(res_out(), 0);
+diff --git a/developer/debug/test/net/socket/cunit-net-rio6.c b/developer/debug/test/net/socket/cunit-net-rio6.c
+index f8fc7fd0023c022e7b50c152cb6edf2d25915768..e5162474994c08c63459b97771b6a890b9c67184 100644
+--- a/developer/debug/test/net/socket/cunit-net-rio6.c
++++ b/developer/debug/test/net/socket/cunit-net-rio6.c
+@@ -176,7 +176,7 @@ static int no_route(const char *dst)
+     return route_get(dst, &gw) == 0;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-route6.c b/developer/debug/test/net/socket/cunit-net-route6.c
+index 61e0d1ae5f6c4c7da79bdeb17f602b7fe64a884d..e88d68e47bf5ec877af6f1d6362c9f0e07c158aa 100644
+--- a/developer/debug/test/net/socket/cunit-net-route6.c
++++ b/developer/debug/test/net/socket/cunit-net-route6.c
+@@ -220,7 +220,7 @@ static int ns_for(const char *target, int secs)
+     return 0;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-scope6.c b/developer/debug/test/net/socket/cunit-net-scope6.c
+index af0621e2d5426d29b4b62041725f2ee9a8123ca8..21e774924a02b6ee7c4f7ecb0770181f4befb66a 100644
+--- a/developer/debug/test/net/socket/cunit-net-scope6.c
++++ b/developer/debug/test/net/socket/cunit-net-scope6.c
+@@ -66,7 +66,7 @@ static int bound_any(int type, unsigned short *port)
+     return s;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no link-local - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no link-local"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-sendto6.c b/developer/debug/test/net/socket/cunit-net-sendto6.c
+index ce7ac1ff4b68038cc5ca2091a0eb46e2c3db7e6d..5b236574fc18b39a767ab073d6b936ea342d6a08 100644
+--- a/developer/debug/test/net/socket/cunit-net-sendto6.c
++++ b/developer/debug/test/net/socket/cunit-net-sendto6.c
+@@ -98,7 +98,7 @@ static int send_pktinfo(int s, struct sockaddr_in6 *d, const struct in6_addr *sr
+     return sendmsg(s, &mh, 0);
+ }
+ 
+-#define NEED_LL() do { if (!have_ll) { CU_PASS("no link-local - skipping"); return; } } while (0)
++#define NEED_LL() do { if (!have_ll) { ST_SKIP("no link-local"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-skip.c b/developer/debug/test/net/socket/cunit-net-skip.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..260492ce8fbbcb8810e100313d7a66705a91fd7b
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-skip.c
+@@ -0,0 +1,167 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for how the tests of this directory say that something was
++    not tested, ST_SKIP() and ST_SKIP_PART() of socktest.h: every skip has
++    its line, with the test's name and the reason, also several in one test
++    and in both runs; a test that fails before or after a skip is reported
++    as failed; the tests after it run.
++
++    The tests that skip and fail on purpose run first, in a registry of
++    their own, with their output in a file; what they left is then tested.
++    Needs no stack.
++
++    Usage:  cunit-net-skip
++*/
++
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <fcntl.h>
++#include <unistd.h>
++
++struct Library *SocketBase = NULL;
++
++#define LOGFILE     "T:cunit-net-skip.log"
++
++static char text[8192];
++static unsigned int ran[2], failed[2], asserts[2];
++static int logged;
++
++/* ------------------------------------------------- the tests looked at */
++
++static void inGOOD(void) { CU_ASSERT(1); }
++static void inWHOLE(void) { ST_SKIP("no such thing"); }
++static void inPART(void) { CU_ASSERT(1); ST_SKIP_PART("half of it"); }
++static void inFAIL_FIRST(void) { CU_ASSERT(0); ST_SKIP("gone after"); }
++static void inFAIL_LAST(void) { ST_SKIP_PART("gone before"); CU_ASSERT(0); }
++static void inMANY(void) { ST_SKIP_PART("first"); CU_ASSERT(1); ST_SKIP_PART("second"); ST_SKIP_PART("third"); }
++static void inMANY_FAIL(void) { ST_SKIP_PART("one"); CU_ASSERT(0); ST_SKIP_PART("two"); }
++
++static void counts(int i)
++{
++    ran[i] = CU_get_number_of_tests_run();
++    failed[i] = CU_get_number_of_tests_failed();
++    asserts[i] = CU_get_number_of_asserts();
++}
++
++/* Run them twice, as the programs here do, their output in LOGFILE. */
++static void look(void)
++{
++    CU_pSuite p;
++    int out, file;
++    long n;
++
++    fflush(stdout);
++    out = dup(STDOUT_FILENO);
++    file = open(LOGFILE, O_CREAT | O_TRUNC | O_RDWR, 0644);
++    if (out < 0 || file < 0 || dup2(file, STDOUT_FILENO) < 0)
++        return;
++    if (CU_initialize_registry() == CUE_SUCCESS) {
++        p = CU_add_suite("INNER", NULL, NULL);
++        CU_add_test(p, "good", inGOOD);
++        CU_add_test(p, "whole", inWHOLE);
++        CU_add_test(p, "part", inPART);
++        CU_add_test(p, "fail first", inFAIL_FIRST);
++        CU_add_test(p, "fail last", inFAIL_LAST);
++        CU_add_test(p, "many", inMANY);
++        CU_add_test(p, "many, failed", inMANY_FAIL);
++        CU_add_test(p, "good again", inGOOD);
++        CU_basic_set_mode(CU_BRM_VERBOSE);
++        CU_basic_run_tests();
++        counts(0);
++        CU_basic_run_tests();
++        counts(1);
++        CU_cleanup_registry();
++    }
++    fflush(stdout);
++    dup2(out, STDOUT_FILENO);
++    close(out);
++    lseek(file, 0, SEEK_SET);
++    n = read(file, text, sizeof(text) - 1);
++    close(file);
++    remove(LOGFILE);
++    logged = n > 0 && n < (long)sizeof(text) - 1;
++}
++
++/* How often line is a whole line of the output. */
++static int lines(const char *line)
++{
++    const char *p = text;
++    size_t len = strlen(line);
++    int n = 0;
++
++    while ((p = strstr(p, line)) != NULL) {
++        if ((p == text || p[-1] == '\n') && (p[len] == '\n' || p[len] == '\0'))
++            n++;
++        p += len;
++    }
++    return n;
++}
++
++/* ----------------------------------------------------------------- tests */
++
++static void testSKIP_LINES(void)
++{
++    CU_ASSERT_FATAL(logged);
++    CU_ASSERT_EQUAL(lines("SKIP whole: no such thing"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of part: half of it"), 2);
++}
++
++static void testSKIP_MANY(void)
++{
++    CU_ASSERT_FATAL(logged);
++    CU_ASSERT_EQUAL(lines("SKIP part of many: first"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of many: second"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of many: third"), 2);
++}
++
++/* A failure is reported whichever came first, and its skips too. */
++static void testSKIP_FAILED(void)
++{
++    CU_ASSERT_FATAL(logged);
++    CU_ASSERT_EQUAL(failed[0], 3);
++    CU_ASSERT_EQUAL(failed[1], 3);
++    CU_ASSERT_EQUAL(lines("SKIP fail first: gone after"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of fail last: gone before"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of many, failed: one"), 2);
++    CU_ASSERT_EQUAL(lines("SKIP part of many, failed: two"), 2);
++}
++
++/* A skip stops nothing: every test runs, in both runs, each skip a pass. */
++static void testSKIP_GOES_ON(void)
++{
++    CU_ASSERT_FATAL(logged);
++    CU_ASSERT_EQUAL(ran[0], 8);
++    CU_ASSERT_EQUAL(ran[1], 8);
++    CU_ASSERT_EQUAL(asserts[0], 16);
++    CU_ASSERT_EQUAL(asserts[1], 16);
++}
++
++int main(void)
++{
++    CU_pSuite p;
++
++    look();
++    if (CU_initialize_registry() != CUE_SUCCESS)
++        return CU_get_error();
++    p = CU_add_suite("SKIP_Suite", NULL, NULL);
++    if (p == NULL ||
++        !CU_add_test(p, "a skip prints its line", testSKIP_LINES) ||
++        !CU_add_test(p, "each of several in one test", testSKIP_MANY) ||
++        !CU_add_test(p, "a failed test stays failed", testSKIP_FAILED) ||
++        !CU_add_test(p, "every test runs, in both runs", testSKIP_GOES_ON))
++    {
++        CU_cleanup_registry();
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-SKIP");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/cunit-net-slaac6.c b/developer/debug/test/net/socket/cunit-net-slaac6.c
+index cc0dec4d5765bc7eefa232b121819c7867ff19e4..deba5f691579803d9015349ab4e4ec0a93a9f106 100644
+--- a/developer/debug/test/net/socket/cunit-net-slaac6.c
++++ b/developer/debug/test/net/socket/cunit-net-slaac6.c
+@@ -170,7 +170,7 @@ static int net_reload(void)
+     return rc;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-slaaclife.c b/developer/debug/test/net/socket/cunit-net-slaaclife.c
+index 825568fc4a5ad3b0355e9e67c42b82fa87586a62..682fbc4759fa29510fb44d214268922eee624be3 100644
+--- a/developer/debug/test/net/socket/cunit-net-slaaclife.c
++++ b/developer/debug/test/net/socket/cunit-net-slaaclife.c
+@@ -30,7 +30,7 @@ static unsigned ifindex;
+ static struct in6_addr linklocal;
+ static int ready;
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ static int index_of(const char *name, unsigned *index)
+ {
+diff --git a/developer/debug/test/net/socket/cunit-net-socket.c b/developer/debug/test/net/socket/cunit-net-socket.c
+index 9554b6270552b4747c6098cea59c9653f2afa0e9..0f16d2c6f2a610c416a1855a72709cfeb2b926ab 100644
+--- a/developer/debug/test/net/socket/cunit-net-socket.c
++++ b/developer/debug/test/net/socket/cunit-net-socket.c
+@@ -252,7 +252,7 @@ void testLOOPBACK_ECHO(void)
+ 
+     len = st_loopback(FAM, &sa, 0);
+     if (bind(ls, (struct sockaddr *)&sa, len) != 0) {
+-        CU_PASS("loopback bind failed - loopback not configured, skipping");
++        ST_SKIP("loopback bind failed - loopback not configured");
+         CloseSocket(ls);
+         return;
+     }
+@@ -272,7 +272,7 @@ void testLOOPBACK_ECHO(void)
+     len = st_loopback(FAM, &da, st_port(&sa));
+     r = connect(cs, (struct sockaddr *)&da, len);
+     if (r != 0 && Errno() != EINPROGRESS) {
+-        CU_PASS("loopback connect failed - skipping");
++        ST_SKIP("loopback connect failed");
+         CloseSocket(cs);
+         CloseSocket(ls);
+         return;
+@@ -280,7 +280,7 @@ void testLOOPBACK_ECHO(void)
+ 
+     /* Listener should become readable once the handshake completes. */
+     if (waitfd(ls, 0, 3) <= 0) {
+-        CU_PASS("no inbound connection - loopback unavailable, skipping");
++        ST_SKIP("no inbound connection - loopback unavailable");
+         CloseSocket(cs);
+         CloseSocket(ls);
+         return;
+diff --git a/developer/debug/test/net/socket/cunit-net-srcaddr6.c b/developer/debug/test/net/socket/cunit-net-srcaddr6.c
+index af9a35b3fa3d739724bad1ba0abf4e2580638ea5..e30fac278748f001090686a989c0f3aa44a0283f 100644
+--- a/developer/debug/test/net/socket/cunit-net-srcaddr6.c
++++ b/developer/debug/test/net/socket/cunit-net-srcaddr6.c
+@@ -166,7 +166,7 @@ static int join(int s, const char *group)
+     return setsockopt(s, IPPROTO_IPV6, IPV6_JOIN_GROUP, &mr, sizeof(mr));
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpinfo.c b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+index 36e7b4e1f308383578962c39c643903e62b3bbc1..c76a61fd30c2f14e92a8223f95ee984a1e2b7edd 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+@@ -158,7 +158,7 @@ void testTCPINFO_SLOW_START_BYTES(void)
+     LONG v = -1;
+ 
+     if (MiamiBase == NULL) {
+-        CU_PASS("miami.library not available - skipping");
++        ST_SKIP("miami.library not available");
+         return;
+     }
+     CU_ASSERT_EQUAL(tcpctl(TCPCTL_ABC_L, &v, NULL), 0);
+@@ -328,7 +328,7 @@ void testTCPINFO_ACK_EVERY_SECOND(void)
+     int c, s, got, mss;
+ 
+     if (MiamiBase == NULL) {
+-        CU_PASS("miami.library not available - skipping");
++        ST_SKIP("miami.library not available");
+         return;
+     }
+     CU_ASSERT_EQUAL_FATAL(st_tcp_pair(FAM, &c, &s), 0);
+@@ -465,8 +465,7 @@ void testTCPINFO_SYN_BACKOFF(void)
+     unsigned long rto1, rto2;
+ 
+     if (idx == 0) {
+-        printf("\nSKIP %s: no interface %s to send the SYN through\n", SYN_BACKOFF_NAME, ifname);
+-        CU_PASS("no interface - skipping");
++        ST_SKIP("no interface to send the SYN through");
+         return;
+     }
+     s = socket(AF_INET6, SOCK_STREAM, 0);
+@@ -481,9 +480,8 @@ void testTCPINFO_SYN_BACKOFF(void)
+     r = connect(s, (struct sockaddr *)&a, sizeof(a));
+     e = r == 0 ? 0 : Errno();
+     if (r != 0 && (e == EADDRNOTAVAIL || e == ENETUNREACH || e == EHOSTUNREACH)) {
+-        printf("\nSKIP %s: no IPv6 address on %s to send the SYN from (connect: error %ld)\n",
+-               SYN_BACKOFF_NAME, ifname, (long)e);
+-        CU_PASS("the destination cannot be tried from this machine - skipping");
++        printf("\n    no IPv6 address on %s to send the SYN from (connect: error %ld)", ifname, (long)e);
++        ST_SKIP("the destination cannot be tried from this machine");
+         CloseSocket(s);
+         return;
+     }
+@@ -783,7 +781,7 @@ void testTCPINFO_AUTOSIZE(void)
+     CU_ASSERT(snd % (16 * 1024) == 0 && rcv % (16 * 1024) == 0);
+     CU_ASSERT_NOT_EQUAL(tcpctl(TCPCTL_SENDBUF_MAX, &snd, &big), 0);
+     if (snd <= 128 * 1024 || rcv <= 128 * 1024) {
+-        printf("    autosizing off on this machine: nothing to grow\n");
++        ST_SKIP_PART("autosizing off on this machine: nothing to grow");
+         return;
+     }
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpmss6.c b/developer/debug/test/net/socket/cunit-net-tcpmss6.c
+index d9e27550dfa7807c1cce0d8dec8749224fc64e56..d64f78a5609da282439a62e2a65941ef96ae5694 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpmss6.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpmss6.c
+@@ -103,7 +103,7 @@ static int pair_mss(const struct in6_addr *addr, unsigned scope, int *client_mss
+     return r;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpsyn6.c b/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
+index a4f89b45041abd7924bcacd768780efb22b56bfb..e86c4fb879c8c7e92a8406146eef241e1486869d 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
+@@ -233,7 +233,7 @@ static int has_option(const unsigned char *opt, int len, int low, int high)
+     return 0;
+ }
+ 
+-#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!ready) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-udppmtu.c b/developer/debug/test/net/socket/cunit-net-udppmtu.c
+index 29348b3c248b499199926d251cf1c75210a22c66..64a3d0eb8db81fff3d6c816bbc0e6a1a7a0ff1cf 100644
+--- a/developer/debug/test/net/socket/cunit-net-udppmtu.c
++++ b/developer/debug/test/net/socket/cunit-net-udppmtu.c
+@@ -48,8 +48,8 @@ static long bpf = -1;
+ 
+ #define ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(long) - 1))) : sizeof(long))
+ 
+-#define NEED6() do { if (!ready6) { CU_PASS("no IPv6 interface - skipping"); return; } } while (0)
+-#define NEED4() do { if (!ready4) { CU_PASS("no IPv4 interface - skipping"); return; } } while (0)
++#define NEED6() do { if (!ready6) { ST_SKIP("no IPv6 interface"); return; } } while (0)
++#define NEED4() do { if (!ready4) { ST_SKIP("no IPv4 interface"); return; } } while (0)
+ 
+ static void sa6(struct sockaddr_in6 *a, const char *addr, unsigned short port)
+ {
+@@ -470,7 +470,7 @@ void testUDPPMTU_V6_MINMTU(void)
+     int s;
+     NEED6();
+     if (bpf < 0) {
+-        CU_PASS("no BPF - skipping");
++        ST_SKIP("no BPF");
+         return;
+     }
+     s = socket(AF_INET6, SOCK_DGRAM, 0);
+@@ -508,6 +508,7 @@ void testUDPPMTU_V4_DONTFRAG(void)
+ 
+     /* DF on the wire, to the neighbour */
+     if (bpf < 0) {
++        ST_SKIP_PART("no BPF");
+         CloseSocket(s);
+         return;
+     }
+@@ -538,7 +539,7 @@ void testUDPPMTU_V4_DONTFRAG(void)
+     }
+     CloseSocket(s);
+     if (!seen) {
+-        CU_PASS("no datagram seen (the neighbour did not answer ARP) - skipping");
++        ST_SKIP_PART("no datagram seen (the neighbour did not answer ARP)");
+         return;
+     }
+     CU_ASSERT(df);
+diff --git a/developer/debug/test/net/socket/cunit-net-unreach6.c b/developer/debug/test/net/socket/cunit-net-unreach6.c
+index 0a090608a3b3e49154a6002925555e458ae7242d..b12273e833ae742ecd03ce7ea962c2a8757d5b0d 100644
+--- a/developer/debug/test/net/socket/cunit-net-unreach6.c
++++ b/developer/debug/test/net/socket/cunit-net-unreach6.c
+@@ -118,7 +118,7 @@ static int unreach_for(const struct in6_addr *dst, unsigned scope, int port, int
+     return code;
+ }
+ 
+-#define NEED_IF() do { if (!have_if) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++#define NEED_IF() do { if (!have_if) { ST_SKIP("no suitable interface"); return; } } while (0)
+ 
+ /* ----------------------------------------------------------------- tests */
+ 
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index e4ccc5f6fc92cc357044574b084a70f06828b1cb..5d0f6845bed470c18ac61f820be25f6868d2b67d 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -70,6 +70,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-sblock \
+     cunit-net-scope6 \
+     cunit-net-sendto6 \
++    cunit-net-skip \
+     cunit-net-slaac6 \
+     cunit-net-slaaclife \
+     cunit-net-socket \
+diff --git a/developer/debug/test/net/socket/socktest.h b/developer/debug/test/net/socket/socktest.h
+index 16f3ca4e3fbd94d75083ca856e1be1f96c83ab15..72cfb230a42716821d5032dcb1d38a74710b5bfc 100644
+--- a/developer/debug/test/net/socket/socktest.h
++++ b/developer/debug/test/net/socket/socktest.h
+@@ -41,7 +41,9 @@ extern struct Library *SocketBase;
+  *
+  * A test is left out by not adding it to its suite (st_add_test()); a
+  * program that is all about one family leaves before it makes a suite
+- * (st_skip_program()). Nothing is skipped from inside a test function.
++ * (st_skip_program()). What a test finds missing only when it runs - an
++ * interface, a neighbour that answers - it says with ST_SKIP() below, in
++ * the same form.
+  */
+ #define ST_NONE     0   /* needs no family: resolver, conversions, ... */
+ #define ST_V4       1   /* needs IPv4 */
+@@ -127,6 +129,36 @@ static int st_skip_program(const char *name, int need)
+     return 1;
+ }
+ 
++/*
++ * From inside a test function that leaves (the caller returns) without
++ * having tested what it is for:
++ *
++ *     SKIP <test name>: <reason>
++ *
++ * or, with ST_SKIP_PART(), when some of it was tested and the rest is not:
++ *
++ *     SKIP part of <test name>: <reason>
++ *
++ * Neither leaves the function: the caller cleans up and returns. A skip is
++ * for what the machine or its set-up does not have, and the reason names it.
++ * What the stack has to do is asserted, before any skip: a test that failed
++ * stays failed when it skips after that.
++ *
++ * CUnit counts a skipped test as passed: the line is what tells. Its own
++ * CU_SKIP() is not used: the test stays marked and does not run in the
++ * second run (CU_automated_run_tests()), and one that failed before it skips
++ * is reported as skipped.
++ */
++static void st_skip(const char *part, const char *reason)
++{
++    CU_pTest t = CU_get_current_test();
++
++    printf("\nSKIP %s%s: %s\n", part, t != NULL && t->pName != NULL ? t->pName : "?", reason);
++    CU_PASS("skipped");
++}
++#define ST_SKIP(reason)         st_skip("", reason)
++#define ST_SKIP_PART(reason)    st_skip("part of ", reason)
++
+ /* Wait up to secs for fd to become readable (forwrite=0) or writable
+  * (forwrite=1).  Returns the WaitSelect() result (>0 ready, 0 timeout);
+  * -1 for a descriptor that is none (a set-up step that failed). */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index bb47c0a0fa2d18cf6e67d4ef40f0eebcb0be37bb..10b9ffb0f750e352be3e02b24fc85995083e37f7 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -1399,6 +1399,12 @@ suppressed. `netinet/in_var.h` follows this pattern to carry the IPv4 multicast
+ - **cunit socket tests:** `developer/debug/test/net/socket/` (`socktest.h` helpers;
+   `cunit-net-{socket,tcp,udp,inet6}.c`; `tapecho.c` echo server; `v6diag.c` diagnostic). Build with
+   `make test-socket-cunit` (the non-cunit `test-socket` builds only `v6diag`/`tapecho`).
++- **Skipped tests:** CUnit has no line in its log for a test left out, so the test prints one,
++  `SKIP <test>: <reason>`, or `SKIP part of <test>: <reason>` when some of it was done; look for
++  them (`^SKIP `) before calling a run complete. In a test function use `ST_SKIP("reason")` or
++  `ST_SKIP_PART("reason")`, then clean up and return; `st_add_test()` and `st_skip_program()` say
++  it for what needs a missing address family. Never a bare `return` or `CU_PASS("skipping")`. Skip
++  only for what the machine or its set-up lacks; what the stack has to do is asserted.
+ - **Hosted run:** the AROSTCP daemon must be running (it provides `bsdsocket.library` and
+   auto-configures `lo0`/`127.0.0.1`/`::1`). Install a focused `S/User-Startup` that `Run`s
+   `SYS:System/Network/AROSTCP/C/AROSTCP`, `WaitForPort AROSTCP`, runs the test, then `Shutdown`;

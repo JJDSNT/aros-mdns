@@ -1,0 +1,210 @@
+From 341a0b4a9ae2fa8f2d02dd85f70427be3e2cbb9a Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 13 Nov 2026 03:45:58 -0300
+Subject: mdnsd: answer on the link asked, from its address (IP_PKTINFO)
+
+With one socket per family, an IPv4 answer to one who asked (a QU
+question, or a legacy one from another port) left where the routing
+table said, from the route's address: by eth0, from eth0's address, to
+an asker on eth1 that a host route reached through eth0; and nowhere
+useful with two IPv4 link-local links, where 169.254/16 is routed by one
+of them only. Captured on both taps (aros-matter
+tests/mdns/ipv4_out.py).
+
+Every datagram now goes with IP_PKTINFO (IPv4) or IPV6_PKTINFO (IPv6)
+naming the link it is for - to the group, or to the asker - and an IPv4
+one with that link's address as its source, the address its records
+carry. The link of a datagram received comes from IP_PKTINFO too, so
+both directions use one mechanism, and the per-datagram setsockopt of
+IP_MULTICAST_IF/IPV6_MULTICAST_IF goes.
+
+ipv4_out.py: route, ll and alias all leave by the link asked, from its
+address, with no copy on the other link.
+---
+ workbench/network/mdns/mdns_net.c | 73 +++++++++++++++++++++++--------
+ workbench/network/mdns/mdnsd.c    | 21 ++++-----
+ 2 files changed, 62 insertions(+), 32 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index 459dd6460befa8a438273e301c13ccc5e72992ed..254998e23f17ff0d57c7833a641ce5b3257bdef1 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -9,8 +9,12 @@
+  * there, and an address record carries the address of the interface it is
+  * sent on. One socket per family serves every link: it joins the mDNS group
+  * on each link that is up, can multicast and has an address of the family,
+- * learns the link a datagram came by from IP_RECVIF (IPv4) or IPV6_PKTINFO
+- * (IPv6), and sends to a link's group by IP_MULTICAST_IF/IPV6_MULTICAST_IF.
++ * learns the link a datagram came by from IP_PKTINFO or IPV6_PKTINFO, and
++ * sends on a link - to its group, or to the one who asked - with the same
++ * ancillary data naming the link: the datagram leaves there whatever the
++ * routing table says (a host route to the asker through another link; two
++ * IPv4 link-local links, 169.254/16 routed by one), and an IPv4 one from
++ * the address its records carry.
+  * The sockets stay open while the stack is there: links coming, going or
+  * changing their addresses change only the memberships (the stack leaves
+  * those of an interface that goes away).
+@@ -61,7 +65,7 @@ open_socket4(struct Library *SocketBase)
+         return -1;
+     }
+     if (!share_port(SocketBase, sock) ||
+-        setsockopt(sock, IPPROTO_IP, IP_RECVIF, (char *)&on,
++        setsockopt(sock, IPPROTO_IP, IP_PKTINFO, (char *)&on,
+             sizeof(on)) < 0) {
+         CloseSocket(sock);
+         return -1;
+@@ -431,12 +435,45 @@ mdnsNetIsOwn6(struct MDNSDaemon *md, const struct in6_addr *addr)
+     return FALSE;
+ }
+ 
++/* Sends pkt to sa with one ancillary message of the given level and type. */
++static BOOL
++send_with(struct Library *SocketBase, LONG sock, struct sockaddr *sa,
++    LONG salen, const UBYTE *pkt, LONG pktlen, int level, int type,
++    const void *info, LONG infolen)
++{
++    union {
++        struct cmsghdr align;
++        UBYTE data[CMSG_SPACE(sizeof(struct in6_pktinfo))];
++    } control;
++    struct msghdr message;
++    struct iovec vector;
++    struct cmsghdr *header;
++
++    memset(&message, 0, sizeof(message));
++    memset(&control, 0, sizeof(control));
++    vector.iov_base = (APTR)pkt;
++    vector.iov_len = pktlen;
++    message.msg_name = sa;
++    message.msg_namelen = salen;
++    message.msg_iov = &vector;
++    message.msg_iovlen = 1;
++    message.msg_control = &control;
++    message.msg_controllen = CMSG_SPACE(infolen);
++    header = CMSG_FIRSTHDR(&message);
++    header->cmsg_level = level;
++    header->cmsg_type = type;
++    header->cmsg_len = CMSG_LEN(infolen);
++    memcpy(CMSG_DATA(header), info, infolen);
++    return sendmsg((int)sock, &message, 0) >= 0;
++}
++
+ /* Sends on one interface: to the mDNS groups, or to the one who asked. */
+ static BOOL
+ send_on4(struct Library *SocketBase, struct MDNSDaemon *md, LONG index,
+     const UBYTE *pkt, LONG pktlen)
+ {
+     struct sockaddr_in sin;
++    struct in_pktinfo info;
+     ULONG address4 = mdnsNetAddress4(md, index);
+ 
+     if (md->md_Socket4 < 0 || address4 == 0 ||
+@@ -454,18 +491,16 @@ send_on4(struct Library *SocketBase, struct MDNSDaemon *md, LONG index,
+         sin.sin_port = htons(md->md_ReplyPort);
+         sin.sin_addr.s_addr = htonl(md->md_ReplyAddr);
+     } else {
+-        struct in_addr link;
+-
+         sin.sin_port = htons(MDNS_DNS_PORT);
+         sin.sin_addr.s_addr = inet_addr(MDNS_MCAST_ADDR);
+-        link.s_addr = htonl(address4);
+-        if (setsockopt((int)md->md_Socket4, IPPROTO_IP, IP_MULTICAST_IF,
+-                (char *)&link, sizeof(link)) < 0) {
+-            return FALSE;
+-        }
+     }
+-    if (sendto((int)md->md_Socket4, (char *)pkt, (int)pktlen, 0,
+-            (struct sockaddr *)&sin, sizeof(sin)) < 0) {
++    /* out by this link, from its address */
++    memset(&info, 0, sizeof(info));
++    info.ipi_ifindex = (int)md->md_Ifs[index].mi_Index;
++    info.ipi_spec_dst.s_addr = htonl(address4);
++    if (!send_with(SocketBase, md->md_Socket4, (struct sockaddr *)&sin,
++            sizeof(sin), pkt, pktlen, IPPROTO_IP, IP_PKTINFO, &info,
++            sizeof(info))) {
+         return FALSE;
+     }
+     md->md_TxPackets++;
+@@ -480,6 +515,7 @@ send_on6(struct Library *SocketBase, struct MDNSDaemon *md, LONG index,
+         0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb
+     };
+     struct sockaddr_in6 sin6;
++    struct in6_pktinfo info;
+ 
+     if (md->md_Socket6 < 0 || !has_address6(md, index) ||
+         (!mdnsReplyIsUnicast(md) && md->md_SendFamily != 0 &&
+@@ -497,14 +533,13 @@ send_on6(struct Library *SocketBase, struct MDNSDaemon *md, LONG index,
+     } else {
+         sin6.sin6_port = htons(MDNS_DNS_PORT);
+         memcpy(&sin6.sin6_addr, group_bytes, sizeof(group_bytes));
+-        if (setsockopt((int)md->md_Socket6, IPPROTO_IPV6,
+-                IPV6_MULTICAST_IF, (char *)&md->md_Ifs[index].mi_Index,
+-                sizeof(md->md_Ifs[index].mi_Index)) < 0) {
+-            return FALSE;
+-        }
+     }
+-    if (sendto((int)md->md_Socket6, (char *)pkt,
+-            (int)pktlen, 0, (struct sockaddr *)&sin6, sizeof(sin6)) < 0) {
++    /* out by this link; the stack takes the source from it */
++    memset(&info, 0, sizeof(info));
++    info.ipi6_ifindex = md->md_Ifs[index].mi_Index;
++    if (!send_with(SocketBase, md->md_Socket6, (struct sockaddr *)&sin6,
++            sizeof(sin6), pkt, pktlen, IPPROTO_IPV6, IPV6_PKTINFO, &info,
++            sizeof(info))) {
+         return FALSE;
+     }
+     md->md_TxPackets++;
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 40e8d066213971ffeb860a3569bfebb3d67c13cc..7ccca1fd49c1ab98368fd4ebc4e1e2b452a618e0 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -27,9 +27,7 @@
+ #include <proto/dos.h>
+ #include <proto/bsdsocket.h>
+ #include <libraries/bsdsocket.h>
+-#include <net/if_dl.h>
+ #include <netinet/in.h>
+-#include <stddef.h>
+ 
+ #include "mdnsd.h"
+ 
+@@ -125,7 +123,7 @@ link_slot(const struct MDNSDaemon *md, ULONG index)
+     return -1;
+ }
+ 
+-/* A datagram on the IPv4 socket: IP_RECVIF names the link it came by, and
++/* A datagram on the IPv4 socket: IP_PKTINFO names the link it came by, and
+  * one of a link mdnsd does not serve is dropped. */
+ static void
+ receive4(struct MDNSDaemon *md)
+@@ -133,7 +131,7 @@ receive4(struct MDNSDaemon *md)
+     struct Library *SocketBase = md->md_SocketBase;
+     union {
+         struct cmsghdr align;
+-        UBYTE data[CMSG_SPACE(sizeof(struct sockaddr_dl) + 32)];
++        UBYTE data[CMSG_SPACE(sizeof(struct in_pktinfo))];
+     } control;
+     struct sockaddr_in from;
+     struct msghdr message;
+@@ -159,15 +157,12 @@ receive4(struct MDNSDaemon *md)
+     for (header = CMSG_FIRSTHDR(&message); header != NULL;
+             header = CMSG_NXTHDR(&message, header)) {
+         if (header->cmsg_level == IPPROTO_IP &&
+-            header->cmsg_type == IP_RECVIF &&
+-            header->cmsg_len >= CMSG_LEN(offsetof(struct sockaddr_dl,
+-                sdl_index) + sizeof(((struct sockaddr_dl *)0)->sdl_index))) {
+-            struct sockaddr_dl sdl;
+-
+-            memcpy(&sdl, CMSG_DATA(header),
+-                header->cmsg_len - CMSG_LEN(0) < sizeof(sdl) ?
+-                header->cmsg_len - CMSG_LEN(0) : sizeof(sdl));
+-            slot = link_slot(md, sdl.sdl_index);
++            header->cmsg_type == IP_PKTINFO &&
++            header->cmsg_len == CMSG_LEN(sizeof(struct in_pktinfo))) {
++            struct in_pktinfo info;
++
++            memcpy(&info, CMSG_DATA(header), sizeof(info));
++            slot = link_slot(md, (ULONG)info.ipi_ifindex);
+             break;
+         }
+     }

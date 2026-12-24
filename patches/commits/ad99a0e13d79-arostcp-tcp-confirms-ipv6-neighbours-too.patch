@@ -1,0 +1,145 @@
+From ad99a0e13d79daef8005aa04c09afaa9b84a528f Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 10 Nov 2026 16:17:03 -0300
+Subject: AROSTCP: TCP confirms IPv6 neighbours too
+
+nd6_nud_hint(), the upper-layer reachability hint of RFC 4861 section
+7.3.1, was there but nothing called it: an IPv6 neighbour cache entry
+was probed every time it had gone 30 s unconfirmed, even under a TCP
+connection whose data it was carrying and getting acknowledged.
+
+The ACK of new data that confirms an IPv4 next hop's ARP entry (previous
+commit) now confirms an IPv6 one's too: nd6_nud_hint_dst() finds the
+entry of the destination, or of the router its route goes through, on
+the link the ACK came in by (a link-local destination's zone), and marks
+it reachable.
+
+aros-matter tests/ipv6/nd_hint_probe.py (AROS sending to the host over
+IPv6 link-local for 90 s, tests/tcp/cwnd_probe.py): 2 unicast Neighbor
+Solicitations from AROS before, none now; the same throughput. The 52
+cunit-net suites pass.
+
+bsdsocket.library 5.45, kernel v0.84.
+---
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     | 14 +++++++----
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   | 25 +++++++++++++++++++
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.h   |  1 +
+ .../stacks/AROSTCP/bsdsocket/version.h        |  8 +++---
+ 4 files changed, 39 insertions(+), 9 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index 99b6b99f7bcedc92412177007c5874e350381e93..4a5c15e0038ebd471d4444f2ce70347e1ac126cf 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -186,12 +186,16 @@ tcp_tlp_ack(struct tcpcb *tp, const struct tcpopt *to, tcp_seq ack, int dup)
+ 
+ /*
+  * New data acknowledged: the neighbour on the way is reachable (RFC 4861
+- * 7.3.1), so an IPv4 connection's ARP entry need not be probed.
++ * 7.3.1), so its entry - ARP's, or IPv6's neighbour cache's - need not be
++ * probed.
+  */
+ void arp_nud_hint(struct rtentry *rt, struct in_addr dst);    /* net/sana2arp.c */
+-#define TCP_NUD_HINT(tp) do { \
++void nd6_nud_hint_dst(struct in6_addr *dst, struct ifnet *ifp); /* netinet6/nd6.c */
++#define TCP_NUD_HINT(tp, m) do { \
+         struct inpcb *nip = (tp)->t_inpcb; \
+-        if(!in_pcbisipv6(nip) && nip->inp_route.ro_rt) \
++        if(in_pcbisipv6(nip)) \
++            nd6_nud_hint_dst(&nip->inp_faddr6, (m)->m_pkthdr.rcvif); \
++        else if(nip->inp_route.ro_rt) \
+             arp_nud_hint(nip->inp_route.ro_rt, nip->inp_faddr); \
+     } while(0)
+ 
+@@ -1394,7 +1398,7 @@ findpcb:
+                 acked = ti->ti_ack - tp->snd_una;
+                 tcpstat.tcps_rcvackpack++;
+                 tcpstat.tcps_rcvackbyte += acked;
+-                TCP_NUD_HINT(tp);
++                TCP_NUD_HINT(tp, m);
+                 sbdrop(&so->so_snd, acked);
+                 tp->snd_una = ti->ti_ack;
+                 TCP_UTO_PROGRESS(tp);
+@@ -2240,7 +2244,7 @@ process_ACK:
+         tcpstat.tcps_rcvackpack++;
+         tcpstat.tcps_rcvackbyte += acked;
+         if(acked > 0)
+-            TCP_NUD_HINT(tp);
++            TCP_NUD_HINT(tp, m);
+ 
+         /*
+          * If we have a timestamp reply, update smoothed
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index a053d84f3c216fc5922626f78ee745256c6e7e68..47801bb6ae668310c6f499f3e9ebe9529ce8324f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -757,6 +757,31 @@ nd6_nud_hint(struct rtentry *rt)
+     }
+ }
+ 
++/*
++ * TCP's hint for a connection to dst whose ACK came in by ifp (RFC 4861
++ * 7.3.1): the next hop is reachable - dst's own entry when it is on the
++ * link, else the router's the route goes through - so its entry need not
++ * be probed. As arp_nud_hint() for IPv4.
++ */
++void
++nd6_nud_hint_dst(struct in6_addr *dst, struct ifnet *ifp)
++{
++    struct rtentry *rt = nd6_lookup(dst, 0, ifp);
++
++    if(rt != NULL && (rt->rt_flags & RTF_GATEWAY) && rt->rt_gateway &&
++            rt->rt_gateway->sa_family == AF_INET6) {
++        struct in6_addr hop = ((struct sockaddr_in6 *)rt->rt_gateway)->sin6_addr;
++
++        rtfree(rt);
++        rt = nd6_lookup(&hop, 0, ifp);
++    }
++    if(rt != NULL) {
++        if(rt->rt_flags & RTF_LLINFO)
++            nd6_nud_hint(rt);
++        rtfree(rt);             /* release the ref held by nd6_lookup */
++    }
++}
++
+ /* ==================================================================
+  * NUD Timer (RFC 4861 §7.3)
+  * ================================================================== */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+index d44200e41b477059c8290d50b082a5ef9dd1beef..8bbbb7a498067aed586179ed952a18db667090ae 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+@@ -229,6 +229,7 @@ void nd6_free(struct rtentry *);
+ void nd6_setmtu(struct ifnet *);
+ void nd6_timer(void *);
+ void nd6_nud_hint(struct rtentry *);
++void nd6_nud_hint_dst(struct in6_addr *, struct ifnet *);
+ int  nd6_resolve(struct ifnet *, struct rtentry *, struct mbuf *,
+ 	struct sockaddr *, u_char *);
+ void nd6_rtrequest(int, struct rtentry *, struct sockaddr *);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/version.h b/workbench/network/stacks/AROSTCP/bsdsocket/version.h
+index d3915927692d5cff9cc437f2e8bf7bacc2917cc7..bf725d6b0511dfd5d03ece0d335b0bd26dc5a214 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/version.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/version.h
+@@ -38,11 +38,11 @@
+ #define MIAMILIBNAME    "miami.library"
+ 
+ #define VERSION         5
+-#define REVISION        44
++#define REVISION        45
+ #define DATE            "10.11.2026"
+-#define VERS            SOCLIBNAME "5.44"
++#define VERS            SOCLIBNAME "5.45"
+ #define VSTRING         SOCLIBNAME STR(VERSION) "." STR(REVISION) "(" DATE ")"
+-#define VERSTAG         "\0$VER: " SOCLIBNAME " 5.44 (" DATE ")"
++#define VERSTAG         "\0$VER: " SOCLIBNAME " 5.45 (" DATE ")"
+ 
+ #define MIAMI_VERSION   13
+ #define MIAMI_REVISION  12
+@@ -54,5 +54,5 @@
+ #define ROADSHOWSTR     ""
+ #endif
+ 
+-#define STACK_RELEASE   "AROSTCP " ROADSHOWSTR "kernel v0.83 " CPU_TYPE " (" DATE ")"
++#define STACK_RELEASE   "AROSTCP " ROADSHOWSTR "kernel v0.84 " CPU_TYPE " (" DATE ")"
+ 

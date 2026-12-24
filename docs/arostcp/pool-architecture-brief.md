@@ -14,7 +14,7 @@ Background, options and what the BSDs do: [pool study](pool-study.md). Raw outpu
 | The same, with AT-P01 | not measured apart | 768 mbufs, 412 clusters |
 | Idle clusters with no mbuf left (16 or fewer free), before | 1120, that is 2.2 MB, 55% | 73 to 192, up to 384 KB, 37% |
 | The same, with AT-P01 | not met by the loads tried: 1772 mbufs stay free | 0 to 70, up to 140 KB, 14%. Mostly **both classes run out together** |
-| 300 closed connections keep | 300 mbufs before, 0 after | the same |
+| 300 closed connections keep | 300 mbufs before, 0 after | the same; 0 as well when the server closes, or both (567 PCBs in TIME_WAIT then) |
 | Memory for 600 open, idle connections | | 170 KB before, 40 KB after |
 | Recovery | everything is free again, in both classes | the same: 766 of 768 and 412 of 412 |
 | Given back to the system | never | never: 1021 KB stay taken until the stack stops |

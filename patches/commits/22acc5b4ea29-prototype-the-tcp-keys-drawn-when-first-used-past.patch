@@ -1,0 +1,151 @@
+From 22acc5b4ea29f35a87e4e30707c49293f2ab3fb9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 1 Dec 2026 00:13:42 -0300
+Subject: PROTOTYPE: the TCP keys drawn when first used, past kern_random()'s
+ pool
+
+---
+ .../AROSTCP/bsdsocket/kern/kern_random.c      |  9 ++++-
+ .../AROSTCP/bsdsocket/netinet/tcp_compat.h    |  7 ++--
+ .../AROSTCP/bsdsocket/netinet/tcp_subr.c      | 33 ++++++++++++++-----
+ 3 files changed, 37 insertions(+), 12 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_random.c b/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_random.c
+index 056701eb0cdd3365ddfc33e483c62e96bddefdda..d4c708dc29a8eeff407e6d136286c28342b4908d 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_random.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_random.c
+@@ -28,6 +28,7 @@
+ #include <protos/kern/kern_random_protos.h>
+ 
+ #define POOL    256
++#define KEY     16              /* as long as this: a key, not of the pool's stock */
+ 
+ static UBYTE pool[POOL];
+ static int left;                        /* bytes not handed out, at the end of pool */
+@@ -36,8 +37,14 @@ void
+ kern_random(void *buf, size_t len)
+ {
+     UBYTE *p = buf;
+-    spl_t s = splnet();
++    spl_t s;
+ 
++    if(len >= KEY) {
++        arc4random_buf(buf, len);
++        return;
++    }
++
++    s = splnet();
+     while(len > 0) {
+         size_t n;
+         UBYTE *from;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
+index f1cca1a40948f81417ed933161ec5c86865d026d..cc25a567ed7985d9cd02b59ccc35393c7d867587 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
+@@ -18,6 +18,7 @@ extern int	tcp_ccgen;		/* global connection count */
+ /*
+  * RFC 6528: Generate a cryptographic per-connection ISN.
+  * ISN = tcp_iss (monotonic clock) + hash(local, remote, secret)
++ * Called at splnet(), as all that use tcp_conn_hash() are.
+  */
+ struct inpcb;
+ tcp_seq	tcp_new_isn(struct inpcb *inp);
+@@ -30,7 +31,9 @@ u_int32_t tcp_new_tsoff(struct inpcb *inp);
+ extern u_int32_t tcp_ts_key[];
+ 
+ /*
+- * The keyed hash of a connection (SipHash-2-4), and what it is for.
++ * The keyed hash of a connection (SipHash-2-4), and what it is for. Called at
++ * splnet(), which the caller holds: the keys are drawn at the first call, and
++ * nothing else keeps two tasks from it.
+  */
+ #define TCPH_ISN	1
+ #define TCPH_COOKIE	2
+@@ -41,7 +44,7 @@ u_int32_t tcp_conn_hash(const u_int32_t *, int, int, const void *,
+ 	    const void *, u_int16_t, u_int16_t, u_int32_t);
+ 
+ /*
+- * SYN cookie support (RFC 4987).
++ * SYN cookie support (RFC 4987). Called at splnet(), as tcp_conn_hash().
+  */
+ extern int tcp_syncookies;
+ extern u_int32_t tcp_secret_key[];
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+index 63a09815f507d4fbc561b63a908f68c673c2fe7c..88110f3f5b6ebd426974d633a53801eca1734b5e 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+@@ -81,6 +81,8 @@
+ #include <net/netcore_map.h>        /* always the last include */
+ 
+ u_int32_t tcp_secret_key[4];
++u_int32_t tcp_ts_key[4];
++static int tcp_keys;                    /* drawn */
+ 
+ /*
+  * The keyed hash of a connection: SipHash-2-4 (Aumasson and Bernstein) over
+@@ -139,7 +141,23 @@ tcp_siphash(const u_int32_t *key, const u_char *p, size_t len)
+     return v0 ^ v1 ^ v2 ^ v3;
+ }
+ 
+-/* laddr and faddr: addresses of alen bytes (a family's inf_addrlen) */
++/*
++ * The ISN secret key (RFC 6528), also the SYN cookies' (tcp_syncookie_*), and
++ * the timestamp offsets' (RFC 7323 5.4), from arc4random_buf() (kern_random.c):
++ * when they are first needed, for the machine may have more entropy then than
++ * when the stack starts, and until then nothing has been made with them.
++ * Called at splnet(), as tcp_conn_hash() is: that alone keeps a second task
++ * from drawing them too, or from a hash with keys half drawn.
++ */
++static void
++tcp_drawkeys(void)
++{
++    kern_random(tcp_secret_key, sizeof(tcp_secret_key));
++    kern_random(tcp_ts_key, sizeof(tcp_ts_key));
++    tcp_keys = 1;
++}
++
++/* Called at splnet(). laddr and faddr: addresses of alen bytes (a family's inf_addrlen) */
+ u_int32_t
+ tcp_conn_hash(const u_int32_t *key, int use, int addrlen, const void *laddr,
+     const void *faddr, u_int16_t lport, u_int16_t fport, u_int32_t extra)
+@@ -147,6 +165,9 @@ tcp_conn_hash(const u_int32_t *key, int use, int addrlen, const void *laddr,
+     u_char buf[1 + 2 * INP_ADDRMAX + 2 * sizeof(u_int16_t) + sizeof(u_int32_t)];
+     size_t alen = addrlen, n = 0;
+ 
++    if(!tcp_keys)
++        tcp_drawkeys();
++
+     buf[n++] = (u_char)use;
+     bcopy(laddr, buf + n, alen);
+     n += alen;
+@@ -184,8 +205,6 @@ tcp_new_isn(struct inpcb *inp)
+  * as FreeBSD and Linux do. The key is not the ISN's: with the same one,
+  * ISN - TSval would give the ISN clock away.
+  */
+-u_int32_t tcp_ts_key[4];
+-
+ u_int32_t
+ tcp_new_tsoff(struct inpcb *inp)
+ {
+@@ -491,12 +510,7 @@ tcp_init()
+     tcp_vars_register();
+     (void)netfamily_ifops_register(&transport_ifops);
+ 
+-    /*
+-     * The ISN secret key (RFC 6528), also the SYN cookies' (tcp_syncookie_*),
+-     * and the start of the ISN clock, from arc4random_buf() (kern_random.c).
+-     */
+-    kern_random(tcp_secret_key, sizeof(tcp_secret_key));
+-    kern_random(tcp_ts_key, sizeof(tcp_ts_key));        /* RFC 7323 5.4 */
++    /* The start of the ISN clock. The keys are drawn when first used. */
+     tcp_iss = (tcp_seq)kern_random32();
+     tcp_ccgen = 1;
+     tcp_cc_init();
+@@ -561,6 +575,7 @@ tcp_deinit()
+     tcp_autobuf_used = 0;
+     bzero((caddr_t)tcp_secret_key, sizeof(tcp_secret_key));
+     bzero((caddr_t)tcp_ts_key, sizeof(tcp_ts_key));
++    tcp_keys = 0;
+ }
+ 
+ /*

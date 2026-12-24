@@ -1,0 +1,46 @@
+From a7b62e69156d30a7ba2a2c2beb8cf79211b0be8a Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 15 Nov 2026 10:19:46 -0300
+Subject: netmidid: an AppleMIDI peer with IPv6 addresses only is not invited
+
+A peer is reported present when it has any address. For one with only an
+IPv6 address (an IPv6-only host, or one whose AAAA came first) the IPv4
+address is 0, and applemidi_discovered() invited it at once at 0.0.0.0.
+As transport_midi2.c already does, such a peer is said to be out of this
+transport's reach and is not taken as the wanted peer present.
+---
+ workbench/network/netmidid/transport_applemidi.c | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/network/netmidid/transport_applemidi.c b/workbench/network/netmidid/transport_applemidi.c
+index 413bdb31232b2dd0b3791de73439951cf54c39de..dca9b86b0e7bd7ef72b6a6f281a68219764337e9 100644
+--- a/workbench/network/netmidid/transport_applemidi.c
++++ b/workbench/network/netmidid/transport_applemidi.c
+@@ -852,17 +852,25 @@ static void applemidi_discovered(struct netmidid *d, void *self,
+     int wanted = rt->wanted[0] && strcmp(seen->name, rt->wanted) == 0;
+ 
+     (void)d;
+-    if (seen->present)
++    if (seen->present && seen->address)
+         printf(TAG "session \"%s\" found at %u.%u.%u.%u port %u\n",
+                seen->name, (unsigned int)(seen->address >> 24),
+                (unsigned int)((seen->address >> 16) & 255),
+                (unsigned int)((seen->address >> 8) & 255),
+                (unsigned int)(seen->address & 255),
+                (unsigned int)seen->port);
+-    else
++    else if (!seen->present)
+         printf(TAG "session \"%s\" is gone\n", seen->name);
++    if (seen->present && !seen->address)
++        printf("%ssession \"%s\" has IPv6 addresses only, which this "
++               "transport does not reach yet\n", TAG, seen->name);
+     if (!wanted)
+         return;
++    if (seen->present && !seen->address) {
++        /* nothing to invite over IPv4 */
++        rt->wanted_present = 0;
++        return;
++    }
+     if (seen->present) {
+         rt->configured = 1;
+         rt->configured_address = seen->address;

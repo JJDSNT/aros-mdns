@@ -1,0 +1,772 @@
+From e08509ea4851f940d71e4bc90d811fd1897ce588 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 16:53:03 -0300
+Subject: AROSTCP: answer the NET_RT_IFLIST sysctl
+
+A program could only list the interfaces and their addresses with
+SIOCGIFCONF, which leaves out what does not fit without saying so, and
+one more request per address for its flags, netmask and other end.
+
+MiamiSysCtl() now answers { CTL_NET, PF_ROUTE, 0, family, NET_RT_IFLIST,
+index } as the BSDs do: an RTM_IFINFO message for each interface and an
+RTM_NEWADDR one for each of its addresses, taken at one moment. With no
+buffer it gives the size to ask with, and a buffer that is too small
+gets ENOMEM. The messages are made from the stack's own getifaddrs(),
+which now also has each interface's if_data and gives a link-local
+address its interface's index in sin6_scope_id. The other NET_RT_
+requests are refused with EOPNOTSUPP, as all of PF_ROUTE was.
+
+cunit-net-rtiflist compares the list with SIOCGIFCONF's and tries the
+filters and buffers of every size.
+---
+ .../test/net/socket/cunit-net-rtiflist.c      | 402 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |   5 +-
+ .../stacks/AROSTCP/bsdsocket/api/getifaddrs.c | 161 ++++++-
+ .../stacks/AROSTCP/bsdsocket/api/ifaddrs.h    |   5 +-
+ .../AROSTCP/bsdsocket/kern/kern_sysctl.c      |  26 +-
+ 6 files changed, 582 insertions(+), 18 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-rtiflist.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-rtiflist.c b/developer/debug/test/net/socket/cunit-net-rtiflist.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..008224638ef2845f2f3d170060771f1811d7e254
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-rtiflist.c
+@@ -0,0 +1,402 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for the NET_RT_IFLIST sysctl (MiamiSysCtl()): the interfaces
++    and their addresses in the BSDs' routing messages. The list has the
++    addresses SIOCGIFCONF has, in its order, with the interface's flags, the
++    netmask, the broadcast or other end's address and, for a link-local one,
++    the zone; the family and the index choose from it; a buffer of any size
++    gets whole messages, and ENOMEM unless it gets them all.
++
++    40 addresses are added to lo0 and deleted again, and one to the first
++    point-to-point interface; without one that test is left out.
++    Usage:  cunit-net-rtiflist
++*/
++
++#define __CONFIG_ROADSHOW__     /* the interface API, inet_pton() */
++#include "socktest.h"
++
++#include <errno.h>
++#include <stdlib.h>
++#include <exec/lists.h>
++#include <libraries/bsdsocket.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <net/route.h>
++#include <netinet/in_var.h>
++#include <sys/sysctl.h>
++#include <defines/miami.h>      /* proto/miami.h and __CONFIG_ROADSHOW__ clash */
++
++struct Library *SocketBase = NULL;
++struct Library *MiamiBase = NULL;
++
++#define MANY    40
++#define ROOM(n) (((n) + sizeof(long) - 1) & ~(sizeof(long) - 1))
++
++static int s6 = -1;
++static union { char b[32768]; struct if_msghdr align; } buf;
++
++static int iflist(int af, int index, void *to, LONG *len)
++{
++    LONG name[6] = { CTL_NET, PF_ROUTE, 0, af, NET_RT_IFLIST, index };
++
++    return MiamiSysCtl(name, 6, to, len, NULL, 0, 0);
++}
++
++/* Add or delete an address, plen 128, dst its other end or NULL. */
++static int change(int add, const char *ifname, const char *addr, int last, const char *dst)
++{
++    struct in6_aliasreq ifra;
++
++    bzero(&ifra, sizeof(ifra));
++    strcpy(ifra.ifra_name, ifname);
++    ifra.ifra_addr.sin6_len = sizeof(ifra.ifra_addr);
++    ifra.ifra_addr.sin6_family = AF_INET6;
++    inet_pton(AF_INET6, (char *)addr, &ifra.ifra_addr.sin6_addr);
++    ifra.ifra_addr.sin6_addr.s6_addr[15] = last;
++    if (dst != NULL) {
++        ifra.ifra_dstaddr.sin6_len = sizeof(ifra.ifra_dstaddr);
++        ifra.ifra_dstaddr.sin6_family = AF_INET6;
++        inet_pton(AF_INET6, (char *)dst, &ifra.ifra_dstaddr.sin6_addr);
++    }
++    ifra.ifra_prefixmask.sin6_len = sizeof(ifra.ifra_prefixmask);
++    ifra.ifra_prefixmask.sin6_family = AF_INET6;
++    memset(&ifra.ifra_prefixmask.sin6_addr, 0xff, 16);
++    ifra.ifra_lifetime.ia6t_vltime = ifra.ifra_lifetime.ia6t_pltime = 0xffffffff;
++    return IoctlSocket(s6, add ? SIOCAIFADDR_IN6 : SIOCDIFADDR_IN6, (char *)&ifra) != 0;
++}
++
++static int many(int add)
++{
++    int i, bad = 0;
++
++    for (i = 1; i <= MANY; i++)
++        bad += change(add, "lo0", "2001:db8:79::", i, NULL);
++    return bad;
++}
++
++/* One message taken apart. */
++struct msg {
++    int type, index, flags;
++    const struct if_data *data;
++    const struct sockaddr *sa[RTAX_MAX];
++};
++
++/* The message at p of the end - p left into *m: its length, 0 if it is bad. */
++static int parse(const char *p, const char *end, struct msg *m)
++{
++    const struct if_msghdr *ifm = (const struct if_msghdr *)p;
++    const struct ifa_msghdr *ifam = (const struct ifa_msghdr *)p;
++    const char *at, *stop;
++    int i, addrs;
++
++    bzero(m, sizeof(*m));
++    if (end - p < (int)sizeof(*ifam) || ifm->ifm_msglen > end - p || ifm->ifm_version != RTM_VERSION ||
++        ifm->ifm_msglen % sizeof(long) != 0)
++        return 0;
++    m->type = ifm->ifm_type;
++    if (m->type == RTM_IFINFO) {
++        m->index = ifm->ifm_index;
++        m->flags = ifm->ifm_flags;
++        m->data = &ifm->ifm_data;
++        addrs = ifm->ifm_addrs;
++        at = (const char *)(ifm + 1);
++    } else if (m->type == RTM_NEWADDR) {
++        m->index = ifam->ifam_index;
++        addrs = ifam->ifam_addrs;
++        at = (const char *)(ifam + 1);
++    } else
++        return 0;
++    stop = p + ifm->ifm_msglen;
++    for (i = 0; i < RTAX_MAX; i++)
++        if (addrs & (1 << i)) {
++            m->sa[i] = (const struct sockaddr *)at;
++            if (at >= stop || m->sa[i]->sa_len == 0)
++                return 0;
++            at += ROOM(m->sa[i]->sa_len);
++        }
++    return at <= stop && stop - at < (int)sizeof(long) ? ifm->ifm_msglen : 0;
++}
++
++int init_suite(void)
++{
++    if (SocketBase == NULL || MiamiBase == NULL)
++        return -1;
++    s6 = socket(AF_INET6, SOCK_DGRAM, 0);
++    return s6 < 0 ? -1 : 0;
++}
++
++int clean_suite(void)
++{
++    many(0);                    /* left by a test that did not end */
++    change(0, "lo0", "fe80::79:0", 1, NULL);
++    CloseSocket(s6);
++    return 0;
++}
++
++void testRTIFLIST_NAMES(void)
++{
++    LONG name[7] = { CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST, 0, 0 };
++    LONG len = sizeof(buf), one = 1;
++
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 5, buf.b, &len, NULL, 0, 0), EISDIR);
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 7, buf.b, &len, NULL, 0, 0), ENOTDIR);
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 6, buf.b, &len, &one, sizeof(one), 0), EPERM);
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 6, buf.b, NULL, NULL, 0, 0), EINVAL);
++    CU_ASSERT_EQUAL(iflist(-1, 0, buf.b, &len), EINVAL);
++    CU_ASSERT_EQUAL(iflist(AF_MAX + 1, 0, buf.b, &len), EINVAL);
++    name[4] = NET_RT_DUMP;
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 6, buf.b, &len, NULL, 0, 0), EOPNOTSUPP);
++}
++
++/* The list beside SIOCGIFCONF's, which has the link-level addresses too. */
++static void compare(void)
++{
++    static union { char b[16384]; struct ifreq align; } conf;
++    struct ifconf ifc;
++    struct msg m;
++    char name[IFNAMSIZ] = "";
++    LONG len = sizeof(buf);
++    int at = 0, cat = 0, n, msgs = 0, same = 0, wrong = 0, index = 0;
++
++    ifc.ifc_len = sizeof(conf);
++    ifc.ifc_buf = conf.b;
++    CU_ASSERT_EQUAL_FATAL(IoctlSocket(s6, SIOCGIFCONF, (char *)&ifc), 0);
++    CU_ASSERT_EQUAL_FATAL(iflist(0, 0, buf.b, &len), 0);
++    while (at < len && cat < ifc.ifc_len) {
++        struct ifreq *ifr = (struct ifreq *)(conf.b + cat), ask;
++        const struct sockaddr *want = &ifr->ifr_addr, *got;
++
++        if ((n = parse(buf.b + at, buf.b + len, &m)) == 0)
++            break;
++        at += n;
++        cat += sizeof(ifr->ifr_name) + (want->sa_len > sizeof(*want) ? want->sa_len : sizeof(*want));
++        msgs++;
++        bzero(&ask, sizeof(ask));
++        strncpy(ask.ifr_name, ifr->ifr_name, sizeof(ask.ifr_name) - 1);
++        if (m.type == RTM_IFINFO) {
++            const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)(got = m.sa[RTAX_IFP]);
++
++            index = m.index;
++            if (got == NULL || sdl->sdl_index != index || if_indextoname(index, name) == NULL ||
++                IoctlSocket(s6, SIOCGIFFLAGS, (char *)&ask) != 0 ||
++                (unsigned short)m.flags != (unsigned short)ask.ifr_flags ||
++                IoctlSocket(s6, SIOCGIFMTU, (char *)&ask) != 0 || m.data->ifi_mtu != (u_long)ask.ifr_mtu)
++                wrong++;
++        } else {
++            const struct sockaddr *mask = m.sa[RTAX_NETMASK];
++
++            got = m.sa[RTAX_IFA];
++            if (got == NULL || m.index != index ||
++                (mask != NULL && (mask->sa_len != got->sa_len || mask->sa_family != got->sa_family)))
++                wrong++;
++        }
++        if (got == NULL || strcmp(name, ifr->ifr_name) != 0 || got->sa_family != want->sa_family)
++            continue;
++        if (got->sa_family == AF_INET6) {
++            const struct sockaddr_in6 *g = (const struct sockaddr_in6 *)got;
++            int ll = IN6_IS_ADDR_LINKLOCAL(&g->sin6_addr);
++
++            same += memcmp(&g->sin6_addr, &((const struct sockaddr_in6 *)want)->sin6_addr, 16) == 0;
++            if (g->sin6_scope_id != (ll ? (unsigned)index : 0))
++                wrong++;
++        } else      /* SIOCGIFCONF's sa_len is rounded up */
++            same += got->sa_len <= want->sa_len && memcmp(got->sa_data, want->sa_data, got->sa_len - 2) == 0;
++    }
++    printf("\n    %d messages, %d as SIOCGIFCONF, %d wrong; read %d of %d and %d of %d\n", msgs, same,
++           wrong, at, (int)len, cat, (int)ifc.ifc_len);
++    CU_ASSERT(msgs > 1);
++    CU_ASSERT_EQUAL(same, msgs);
++    CU_ASSERT_EQUAL(wrong, 0);
++    CU_ASSERT_EQUAL(at, len);
++    CU_ASSERT_EQUAL(cat, ifc.ifc_len);
++}
++
++void testRTIFLIST_CONTENT(void)
++{
++    /* a link-local address, whatever the interfaces have */
++    CU_ASSERT_EQUAL(change(1, "lo0", "fe80::79:0", 1, NULL), 0);
++    compare();
++    CU_ASSERT_EQUAL(many(1), 0);
++    compare();
++    CU_ASSERT_EQUAL(many(0), 0);
++    CU_ASSERT_EQUAL(change(0, "lo0", "fe80::79:0", 1, NULL), 0);
++    compare();
++}
++
++/* Messages of the list by kind; other: of a family or interface not asked for. */
++static void count(int af, int index, int *ifs, int *addrs, int *other)
++{
++    LONG len = sizeof(buf);
++    struct msg m;
++    int at, n;
++
++    *ifs = *addrs = *other = 0;
++    CU_ASSERT_EQUAL_FATAL(iflist(af, index, buf.b, &len), 0);
++    for (at = 0; at < len; at += n) {
++        n = parse(buf.b + at, buf.b + len, &m);
++        CU_ASSERT_FATAL(n > 0);
++        if (m.type == RTM_IFINFO)
++            (*ifs)++;
++        else {
++            CU_ASSERT_PTR_NOT_NULL_FATAL(m.sa[RTAX_IFA]);
++            (*addrs)++;
++            *other += af != 0 && m.sa[RTAX_IFA]->sa_family != af;
++        }
++        *other += index != 0 && m.index != index;
++    }
++}
++
++void testRTIFLIST_FILTERS(void)
++{
++    int lo = if_nametoindex("lo0"), ifs, addrs, i4, a4, i6, a6, i, a, other;
++
++    CU_ASSERT(lo > 0);
++    CU_ASSERT_EQUAL(change(1, "lo0", "2001:db8:79::", 1, NULL), 0);
++    count(0, 0, &ifs, &addrs, &other);
++    count(AF_INET, 0, &i4, &a4, &other);
++    CU_ASSERT_EQUAL(other, 0);
++    count(AF_INET6, 0, &i6, &a6, &other);
++    CU_ASSERT_EQUAL(other, 0);
++    printf("\n    interfaces %d, addresses %d: IPv4 %d, IPv6 %d\n", ifs, addrs, a4, a6);
++    CU_ASSERT(ifs > 0 && i4 == ifs && i6 == ifs);
++    CU_ASSERT(a4 > 0 && a6 > 0 && a4 + a6 == addrs);
++    count(AF_LINK, 0, &i, &a, &other);
++    CU_ASSERT(i == ifs && a == 0);
++    count(0, lo, &i, &a, &other);
++    CU_ASSERT(i == 1 && a > 0 && a <= addrs && other == 0);
++    count(AF_INET6, lo, &i, &a, &other);
++    CU_ASSERT(i == 1 && a > 0 && other == 0);
++    count(0, 9999, &i, &a, &other);
++    CU_ASSERT(i == 0 && a == 0);
++    CU_ASSERT_EQUAL(change(0, "lo0", "2001:db8:79::", 1, NULL), 0);
++}
++
++void testRTIFLIST_SIZES(void)
++{
++    static union { char b[32768]; struct if_msghdr align; } part;
++    LONG whole = sizeof(buf), need = 0, size;
++    struct msg m;
++    int bad = 0, at, n, r;
++
++    CU_ASSERT_EQUAL(many(1), 0);
++    CU_ASSERT_EQUAL(iflist(0, 0, NULL, &need), 0);
++    CU_ASSERT_EQUAL_FATAL(iflist(0, 0, buf.b, &whole), 0);
++    printf("\n    %d bytes, %d asked for\n", (int)whole, (int)need);
++    CU_ASSERT(whole > 0 && need > whole);
++    for (size = 0; size <= whole + 1; size++) {
++        LONG len = size;
++
++        memset(part.b, 0xa5, size + 16);
++        r = iflist(0, 0, part.b, &len);
++        for (at = 0; at < len && (n = parse(part.b + at, part.b + len, &m)) > 0; at += n)
++            ;
++        n = at < whole ? ((struct if_msghdr *)(buf.b + at))->ifm_msglen : 0;    /* the next one */
++        if (r != (size < whole ? ENOMEM : 0) || len > size || at != len ||
++            (size < whole ? len + n <= size : len != whole))
++            bad++;
++        for (at = len; at < size + 16; at++)
++            if ((unsigned char)part.b[at] != 0xa5) {
++                bad++;
++                break;
++            }
++    }
++    CU_ASSERT_EQUAL(bad, 0);
++    CU_ASSERT_EQUAL(many(0), 0);
++}
++
++/* The other end of a point-to-point address, and none where there is none;
++ * lo0's own address says it has none. */
++void testRTIFLIST_OTHEREND(void)
++{
++    char p2p[IFNAMSIZ] = "";
++    LONG len = sizeof(buf);
++    struct in6_addr here, there;
++    struct msg m;
++    int at, n, flags = 0, found = 0, wrong = 0, bcast = 0;
++
++    CU_ASSERT_EQUAL_FATAL(iflist(AF_LINK, 0, buf.b, &len), 0);
++    for (at = 0; at < len && (n = parse(buf.b + at, buf.b + len, &m)) > 0; at += n)
++        if ((m.flags & IFF_POINTOPOINT) && p2p[0] == '\0')
++            if_indextoname(m.index, p2p);
++    if (p2p[0] == '\0')
++        printf("\n    no point-to-point interface: its other end is not tested\n");
++    else
++        CU_ASSERT_EQUAL(change(1, p2p, "2001:db8:7a::", 1, "2001:db8:7a::2"), 0);
++    inet_pton(AF_INET6, "2001:db8:7a::1", &here);
++    inet_pton(AF_INET6, "2001:db8:7a::2", &there);
++    len = sizeof(buf);
++    CU_ASSERT_EQUAL_FATAL(iflist(0, 0, buf.b, &len), 0);
++    for (at = 0; at < len && (n = parse(buf.b + at, buf.b + len, &m)) > 0; at += n) {
++        const struct sockaddr *a = m.sa[RTAX_IFA], *o = m.sa[RTAX_BRD];
++
++        if (m.type == RTM_IFINFO) {
++            flags = m.flags;
++            continue;
++        }
++        if (a == NULL)
++            continue;
++        if (o != NULL && (o->sa_family != a->sa_family || !(flags & (IFF_POINTOPOINT | IFF_BROADCAST))))
++            wrong++;
++        if (a->sa_family == AF_INET && (flags & IFF_BROADCAST) && o != NULL)
++            bcast++;
++        if (a->sa_family == AF_INET6 && memcmp(&((struct sockaddr_in6 *)a)->sin6_addr, &here, 16) == 0)
++            found = o != NULL && memcmp(&((struct sockaddr_in6 *)o)->sin6_addr, &there, 16) == 0;
++    }
++    printf("\n    %s: other end %s; broadcast addresses %d\n", p2p[0] ? p2p : "-", found ? "found" : "not found", bcast);
++    CU_ASSERT_EQUAL(wrong, 0);
++    if (p2p[0] != '\0') {
++        CU_ASSERT(found);
++        CU_ASSERT_EQUAL(change(0, p2p, "2001:db8:7a::", 1, NULL), 0);
++    }
++}
++
++int main(void)
++{
++    CU_pSuite p;
++
++    SocketBase = OpenLibrary("bsdsocket.library", 4);
++    MiamiBase = OpenLibrary("miami.library", 0);
++    if (SocketBase == NULL || MiamiBase == NULL) {
++        printf("bsdsocket.library or miami.library not available - skipping RTIFLIST tests\n");
++        if (SocketBase != NULL)
++            CloseLibrary(SocketBase);
++        if (MiamiBase != NULL)
++            CloseLibrary(MiamiBase);
++        return 0;
++    }
++    if (st_skip_program("RTIFLIST", ST_V6)) {
++        CloseLibrary(MiamiBase);
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(MiamiBase);
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("RTIFLIST_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "names that are refused", testRTIFLIST_NAMES) ||
++        !CU_add_test(p, "the list is SIOCGIFCONF's", testRTIFLIST_CONTENT) ||
++        !CU_add_test(p, "by family and by interface", testRTIFLIST_FILTERS) ||
++        !CU_add_test(p, "buffers of every size", testRTIFLIST_SIZES) ||
++        !CU_add_test(p, "other ends", testRTIFLIST_OTHEREND))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(MiamiBase);
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-RTIFLIST");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    CloseLibrary(MiamiBase);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index 4c2da8750a27b89103ee00a81e99afe6dac58447..9dfb99e03634e25e7fec76c93becd5577252da53 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -68,6 +68,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-resolvermod \
+     cunit-net-rio6 \
+     cunit-net-route6 \
++    cunit-net-rtiflist \
+     cunit-net-sblock \
+     cunit-net-scope6 \
+     cunit-net-sendto6 \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 06fe0f9cd472a13758eb22fcf8f4adb1c34c84c4..358767867c590effaab2959434d18b6eb56b9733 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -1166,7 +1166,10 @@ the same order; what does not fit is left out and nothing says so, as on BSD, so
+ with a larger one until there is room to spare. Inside the stack `getifaddrs()`
+ (`api/getifaddrs.c`) returns it whole in one allocation, each entry with its flags, netmask and
+ broadcast or destination address; `if_nameindex()` and its like use it. A new list of addresses is
+-to be made from that one, not from another walk.
++to be made from that one, not from another walk. Programs get it with `MiamiSysCtl()`, name
++`{ CTL_NET, PF_ROUTE, 0, family, NET_RT_IFLIST, index }`, in the BSDs' messages (`sysctl_iflist()`):
++`RTM_IFINFO` for an interface, `RTM_NEWADDR` for each address, link-local ones with their zone.
++Nothing is left out there without `ENOMEM`. The other `NET_RT_` requests are not answered.
+ 
+ - **Routing** uses the classic BSD radix tree (`radix.c`) with `route.c` (`rtalloc`/`rtrequest`/
+   `rtfree` reference counting) and the `PF_ROUTE` socket interface (`rtsock.c`).
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
+index ff471423ba179db3a27d0aea9006b52b47a14fcf..ad8d56a4ec5016e5283aeda2e275a3f8d34a572e 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/getifaddrs.c
+@@ -39,7 +39,9 @@
+  * has the interface's name and flags. ifa_netmask is NULL for the link-level
+  * address, else a whole address of the family. ifa_dstaddr is the other end
+  * on a point-to-point interface, the broadcast address (ifa_broadaddr) on a
+- * broadcast one, and NULL where there is none.
++ * broadcast one, and NULL where there is none. ifa_data is a copy of the
++ * interface's if_data with the link-level address, else NULL. A link-local
++ * IPv6 address has its interface's index in sin6_scope_id.
+  */
+ 
+ #include <conf.h>
+@@ -52,7 +54,10 @@
+ #include <sys/socket.h>
+ #include <sys/synch.h>
+ #include <net/if.h>
++#include <net/if_dl.h>
+ #include <net/if_protos.h>
++#include <net/route.h>
++#include <netinet/in.h>
+ 
+ #include <api/amiga_api.h>
+ #include <api/ifaddrs.h>
+@@ -87,39 +92,55 @@ putaddr(char **to, const struct sockaddr *sa, const struct sockaddr *addr)
+     return copy;
+ }
+ 
++/* The same, for an address of the interface or its other end */
++static struct sockaddr *
++putzoned(char **to, const struct sockaddr *sa, const struct ifnet *ifp)
++{
++    struct sockaddr *copy = putaddr(to, sa, sa);
++    struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)copy;
++
++    if(sa->sa_family == AF_INET6 && IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr))
++        sin6->sin6_scope_id = ifp->if_index;
++    return copy;
++}
++
++/* The caller holds the API lock and gets an errno value. */
+ int
+-getifaddrs(struct ifaddrs **pif, struct SocketBase *SocketBase)
++if_getaddrs(struct ifaddrs **pif)
+ {
+     struct ifnet *ifp;
+     struct ifaddr *ifa;
+     struct ifaddrs *list = NULL, *ift;
+-    unsigned long n = 0, room = 0, names = 0;
++    unsigned long n = 0, room = 0, names = 0, nif = 0, lsize = 0;
++    struct if_data *ifd;
+     char *data, *name;
+     spl_t s;
+ 
+     *pif = NULL;
+-    ObtainSyscallSemaphore(SocketBase);
+     s = splimp();
+     for(ifp = ifnet; ifp; ifp = ifp->if_next) {
+         names += IFNAMSIZ;
++        nif++;
+         for(ifa = ifp->if_addrlist; ifa; ifa = ifa->ifa_next) {
+             n++;
+             room += 3 * SA_ROOM(ifa->ifa_addr);     /* itself, netmask, other end */
+         }
+     }
+     if(n != 0) {
+-        list = bsd_malloc(n * sizeof(*list) + room + names, M_TEMP, M_WAITOK);
++        /* the entries, each interface's if_data, the addresses, the names */
++        lsize = roundup(n * sizeof(*list), __alignof__(struct if_data));
++        room += nif * sizeof(*ifd);
++        list = bsd_malloc(lsize + room + names, M_TEMP, M_WAITOK);
+         if(list == NULL) {
+             splx(s);
+-            ReleaseSyscallSemaphore(SocketBase);
+-            writeErrnoValue(SocketBase, ENOMEM);
+-            return (-1);
++            return (ENOMEM);
+         }
+-        bzero(list, n * sizeof(*list) + room + names);
++        bzero(list, lsize + room + names);
+     }
+     ift = list;
+-    data = (char *)(list + n);
+-    name = data + room;
++    ifd = (struct if_data *)((char *)list + lsize);
++    data = (char *)(ifd + nif);
++    name = (char *)ifd + room;
+     for(ifp = ifnet; ifp; ifp = ifp->if_next) {
+         if_fullname(ifp, name, IFNAMSIZ);
+         for(ifa = ifp->if_addrlist; ifa; ifa = ifa->ifa_next, ift++) {
+@@ -128,20 +149,40 @@ getifaddrs(struct ifaddrs **pif, struct SocketBase *SocketBase)
+             ift->ifa_next = --n != 0 ? ift + 1 : NULL;
+             ift->ifa_name = name;
+             ift->ifa_flags = ifp->if_flags;
+-            ift->ifa_addr = putaddr(&data, addr, addr);
++            ift->ifa_addrflags = ifa->ifa_flags;
++            ift->ifa_metric = ifa->ifa_metric;
++            ift->ifa_addr = putzoned(&data, addr, ifp);
++            if(ifa == ifp->if_addrlist) {
++                *ifd = ifp->if_data;
++                ift->ifa_data = ifd++;
++            }
+             if(addr->sa_family != AF_LINK && ifa->ifa_netmask != NULL)
+                 ift->ifa_netmask = putaddr(&data, ifa->ifa_netmask, addr);
+             if(other != NULL)
+-                ift->ifa_dstaddr = putaddr(&data, other, addr);
++                ift->ifa_dstaddr = putzoned(&data, other, ifp);
+         }
+         name += IFNAMSIZ;
+     }
+     splx(s);
+-    ReleaseSyscallSemaphore(SocketBase);
+     *pif = list;
+     return (0);
+ }
+ 
++int
++getifaddrs(struct ifaddrs **pif, struct SocketBase *SocketBase)
++{
++    int error;
++
++    ObtainSyscallSemaphore(SocketBase);
++    error = if_getaddrs(pif);
++    ReleaseSyscallSemaphore(SocketBase);
++    if(error) {
++        writeErrnoValue(SocketBase, error);
++        return (-1);
++    }
++    return (0);
++}
++
+ void
+ freeifaddrs(struct ifaddrs *ifp)
+ {
+@@ -149,3 +190,95 @@ freeifaddrs(struct ifaddrs *ifp)
+     if(ifp != NULL)
+         bsd_free(ifp, M_TEMP);
+ }
++
++/* As the routing socket's: room for sa in a message, the next one aligned */
++#define	SA_MSG(sa)	((sa) != NULL ? SA_ROOM(sa) : 0)
++
++/*
++ * The NET_RT_IFLIST sysctl, as the BSDs answer it: for each interface (only
++ * that of the given index, if not 0) an RTM_IFINFO message with its flags,
++ * if_data and link-level address, then an RTM_NEWADDR one for each of its
++ * addresses (only those of family af, if not 0). The addresses in a message
++ * are in the order of their RTAX_ numbers. Every message starts and ends
++ * aligned to a long.
++ *
++ * With no buffer *oldlenp becomes what one needs, and a tenth more, as the
++ * list may grow in between. In a buffer too small are the messages that fit,
++ * whole, *oldlenp is their length, and the result is ENOMEM.
++ */
++int
++sysctl_iflist(int af, int index, void *oldp, size_t *oldlenp)
++{
++    struct ifaddrs *list, *ift;
++    size_t done = 0;
++    int error, ifindex = 0;
++
++    if((error = if_getaddrs(&list)) != 0)
++        return (error);
++    for(ift = list; ift; ift = ift->ifa_next) {
++        const struct sockaddr *sas[3];
++        union {
++            struct if_msghdr ifm;
++            struct ifa_msghdr ifam;
++        } h;
++        size_t hlen, len;
++        int i;
++
++        bzero(&h, sizeof(h));
++        if(ift->ifa_addr->sa_family == AF_LINK) {
++            ifindex = ((struct sockaddr_dl *)ift->ifa_addr)->sdl_index;
++            sas[0] = ift->ifa_addr;
++            sas[1] = sas[2] = NULL;
++            hlen = sizeof(h.ifm);
++        } else {
++            if(af != 0 && af != ift->ifa_addr->sa_family)
++                continue;
++            sas[0] = ift->ifa_netmask;
++            sas[1] = ift->ifa_addr;
++            sas[2] = ift->ifa_dstaddr;
++            hlen = sizeof(h.ifam);
++        }
++        if(index != 0 && index != ifindex)
++            continue;
++        len = roundup(hlen + SA_MSG(sas[0]) + SA_MSG(sas[1]) + SA_MSG(sas[2]),
++                      sizeof(long));
++        if(oldp != NULL) {
++            char *to = (char *)oldp + done;
++
++            if(len > *oldlenp - done) {
++                error = ENOMEM;
++                break;
++            }
++            if(ift->ifa_addr->sa_family == AF_LINK) {
++                h.ifm.ifm_msglen = len;
++                h.ifm.ifm_version = RTM_VERSION;
++                h.ifm.ifm_type = RTM_IFINFO;
++                h.ifm.ifm_addrs = RTA_IFP;
++                h.ifm.ifm_flags = ift->ifa_flags;
++                h.ifm.ifm_index = ifindex;
++                h.ifm.ifm_data = *(struct if_data *)ift->ifa_data;
++            } else {
++                h.ifam.ifam_msglen = len;
++                h.ifam.ifam_version = RTM_VERSION;
++                h.ifam.ifam_type = RTM_NEWADDR;
++                h.ifam.ifam_addrs = RTA_IFA | (sas[0] ? RTA_NETMASK : 0) |
++                                    (sas[2] ? RTA_BRD : 0);
++                h.ifam.ifam_flags = ift->ifa_addrflags;
++                h.ifam.ifam_index = ifindex;
++                h.ifam.ifam_metric = ift->ifa_metric;
++            }
++            bzero(to, len);
++            bcopy(&h, to, hlen);
++            to += hlen;
++            for(i = 0; i < 3; i++)
++                if(sas[i] != NULL) {
++                    bcopy(sas[i], to, sas[i]->sa_len);
++                    to += SA_ROOM(sas[i]);
++                }
++        }
++        done += len;
++    }
++    freeifaddrs(list);
++    *oldlenp = oldp != NULL ? done : done + done / 10;
++    return (error);
++}
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/ifaddrs.h b/workbench/network/stacks/AROSTCP/bsdsocket/api/ifaddrs.h
+index 1ec1dd5dc8db87a88dde744099291e1b06d494be..06f0f9a3fb1c32579c9aadb9f6f269f4d055b75b 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/ifaddrs.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/ifaddrs.h
+@@ -35,7 +35,9 @@ struct ifaddrs {
+ 	struct sockaddr	*ifa_addr;
+ 	struct sockaddr	*ifa_netmask;
+ 	struct sockaddr	*ifa_dstaddr;
+-	void		*ifa_data;
++	void		*ifa_data;	/* struct if_data, with an AF_LINK address */
++	int		 ifa_addrflags;	/* struct ifaddr's ifa_flags */
++	int		 ifa_metric;	/* and its ifa_metric */
+ };
+ 
+ /*
+@@ -57,6 +59,7 @@ struct ifmaddrs {
+ 
+ __BEGIN_DECLS
+ extern int getifaddrs(struct ifaddrs **, struct SocketBase *);
++extern int if_getaddrs(struct ifaddrs **);	/* API lock held; an errno value */
+ extern void freeifaddrs(struct ifaddrs *);
+ extern int getifmaddrs(struct ifmaddrs **, struct SocketBase *);
+ extern void freeifmaddrs(struct ifmaddrs *);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_sysctl.c b/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_sysctl.c
+index 80142aa441da7dd312644e0ee4ab9d132e45ce42..c7a25638c8b3226ff7c0ce90e2dcc40e6ee78266 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_sysctl.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/kern/kern_sysctl.c
+@@ -10,8 +10,9 @@
+  * modules register with their sysctl names (net/netmodule.h: IPv4's
+  * net.inet.ip, the transports' net.inet.tcp and net.inet.udp, a loaded
+  * module's) into the net MIB subtree.  This is deliberately a small MIB, not
+- * a general kernel sysctl: there is no CTL_KERN/CTL_HW tree and no PF_ROUTE
+- * table dump.  Built only when ENABLE_SYSCTL is defined.
++ * a general kernel sysctl: there is no CTL_KERN/CTL_HW tree, and of PF_ROUTE
++ * only the list of interfaces and addresses (NET_RT_IFLIST), not the table
++ * dump.  Built only when ENABLE_SYSCTL is defined.
+  */
+ 
+ #include <conf.h>
+@@ -82,6 +83,25 @@ sysctl_rdstruct(void *oldp, size_t *oldlenp, void *newp, void *sp, int len)
+     return (0);
+ }
+ 
++extern int sysctl_iflist(int af, int index, void *oldp, size_t *oldlenp);
++
++/*
++ * net.route.0.<address family>.<what>.<argument>, read only
++ */
++static int
++sysctl_rtable(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp)
++{
++    if(namelen != 4)
++        return (namelen < 4 ? EISDIR : ENOTDIR);
++    if(name[2] != NET_RT_IFLIST)
++        return (EOPNOTSUPP);
++    if(newp)
++        return (EPERM);
++    if(oldlenp == NULL || name[1] < 0 || name[1] > AF_MAX)
++        return (EINVAL);
++    return (sysctl_iflist(name[1], name[3], oldp, oldlenp));
++}
++
+ /*
+  * net.<family>.<protocol>.<id>
+  *
+@@ -104,6 +124,8 @@ net_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp,
+     /* Need at least {family, protocol}. */
+     if(namelen < 2)
+         return (EISDIR);
++    if(name[0] == PF_ROUTE)
++        return (sysctl_rtable(name + 1, namelen - 1, oldp, oldlenp, newp));
+ 
+     nv = netvar_find_mib(name[0], name[1], namelen == 3 ? name[2] : -1, &known);
+     if(!known)

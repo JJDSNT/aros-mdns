@@ -1,0 +1,9 @@
+# backup/pending-before-review3b, on upstream 64d00bf2daa56870b93f7daa1c0e28d35a701c12
+b902531f8d8f-arostcp-ipv4-address-conflict-detection-rfc-5227-i.patch
+6fe7169c7354-dhclient-decline-an-address-another-host-uses-rfc.patch
+c72f687caaa8-arostcp-ipv4-neighbour-reachability-as-ipv6-s-nud.patch
+612a2194ce27-arostcp-ip-recvif-on-ipv4-datagram-sockets.patch
+4e9a145dec93-arostcp-leave-a-socket-s-groups-on-an-interface-th.patch
+3baa298845a0-arostcp-give-an-interface-s-receive-buffers-back-w.patch
+81183a28821c-arostcp-ipv6-neighbour-cache-per-interface-address.patch
+e48f2ecbabf7-arostcp-ip-pktinfo-on-ipv4-datagram-sockets.patch

@@ -1,0 +1,527 @@
+From 6ba58f9a9728afcdc95b1aac8cf26e0096e31ae2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 18:25:57 -0300
+Subject: AROSTCP: ioctl() on a socket does what IoctlSocket() does
+
+posixc's ioctl() reaches a socket through the stack's hook, which knew
+FIONBIO and FIONREAD only: anything else was EINVAL. A portable program
+that asks for the interfaces takes that for "the buffer is too small"
+and makes it larger until there is no memory.
+
+The body of IoctlSocket() is now api_ioctl(), which both use; it finds the
+socket in the base's table, or takes the one the hook found by the
+descriptor, whose caller may have no base. FIONREAD and SIOCATMARK give
+ioctl() an int, where IoctlSocket() has a long. The owner's requests are
+refused still, as they take a struct Task * here, and what is no request
+for a socket is ENOTTY.
+
+A request without its argument is EFAULT. IoctlSocket() went on with NULL
+and died inside the stack, with the API's lock held.
+
+cunit-net-ioctl compares the two.
+---
+ .../debug/test/net/socket/cunit-net-ioctl.c   | 235 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/api/amiga_api.h  |   1 +
+ .../AROSTCP/bsdsocket/api/amiga_fdhooks.c     |  81 ++++--
+ .../AROSTCP/bsdsocket/api/amiga_generic.c     |  37 ++-
+ .../stacks/AROSTCP/bsdsocket/api/apicalls.h   |   1 +
+ 6 files changed, 333 insertions(+), 23 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-ioctl.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ioctl.c b/developer/debug/test/net/socket/cunit-net-ioctl.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..19bfc9922d925429d937f4b67b3938ede55b2f71
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-ioctl.c
+@@ -0,0 +1,235 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for ioctl() (posixc) on a socket: it answers as IoctlSocket()
++    does, with the same errors, on requests about interfaces and on those
++    about the socket, also from a task that has no base of its own. Where
++    IoctlSocket()'s types are not those portable programs have, ioctl() has
++    theirs: FIONREAD and SIOCATMARK write an int and no more. The owner's
++    requests, which take a struct Task *, are refused.
++    Usage:  cunit-net-ioctl
++*/
++
++#include "socktest.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdlib.h>
++#include <dos/dostags.h>
++#include <proto/dos.h>
++#include <sys/ioctl.h>
++#include <net/if.h>
++#include <net/route.h>
++
++struct Library *SocketBase = NULL;
++
++static int s = -1;
++
++int init_suite(void)
++{
++    return (s = socket(AF_INET, SOCK_DGRAM, 0)) < 0 ? -1 : 0;
++}
++
++int clean_suite(void)
++{
++    CloseSocket(s);
++    return 0;
++}
++
++/* The request on lo0 or another name, both ways: the same result, error and answer. */
++static int same(ULONG request, const char *name, int error)
++{
++    struct ifreq a, b;
++    int ra, rb;
++
++    bzero(&a, sizeof(a));
++    strncpy(a.ifr_name, name, sizeof(a.ifr_name) - 1);
++    b = a;
++    errno = 0;
++    ra = ioctl(s, request, &a);
++    rb = IoctlSocket(s, request, (char *)&b);
++    if (ra != rb || ra != (error ? -1 : 0) || memcmp(&a, &b, sizeof(a)) != 0)
++        return 0;
++    return error == 0 || (errno == error && Errno() == error);
++}
++
++void testIOCTL_INTERFACE(void)
++{
++    CU_ASSERT(same(SIOCGIFFLAGS, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFINDEX, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFMTU, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFMETRIC, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFADDR, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFNETMASK, "lo0", 0));
++    CU_ASSERT(same(SIOCGIFFLAGS, "nosuch0", ENXIO));
++    CU_ASSERT(same(SIOCGIFADDR, "nosuch0", ENXIO));
++}
++
++/* The list as portable programs get it: a larger buffer until there is room
++ * to spare. It ends, and has what IoctlSocket() has. */
++void testIOCTL_IFCONF(void)
++{
++    struct ifconf a, b;
++    int size, tries = 0;
++
++    for (size = 256; ; size *= 2) {
++        a.ifc_buf = calloc(1, size);
++        CU_ASSERT_PTR_NOT_NULL_FATAL(a.ifc_buf);
++        a.ifc_len = size;
++        tries++;
++        if (ioctl(s, SIOCGIFCONF, &a) == 0 && a.ifc_len < size - (int)sizeof(struct ifreq) - 128)
++            break;
++        free(a.ifc_buf);
++        if (size >= 65536) {
++            CU_FAIL("SIOCGIFCONF fails whatever the size");
++            return;
++        }
++    }
++    b.ifc_buf = calloc(1, size);
++    b.ifc_len = size;
++    CU_ASSERT_EQUAL(IoctlSocket(s, SIOCGIFCONF, (char *)&b), 0);
++    CU_ASSERT(a.ifc_len > 0);
++    CU_ASSERT_EQUAL(a.ifc_len, b.ifc_len);
++    CU_ASSERT_EQUAL(memcmp(a.ifc_buf, b.ifc_buf, a.ifc_len), 0);
++    printf("\n    %d bytes after %d tries\n", (int)a.ifc_len, tries);
++    free(a.ifc_buf);
++    free(b.ifc_buf);
++}
++
++void testIOCTL_SOCKET(void)
++{
++    struct sockaddr_in to;
++    socklen_t len = sizeof(to);
++    struct { int value, guard; } v;
++    int r = socket(AF_INET, SOCK_DGRAM, 0), t = socket(AF_INET, SOCK_STREAM, 0), on = 1, off = 0;
++
++    bzero(&to, sizeof(to));
++    to.sin_len = sizeof(to);
++    to.sin_family = AF_INET;
++    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++    CU_ASSERT_EQUAL_FATAL(bind(r, (struct sockaddr *)&to, sizeof(to)), 0);
++    getsockname(r, (struct sockaddr *)&to, &len);
++    sendto(s, "12345", 5, 0, (struct sockaddr *)&to, sizeof(to));
++    Delay(10);
++    v.value = v.guard = 0x5a5a5a5a;
++    CU_ASSERT_EQUAL(ioctl(r, FIONREAD, &v.value), 0);
++    CU_ASSERT(v.value >= 5 && v.value < 100);
++    CU_ASSERT_EQUAL(v.guard, 0x5a5a5a5a);
++    v.value = 0x5a5a5a5a;
++    CU_ASSERT_EQUAL(ioctl(t, SIOCATMARK, &v.value), 0);
++    CU_ASSERT_EQUAL(v.value, 0);
++    CU_ASSERT_EQUAL(v.guard, 0x5a5a5a5a);
++    /* non-blocking, and what fcntl() makes of it */
++    CU_ASSERT_EQUAL(fcntl(r, F_GETFL) & O_NONBLOCK, 0);
++    CU_ASSERT_EQUAL(ioctl(r, FIONBIO, NULL), 0);
++    CU_ASSERT_EQUAL(ioctl(r, FIONBIO, &on), 0);
++    CU_ASSERT_EQUAL(ioctl(r, FIONBIO, NULL), 1);
++    CU_ASSERT(fcntl(r, F_GETFL) & O_NONBLOCK);
++    CU_ASSERT_EQUAL(ioctl(r, FIONBIO, &off), 0);
++    CU_ASSERT_EQUAL(ioctl(r, FIONREAD, NULL), 0);
++    CU_ASSERT_EQUAL(ioctl(r, FIOASYNC, &off), 0);
++    CloseSocket(r);
++    CloseSocket(t);
++}
++
++void testIOCTL_REFUSED(void)
++{
++    static const unsigned int owner[] = { FIOSETOWN, FIOGETOWN, SIOCSPGRP, SIOCGPGRP };
++    struct { int value, guard; } v = { 0x5a5a5a5a, 0x5a5a5a5a };
++    struct winsize w = { 1, 2, 3, 4 };
++    int t = socket(AF_INET, SOCK_DGRAM, 0), i;
++
++    for (i = 0; i < 4; i++) {
++        errno = 0;
++        CU_ASSERT(ioctl(s, owner[i], &v.value) == -1 && errno == EINVAL);
++    }
++    CU_ASSERT(v.value == 0x5a5a5a5a && v.guard == 0x5a5a5a5a);
++    errno = 0;
++    CU_ASSERT(ioctl(s, TIOCGWINSZ, &w) == -1 && errno == ENOTTY);
++    CU_ASSERT(w.ws_row == 1 && w.ws_col == 2 && w.ws_xpixel == 3 && w.ws_ypixel == 4);
++    errno = 0;
++    CU_ASSERT(ioctl(s, SIOCGIFFLAGS, NULL) == -1 && errno == EFAULT);
++    CU_ASSERT(IoctlSocket(s, SIOCGIFFLAGS, NULL) == -1 && Errno() == EFAULT);
++    CU_ASSERT(IoctlSocket(s, SIOCGIFCONF, NULL) == -1 && Errno() == EFAULT);
++    CloseSocket(t);
++    errno = 0;
++    CU_ASSERT(ioctl(t, SIOCGIFFLAGS, &w) == -1 && errno == EBADF);
++}
++
++/* A task without a base, on the program's socket. */
++static volatile int running, good, done;
++
++static void asker(void)
++{
++    int i;
++
++    for (i = 0; i < 200; i++) {
++        struct ifreq ifr;
++
++        bzero(&ifr, sizeof(ifr));
++        strcpy(ifr.ifr_name, "lo0");
++        if (ioctl(s, SIOCGIFINDEX, &ifr) == 0 && ifr.ifr_index == 1)
++            good++;
++        done++;
++    }
++    Forbid();
++    running--;
++}
++
++void testIOCTL_TASKS(void)
++{
++    int one;
++
++    running = good = done = 0;
++    Forbid();
++    if (CreateNewProcTags(NP_Entry, (IPTR)asker, NP_Name, (IPTR)"ioctl asker", TAG_DONE) != NULL)
++        running++;
++    one = running;
++    Permit();
++    while (running > 0)
++        Delay(5);
++    CU_ASSERT_EQUAL(one, 1);
++    CU_ASSERT_EQUAL(done, 200);
++    CU_ASSERT_EQUAL(good, 200);
++}
++
++int main(void)
++{
++    CU_pSuite p;
++
++    SocketBase = OpenLibrary("bsdsocket.library", 4);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library 4 not available - skipping IOCTL tests\n");
++        return 0;
++    }
++    if (st_skip_program("IOCTL", ST_V4)) {
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("IOCTL_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "requests about an interface", testIOCTL_INTERFACE) ||
++        !CU_add_test(p, "SIOCGIFCONF", testIOCTL_IFCONF) ||
++        !CU_add_test(p, "requests about the socket", testIOCTL_SOCKET) ||
++        !CU_add_test(p, "a task without a base", testIOCTL_TASKS) ||
++        !CU_add_test(p, "what is refused", testIOCTL_REFUSED))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-IOCTL");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index e4ccc5f6fc92cc357044574b084a70f06828b1cb..456e01cea7547e269d7b3030c4b49a4f53c01160 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -33,6 +33,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-hostname \
+     cunit-net-icmp6err \
+     cunit-net-ifalias \
++    cunit-net-ioctl \
+     cunit-net-iflist \
+     cunit-net-inet6 \
+     cunit-net-keepalive \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_api.h b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_api.h
+index c1ce0332f5c7beccc93ee92b46558654320521b3..178caf5dda7c5ef6be08dbdcdb6e75f2a75a70ce 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_api.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_api.h
+@@ -234,6 +234,7 @@ struct SocketNode {
+  */
+ BOOL api_init(VOID);
+ struct SocketBase *api_hookbase_open(VOID);
++BOOL fdhooks_valid(LONG fd, struct socket *so);           /* amiga_fdhooks.c */
+ VOID api_hookbase_close(struct SocketBase *);
+ BOOL api_show(VOID);
+ VOID api_hide(VOID);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_fdhooks.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_fdhooks.c
+index c82818d129d461f2e25b4838cb5101e0bd9c5454..e456cc43638cfb5105be9bf17d9e90c4dd66a2cd 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_fdhooks.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_fdhooks.c
+@@ -40,6 +40,8 @@
+ 
+ #include <api/amiga_api.h>
+ #include <api/amiga_libcallentry.h>
++#include <api/apicalls.h>
++#include <net/netdemand.h>
+ #include <kern/uipc_socket_protos.h>
+ 
+ /* fd.library base, opened once at api_init().  Shared (single instance). */
+@@ -91,7 +93,7 @@ static void fdh_task_done(struct SocketBase *p, BOOL temp)
+ }
+ 
+ /* fd still leads to so; the caller holds syscall_semaphore */
+-static BOOL fdh_valid(LONG fd, struct socket *so)
++BOOL fdhooks_valid(LONG fd, struct socket *so)
+ {
+     return so != NULL && FD_GetOwner(fd) == FD_OWNER_BSDSOCKET &&
+            FD_GetData(fd) == so;
+@@ -142,7 +144,7 @@ static SIPTR fdh_sock_read(APTR data, LONG fd, APTR buf, IPTR nbytes, LONG *perr
+     len = nbytes;
+ 
+     ObtainSyscallSemaphore(p);
+-    if (fdh_valid(fd, so))
++    if (fdhooks_valid(fd, so))
+     {
+         so->so_refcnt++;    /* the owner may close it while we sleep */
+         error = soreceive(so, &from, &auio, (struct mbuf **)0, &control, (int *)&flags);
+@@ -188,7 +190,7 @@ static SIPTR fdh_sock_write(APTR data, LONG fd, CONST_APTR buf, IPTR nbytes, LON
+     len = nbytes;
+ 
+     ObtainSyscallSemaphore(p);
+-    if (fdh_valid(fd, so))
++    if (fdhooks_valid(fd, so))
+     {
+         so->so_refcnt++;    /* the owner may close it while we sleep */
+         error = sosend(so, (struct mbuf *)0, &auio, (struct mbuf *)0, (struct mbuf *)0, 0);
+@@ -264,23 +266,41 @@ static LONG fdh_sock_dup(APTR data, LONG fd, LONG newfd, LONG *perror)
+ }
+ 
+ /*
+- * A subset of ioctl() that matters for sockets.  Acting directly on the
+- * struct socket avoids the fd lookup __IoctlSocket() would do.  As a small
+- * extension, FIONBIO with a NULL argument *queries* the non-blocking flag
+- * (returned as the result) so posixc's fcntl(F_GETFL) can report O_NONBLOCK.
++ * ioctl(): what IoctlSocket() does, by the same code (api_ioctl()), but for
++ *
++ * - FIONBIO with a NULL argument, a small extension: it queries the
++ *   non-blocking flag (returned as the result), so that posixc's
++ *   fcntl(F_GETFL) can report O_NONBLOCK;
++ * - FIONREAD and SIOCATMARK give an int, as everywhere else. IoctlSocket()'s
++ *   are a long, which where that is longer would be written past the int;
++ * - the owner's requests (FIOSETOWN, SIOCGPGRP, ...) are refused: here they
++ *   take a struct Task *, and who calls ioctl() has a process ID in an int;
++ * - what is no request for a socket (a terminal's window size) is ENOTTY and
++ *   leaves the argument as it is.
+  */
+ static LONG fdh_sock_ioctl(APTR data, LONG fd, IPTR request, APTR arg, LONG *perror)
+ {
+     struct socket *so = (struct socket *)data;
++    struct SocketBase *p;
+     LONG result = 0, error = 0;
++    long value;
++    BOOL temp;
+ 
+-    api_lock();
+-    if (!fdh_valid(fd, so))
+-        error = EBADF;
+-    else switch (request)
++    if (so == NULL) { *perror = EBADF; return -1; }  /* fd without a socket */
++
++    switch (request)
+     {
+     case FIONBIO:
+-        if (arg == NULL)
++    case FIONREAD:
++        api_lock();
++        if (!fdhooks_valid(fd, so))
++            error = EBADF;
++        else if (request == FIONREAD)
++        {
++            if (arg)
++                *(int *)arg = (int)so->so_rcv.sb_cc;
++        }
++        else if (arg == NULL)
+             result = (so->so_state & SS_NBIO) ? 1 : 0;
+         else
+         {
+@@ -292,18 +312,45 @@ static LONG fdh_sock_ioctl(APTR data, LONG fd, IPTR request, APTR arg, LONG *per
+                 so->so_state &= ~SS_NBIO;
+             splx(s);
+         }
++        api_unlock();
+         break;
+ 
+-    case FIONREAD:
+-        if (arg)
+-            *(int *)arg = (int)so->so_rcv.sb_cc;
++    case FIOSETOWN:
++    case FIOGETOWN:
++    case SIOCSPGRP:
++    case SIOCGPGRP:
++        error = EINVAL;
+         break;
+ 
+     default:
+-        error = EINVAL;
++        switch (IOCGROUP(request))
++        {
++        case 'f': case 's': case 'i': case 'I': case 'r': case 'u':
++            break;
++        default:
++            if (!NETIOCTL_GROUP(request))
++                error = ENOTTY;
++            break;
++        }
++        if (error)
++            break;
++        /* some requests wait, and need a base to do it on */
++        if ((p = fdh_task_base(&temp)) == NULL)
++        {
++            error = ENOMEM;
++            break;
++        }
++        if (request == SIOCATMARK && arg != NULL)
++        {
++            error = api_ioctl(fd, so, request, (caddr_t)&value, p);
++            if (error == 0)
++                *(int *)arg = *(int *)&value;
++        }
++        else
++            error = api_ioctl(fd, so, request, (caddr_t)arg, p);
++        fdh_task_done(p, temp);
+         break;
+     }
+-    api_unlock();
+ 
+     if (error) { *perror = error; return -1; }
+     return result;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_generic.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_generic.c
+index fed5db0ad3387aec49f2bcb42e4712b2b90c6e5a..e96c7f567790175f327978c27e2a56a871d015f7 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_generic.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_generic.c
+@@ -111,10 +111,12 @@ static inline int ffs(int mask)
+ 
+ 
+ /*
+- * Ioctl system call
++ * A request on a socket: IoctlSocket(), and posixc's ioctl() through the
++ * hook of fd.library (amiga_fdhooks.c). The socket is the one libPtr's table
++ * has under fdes; or hookso, when the caller found it by the descriptor alone
++ * and libPtr may be a base without it. Returns 0 or the error.
+  */
+-
+-LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr)
++LONG api_ioctl(LONG fdes, struct socket *hookso, ULONG cmd, caddr_t data, struct SocketBase *libPtr)
+ {
+     register int error;
+     register u_int size;
+@@ -128,8 +130,6 @@ LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr
+      * Note: Syscall semaphore is essential here if two processes can access
+      * the same socket. (can it be changed to spl_? ?)
+      */
+-    CHECK_TASK();
+-    DSYSCALLS(log(LOG_DEBUG, "IoctlSocket(%ld, 0x%08lx, 0x%08lx) called", fdes, cmd, *(ULONG *)data);)
+ 
+     /*
+      * The library-call boundary can deliver the 32-bit cmd zero-extended,
+@@ -165,6 +165,13 @@ LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr
+ 
+     ObtainSyscallSemaphore(libPtr);
+ 
++#if defined(ENABLE_FDLIBRARY)
++    if(hookso != NULL) {
++        error = fdhooks_valid(fdes, so = hookso) ? 0 : EBADF;
++        if(error)
++            goto Return;
++    } else
++#endif
+     if(error = getSock(libPtr, fdes, &so))
+         goto Return;
+ 
+@@ -176,6 +183,10 @@ LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr
+         error = ENOTTY;
+         goto Return;
+     }
++    if(data == NULL) {
++        error = EFAULT;
++        goto Return;
++    }
+     if(!(cmd & IOC_IN) && cmd & IOC_OUT)
+         /*
+          * Zero the buffer so the user always
+@@ -296,7 +307,21 @@ Return:
+     if(nd != NULL)
+         netdemand_leave(nd);
+     DOPTERR(if(error) log(LOG_ERR, "IoctlSocket(): error %ld on command 0x%08lx", (long)error, cmd);)
+-        API_STD_RETURN(error, 0);
++    return error;
++}
++
++/*
++ * Ioctl system call
++ */
++
++LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr)
++{
++    LONG error;
++
++    CHECK_TASK();
++    DSYSCALLS(log(LOG_DEBUG, "IoctlSocket(%ld, 0x%08lx, 0x%08lx) called", fdes, cmd, data);)
++    error = api_ioctl(fdes, NULL, cmd, data, libPtr);
++    API_STD_RETURN(error, 0);
+ }
+ 
+ AROS_LH3(LONG, IoctlSocket,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/apicalls.h b/workbench/network/stacks/AROSTCP/bsdsocket/api/apicalls.h
+index 0cc730713b823342e32b1ac623c1b179991dbac1..cbc91ce172b4701c9de75130e73cf771e3b0320d 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/apicalls.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/apicalls.h
+@@ -56,6 +56,7 @@ extern LONG __send(LONG, const char *, LONG, LONG, struct SocketBase *);
+ extern LONG __sendto(LONG, const char *, LONG, LONG, struct sockaddr *, LONG, struct SocketBase *);
+ extern LONG __socket(LONG, LONG, LONG, struct SocketBase *);
+ extern LONG __IoctlSocket(LONG fdes, ULONG cmd, caddr_t data, struct SocketBase *libPtr);
++extern LONG api_ioctl(LONG fdes, struct socket *hookso, ULONG cmd, caddr_t data, struct SocketBase *libPtr);
+ extern LONG __WaitSelect(ULONG, fd_set *, fd_set *, fd_set *, struct timeval *, ULONG *, struct SocketBase *);
+ extern struct hostent * __gethostbyaddr(UBYTE *, int, int, struct SocketBase *);
+ extern LONG __gethostname(STRPTR, LONG, struct SocketBase *);

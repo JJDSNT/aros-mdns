@@ -1,0 +1,194 @@
+From 028c093b675f0315690d019ea5ceb174490414c2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 14 Nov 2026 02:17:01 -0300
+Subject: mdnsd: the host's name changes in one place
+
+The host's own records in its cache are a copy of what it announced and
+end only with a goodbye, so each change that makes them untrue has to
+drop them - and the name changed in three places (a conflict, the system
+naming itself otherwise, mdnsNetNameHost() building it), each having to
+remember to. It changes now in mdnsHostSetName() alone, which drops what
+the host said under the name it had, then names it; mdnsNetNameHost() is
+in it, and the drop is mdns_host.c's own (host_forget()), called from
+there and from mdnsHostRestart(), which announces afresh when the links or
+their addresses change. A link that goes takes its records with it in the
+cache's turn; mdnsd's goodbye ends them a second later.
+
+aros-matter tests/mdns/review/dnssd_server_rfc.c: a case for each way -
+another host takes the name, a restart, a link that goes (its address goes,
+the other link's stays), the system names itself otherwise, the goodbye.
+---
+ workbench/network/mdns/mdns_host.c | 66 ++++++++++++++++++++++++++----
+ workbench/network/mdns/mdns_net.c  | 36 +---------------
+ workbench/network/mdns/mdnsd.h     |  3 +-
+ 3 files changed, 59 insertions(+), 46 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_host.c b/workbench/network/mdns/mdns_host.c
+index 5f7400f426165acfafaf292e319ac7a6afba8136..0c4e67594c4d1b0901222e8217e22c7ef87c6e93 100644
+--- a/workbench/network/mdns/mdns_host.c
++++ b/workbench/network/mdns/mdns_host.c
+@@ -189,21 +189,70 @@ host_send_addr(struct MDNSDaemon *md, BOOL goodbye, UWORD qtype)
+     }
+ }
+ 
+-/* The host's records under the name it has now leave its cache: it gives
+- * the name up, loses it, or its addresses may have changed. */
+-void
+-mdnsHostForget(struct MDNSDaemon *md)
++/*
++ * The host's records under the name it has now leave its cache. They are a
++ * copy of what it announced (host_send_addr()), there for its own programs,
++ * and end only with a goodbye; so whatever makes them untrue drops them, and
++ * only two things do - both here: the name changes (mdnsHostSetName()), or
++ * the links or their addresses do (mdnsHostRestart(), which announces them
++ * again). A link that goes takes its records with it in the cache's turn.
++ */
++static void
++host_forget(struct MDNSDaemon *md)
+ {
+     char fqdn[256];
+     UBYTE wire[256];
+     LONG used;
+ 
++    if (md->md_HostName[0] == '\0') {
++        return;                         /* no name yet */
++    }
+     mdnsHostFqdn(md, fqdn, (LONG)sizeof(fqdn));
+     if (mdnsNameToWire(fqdn, wire, (LONG)sizeof(wire), &used) == 0) {
+         mdnsCacheDropLocal(md, wire, NULL);
+     }
+ }
+ 
++/*
++ * The name the host goes by: what the system calls itself (base; NULL keeps
++ * it) and the number it took after other hosts had the name (suffix, 0 for
++ * none: "aros", "aros-2"). The only place md_HostName changes; what the host
++ * said under the name it had goes from its cache first - another host has
++ * that name now, or the host gives it up.
++ */
++void
++mdnsHostSetName(struct MDNSDaemon *md, const char *base, ULONG suffix)
++{
++    char digits[12];
++    ULONG number = suffix;
++    LONG n = 0, len;
++
++    host_forget(md);
++    if (base != NULL) {
++        mdnsTextCopy(md->md_HostBase, (LONG)sizeof(md->md_HostBase), base);
++    }
++    md->md_HostSuffix = suffix;
++    mdnsTextCopy(md->md_HostName, (LONG)sizeof(md->md_HostName),
++        md->md_HostBase);
++    if (number == 0) {
++        return;
++    }
++    do {
++        digits[n++] = (char)('0' + number % 10);
++        number /= 10;
++    } while (number != 0);
++    /* a label has at most 63 characters */
++    len = mdnsTextLength(md->md_HostName, MDNSD_HOST_MAX);
++    if (len > 63 - 1 - n) {
++        len = 63 - 1 - n;
++    }
++    md->md_HostName[len++] = '-';
++    while (n > 0) {
++        md->md_HostName[len++] = digits[--n];
++    }
++    md->md_HostName[len] = '\0';
++}
++
+ /* Starts asking for the name, from the first probe. */
+ static void
+ host_probe_from(struct MDNSDaemon *md, ULONG ticks)
+@@ -218,7 +267,7 @@ host_probe_from(struct MDNSDaemon *md, ULONG ticks)
+ void
+ mdnsHostRestart(struct MDNSDaemon *md)
+ {
+-    mdnsHostForget(md);            /* announced again, with what there is now */
++    host_forget(md);            /* announced again, with what there is now */
+     host_probe_from(md, 0);
+ }
+ 
+@@ -446,9 +495,8 @@ mdnsHostHandleRecord(struct MDNSDaemon *md, const struct MDNSRecord *r)
+             return;
+         }
+     }
+-    /* another host has the name: what this one said of it is no more */
+-    mdnsHostForget(md);
+-    md->md_HostSuffix = md->md_HostSuffix == 0 ? 2 : md->md_HostSuffix + 1;
+-    mdnsNetNameHost(md);
++    /* another host has the name: the next one */
++    mdnsHostSetName(md, NULL,
++        md->md_HostSuffix == 0 ? 2 : md->md_HostSuffix + 1);
+     host_probe_from(md, MDNS_PROBE_TICKS);
+ }
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index 29356948449dc5b3e9101379476b9b16356c2a68..7e8f2aec5928c25c1b02a75422dfe926235f105a 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -275,43 +275,9 @@ set_primary(struct Library *SocketBase, struct MDNSDaemon *md)
+         }
+         /* another name from the system starts without a number again */
+         if (strcmp(base, md->md_HostBase) != 0) {
+-            mdnsHostForget(md);         /* the name it gives up */
+-            mdnsTextCopy(md->md_HostBase, (LONG)sizeof(md->md_HostBase),
+-                base);
+-            md->md_HostSuffix = 0;
++            mdnsHostSetName(md, base, 0);
+         }
+     }
+-    mdnsNetNameHost(md);
+-}
+-
+-/* The name in use, from what the system calls itself and the number the
+- * host took after another host turned out to have the name. */
+-void
+-mdnsNetNameHost(struct MDNSDaemon *md)
+-{
+-    char digits[12];
+-    ULONG number = md->md_HostSuffix;
+-    LONG n = 0, len;
+-
+-    mdnsTextCopy(md->md_HostName, (LONG)sizeof(md->md_HostName),
+-        md->md_HostBase);
+-    if (number == 0) {
+-        return;
+-    }
+-    do {
+-        digits[n++] = (char)('0' + number % 10);
+-        number /= 10;
+-    } while (number != 0);
+-    /* a label has at most 63 characters */
+-    len = mdnsTextLength(md->md_HostName, MDNSD_HOST_MAX);
+-    if (len > 63 - 1 - n) {
+-        len = 63 - 1 - n;
+-    }
+-    md->md_HostName[len++] = '-';
+-    while (n > 0) {
+-        md->md_HostName[len++] = digits[--n];
+-    }
+-    md->md_HostName[len] = '\0';
+ }
+ 
+ static void close_sockets(struct Library *SocketBase, struct MDNSDaemon *md);
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index fbcb743dd25a4d719eedfe89970b87a129c7bc11..b19fce1fb7deb1c49038843ea0b50899d4487b05 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -311,13 +311,12 @@ BOOL mdnsNetAddress6(const struct MDNSDaemon *md, LONG index,
+ BOOL mdnsNetSendOn(struct MDNSDaemon *md, LONG index, const UBYTE *pkt,
+     LONG pktlen);
+ void mdnsNetSendAll(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen);
+-void mdnsNetNameHost(struct MDNSDaemon *md);
+ 
+ /* mdns_host.c */
+ void mdnsHostRestart(struct MDNSDaemon *md);
+ BOOL mdnsHostTick(struct MDNSDaemon *md);
+ void mdnsHostGoodbye(struct MDNSDaemon *md);
+-void mdnsHostForget(struct MDNSDaemon *md);
++void mdnsHostSetName(struct MDNSDaemon *md, const char *base, ULONG suffix);
+ void mdnsHostHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q);
+ void mdnsHostHandleProbe(struct MDNSDaemon *md,
+     const struct MDNSRecord *theirs, LONG count);

@@ -1,0 +1,71 @@
+From 005fc080c892c5d8315cf8bbf976529cba940ca3 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 14 Nov 2026 01:29:16 -0300
+Subject: mdns tools, netmidid: the operations they take; a peer with no
+ address
+
+The bounds a browse that follows what it finds keeps to are written where
+they are set: 1 + 16 + 4 = 21 operations for the tools' finder, 2 + 2 +
+16 = 20 for netmidid's discovery, of the 24 mdnsd allows a session on the
+68k; an operation that ends or is cancelled gives its room back at once,
+and one mdnsd refuses waits for the next room.
+
+A peer netmidid reported that loses its last address is reported gone,
+and found again when one comes back: the transports cannot reach it.
+---
+ workbench/network/mdns/tools/sd_common.h | 4 ++++
+ workbench/network/netmidid/discovery.c   | 8 ++++++++
+ workbench/network/netmidid/discovery.h   | 6 +++++-
+ 3 files changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/workbench/network/mdns/tools/sd_common.h b/workbench/network/mdns/tools/sd_common.h
+index 397deecff84a07a40ee1159de6dae09bae0acea7..586e33cf92b92c05be87b49eba18f950e7aca5d0 100644
+--- a/workbench/network/mdns/tools/sd_common.h
++++ b/workbench/network/mdns/tools/sd_common.h
+@@ -151,6 +151,10 @@ struct SDService
+ #define SD_FINDER_INSTANCES 64  /* instances kept track of */
+ #define SD_FINDER_FOLLOWED  16  /* followed at a time */
+ #define SD_FINDER_RESOLVES  4   /* resolved once at a time; the others wait */
++/* The browse, the followed and those resolved once: 1 + 16 + 4 = 21
++ * operations at most, within the 24 mdnsd allows a session on the 68k (an
++ * operation that ends or is cancelled gives its room back at once). One
++ * mdnsd refuses (DNSSD_ERR_BUSY) waits for the next room. */
+ 
+ struct SDFinderInstance;
+ 
+diff --git a/workbench/network/netmidid/discovery.c b/workbench/network/netmidid/discovery.c
+index 804d44b2aa3633ed45f42680fae049fd3259c0bc..3a15edc7fec9e0ca6018862355d40936de4bcbc1 100644
+--- a/workbench/network/netmidid/discovery.c
++++ b/workbench/network/netmidid/discovery.c
+@@ -631,6 +631,14 @@ static int take(struct netmidi_discovery *discovery,
+             struct netmidi_discovered now;
+ 
+             describe(peer, event, &now);
++            /* one that lost its last address can be reached no more: gone,
++               until one comes back */
++            if (!now.address_count && peer->reported) {
++                peer->reported = 0;
++                *seen = peer->last;
++                seen->present = 0;
++                return 1;
++            }
+             /* told when its port and an address are known, and again when
+                what it advertises changes */
+             if (!now.address_count || !now.port ||
+diff --git a/workbench/network/netmidid/discovery.h b/workbench/network/netmidid/discovery.h
+index b975a2da3ae4060cd503d5988874efdac0c62ef0..32c79aeb406a5dde7ac5a9eff59d813c9708bae9 100644
+--- a/workbench/network/netmidid/discovery.h
++++ b/workbench/network/netmidid/discovery.h
+@@ -21,7 +21,11 @@
+ #define NETMIDI_DISCOVERY_BROWSES 2
+ #define NETMIDI_DISCOVERY_ENDPOINT 99   /* a UMP Endpoint Name, 98 bytes,
+                                            and its end (M2-124-UM 4.4) */
+-#define NETMIDI_DISCOVERY_PEERS 16      /* instances followed at a time */
++#define NETMIDI_DISCOVERY_PEERS 16      /* instances followed at a time: with
++                                           the registrations and searches,
++                                           2 + 2 + 16 = 20 of the 24
++                                           operations mdnsd allows a session
++                                           on the 68k */
+ 
+ #define NETMIDI_DISCOVERY_ADDRESSES 4
+ 

@@ -1,0 +1,259 @@
+From da1ffad608b927e21f3b26de924723baa45627f2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 09:19:44 -0300
+Subject: Use the shared kernel spinlock API during hosted bootstrap
+
+---
+ arch/all-linux/kernel/kernel_spinlock.h | 25 +++++++++
+ arch/all-unix/kernel/kernel.c           | 75 ++++++++++++++++++-------
+ rom/kernel/spinlock.c                   |  6 ++
+ rom/kernel/spintrylock.c                |  6 ++
+ rom/kernel/spinunlock.c                 |  4 ++
+ 5 files changed, 97 insertions(+), 19 deletions(-)
+ create mode 100644 arch/all-linux/kernel/kernel_spinlock.h
+
+diff --git a/arch/all-linux/kernel/kernel_spinlock.h b/arch/all-linux/kernel/kernel_spinlock.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..904187fcc4a412532c9185e1237dc51ab6f2fef0
+--- /dev/null
++++ b/arch/all-linux/kernel/kernel_spinlock.h
+@@ -0,0 +1,25 @@
++#ifndef KERNEL_SPINLOCK_H_
++#define KERNEL_SPINLOCK_H_
++
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++*/
++
++#include <aros/types/spinlock_s.h>
++
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <asm/cpu.h>
++#include <kernel_cpumask.h>
++
++#define KRN_SPINLOCK_ATOMICS
++#define krnSpinEnabled() (core_HostedAffinityCapacity() != 0)
++#define krnSpinIsSuper() core_HostedSpinIsSuper()
++#define krnSpinThisTask() core_HostedSpinThisTask()
++
++BOOL core_HostedSpinIsSuper(void);
++struct Task *core_HostedSpinThisTask(void);
++
++#include <kernel_x86_spinlock.inc>
++#endif
++
++#endif
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index 03017c0ab2e0af5ff8b5b0d1ff85becf108f8cdd..ee99b84a16b3cdc39ba62bdf6b4cebefa695de5b 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -219,10 +219,8 @@ static const char *kernel_functions[] =
+  * We have hostlib.resource and can use it in order to pick up all needed host OS functions.
+  */
+ #ifdef AROS_LINUX_HOSTED_IPI
+-#include <asm/cpu.h>
+ #include <utility/tagitem.h>
+ #include <aros/types/spinlock_s.h>
+-#include <kernel_x86_spinlock.inc>
+ #include <kernel_x86_bootstrap.inc>
+ #include <kernel_cpumask.h>
+ 
+@@ -365,11 +363,24 @@ AROS_UFH3(IPTR, hosted_ipi_roundtrip,
+     AROS_USERFUNC_EXIT
+ }
+ 
++BOOL core_HostedSpinIsSuper(void)
++{
++    struct KernelBase *KernelBase = getKernelBase();
++
++    return SUPERVISOR_COUNT(KernelBase) != 0;
++}
++
++struct Task *core_HostedSpinThisTask(void)
++{
++    return GET_THIS_TASK;
++}
++
+ struct HostedSpinTest
+ {
+     spinlock_t lock;
++    BOOL expect_reader;
++    BOOL expect_writer;
+     BOOL observed;
+-    BOOL check_reader;
+ };
+ 
+ AROS_UFH3(IPTR, hosted_spin_check,
+@@ -379,17 +390,19 @@ AROS_UFH3(IPTR, hosted_spin_check,
+ {
+     AROS_USERFUNC_INIT
+ 
++    struct KernelBase *KernelBase = getKernelBase();
+     struct HostedSpinTest *test = (struct HostedSpinTest *)call->ih_Args[0];
+-    BOOL reader = krnSpinTryRead(&test->lock);
+-    BOOL writer = krnSpinTryWrite(&test->lock);
+ 
+     (void)object;
+     (void)message;
+-    test->observed = reader == test->check_reader && !writer;
+-    if (writer)
+-        krnSpinReleaseWrite(&test->lock);
++    BOOL reader = KrnSpinTryLock(&test->lock, SPINLOCK_MODE_READ) != NULL;
+     if (reader)
+-        krnSpinReleaseRead(&test->lock);
++        KrnSpinUnLock(&test->lock);
++    BOOL writer = KrnSpinTryLock(&test->lock, SPINLOCK_MODE_WRITE) != NULL;
++    test->observed = reader == test->expect_reader &&
++        writer == test->expect_writer && (!writer || test->lock.s_Owner == NULL);
++    if (writer)
++        KrnSpinUnLock(&test->lock);
+     return 0;
+ 
+     AROS_USERFUNC_EXIT
+@@ -397,27 +410,36 @@ AROS_UFH3(IPTR, hosted_spin_check,
+ 
+ static BOOL hosted_spin_test(void)
+ {
+-    struct HostedSpinTest test = { .lock = SPINLOCK_INIT_UNLOCKED };
++    struct KernelBase *KernelBase = getKernelBase();
++    struct HostedSpinTest test = { 0 };
+     struct Hook hook = { .h_Entry = (HOOKFUNC)hosted_spin_check };
+     ULONG secondary = 2;
+     IPTR arg = (IPTR)&test;
+ 
+-    if (!krnSpinTryWrite(&test.lock))
++    KrnSpinInit(&test.lock);
++    if (KrnSpinLock(&test.lock, NULL, SPINLOCK_MODE_WRITE) != &test.lock)
+         return FALSE;
+-    BOOL checked = krnIPICall(&hook, &secondary, 1, FALSE, 1, &arg) == 1 && test.observed;
+-    krnSpinReleaseWrite(&test.lock);
+-    if (!checked || !krnSpinTryRead(&test.lock))
++    BOOL written = KrnSpinIsLocked(&test.lock) &&
++        krnIPICall(&hook, &secondary, 1, FALSE, 1, &arg) == 1 && test.observed;
++    KrnSpinUnLock(&test.lock);
++    if (!written || KrnSpinLock(&test.lock, NULL, SPINLOCK_MODE_READ) != &test.lock)
+         return FALSE;
+ 
+-    test.check_reader = TRUE;
++    test.expect_reader = TRUE;
+     test.observed = FALSE;
+-    checked = krnIPICall(&hook, &secondary, 1, FALSE, 1, &arg) == 1 && test.observed;
+-    krnSpinReleaseRead(&test.lock);
+-    if (!checked || !krnSpinTryWrite(&test.lock))
++    BOOL read = krnIPICall(&hook, &secondary, 1, FALSE, 1, &arg) == 1 && test.observed;
++    KrnSpinUnLock(&test.lock);
++    if (!read || KrnSpinIsLocked(&test.lock))
++        return FALSE;
++
++    test.expect_writer = TRUE;
++    test.observed = FALSE;
++    if (krnIPICall(&hook, &secondary, 1, FALSE, 1, &arg) != 1 ||
++        !test.observed || KrnSpinIsLocked(&test.lock))
+         return FALSE;
+ 
+-    krnSpinReleaseWrite(&test.lock);
+     nbug("[H3] x86 spinlock atomics verified across both CPUs\n");
++    nbug("[H3] shared kernel spinlock APIs enforced cross-CPU exclusion\n");
+     return TRUE;
+ }
+ 
+@@ -486,6 +508,18 @@ static void hosted_bootstrap_entry(struct HostedExecCheck *check)
+             return;
+     }
+ 
++    if (check->live)
++    {
++        spinlock_t lock;
++        KrnSpinInit(&lock);
++        if (KrnSpinLock(&lock, NULL, SPINLOCK_MODE_WRITE) != &lock)
++            return;
++        BOOL owns_lock = KrnSpinIsLocked(&lock) && lock.s_Owner == task;
++        KrnSpinUnLock(&lock);
++        if (!owns_lock || KrnSpinIsLocked(&lock))
++            return;
++    }
++
+     /* Keep the nesting probe from enabling host IRQs on this CPU. */
+     if (check->direct)
+         SUPERVISOR_ENTER;
+@@ -653,7 +687,10 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+         if (run)
+             nbug("[H3] secondary entered its Exec bootstrap outside the IPI handler\n");
+         if (live)
++        {
+             nbug("[H3] secondary called CPU 0 from its Exec bootstrap stack\n");
++            nbug("[H3] secondary bootstrap owned its write spinlock\n");
++        }
+         nbug("[H3] secondary bootstrap ran on its Exec stack; boot CPU state preserved\n");
+     }
+     return verified;
+diff --git a/rom/kernel/spinlock.c b/rom/kernel/spinlock.c
+index 8312974594491b6692e5b834596ee3e6852c86ce..f429c2ef1e22195a4cf2f55c9278c84e87116255 100644
+--- a/rom/kernel/spinlock.c
++++ b/rom/kernel/spinlock.c
+@@ -16,9 +16,11 @@
+ #include <exec/tasks.h>
+ #include <proto/exec.h>
+ 
++#ifndef krnSpinIsSuper
+ /* Called directly: it takes no base, and the lock is used before the base exists */
+ extern int AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)(void);
+ #define krnSpinIsSuper()        AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)()
++#endif
+ 
+ /* A port can leave a trail for its own diagnostics while a CPU waits */
+ #if !defined(krnSpinWaitDecl)
+@@ -89,6 +91,10 @@ extern int AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)(void);
+     AROS_LIBFUNC_INIT
+ 
+ #if defined(KRN_SPINLOCK_ATOMICS)
++#ifdef krnSpinEnabled
++    if (!krnSpinEnabled())
++        return lock;
++#endif
+     krnSpinWaitDecl
+ 
+     if (mode == SPINLOCK_MODE_WRITE)
+diff --git a/rom/kernel/spintrylock.c b/rom/kernel/spintrylock.c
+index ffa705fc6789354b453c44b0de851bd3913f812e..1f583a2b898434f19ea2a4479189f375603f6dac 100644
+--- a/rom/kernel/spintrylock.c
++++ b/rom/kernel/spintrylock.c
+@@ -15,10 +15,12 @@
+ #include <exec/tasks.h>
+ #include <proto/exec.h>
+ 
++#ifndef krnSpinIsSuper
+ /* Called directly: it takes no base, and the lock is used before the base exists */
+ extern int AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)(void);
+ #define krnSpinIsSuper()        AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)()
+ #endif
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -68,6 +70,10 @@ extern int AROS_SLIB_ENTRY(KrnIsSuper, Kernel, 13)(void);
+     AROS_LIBFUNC_INIT
+ 
+ #if defined(KRN_SPINLOCK_ATOMICS)
++#ifdef krnSpinEnabled
++    if (!krnSpinEnabled())
++        return lock;
++#endif
+     if (mode == SPINLOCK_MODE_WRITE)
+     {
+         if (!krnSpinTryWrite(lock))
+diff --git a/rom/kernel/spinunlock.c b/rom/kernel/spinunlock.c
+index c919bc047a07637c11fd1fb8ae34835d8b971c6a..21f2e235d4432bfe2854c8033944672947628e74 100644
+--- a/rom/kernel/spinunlock.c
++++ b/rom/kernel/spinunlock.c
+@@ -52,6 +52,10 @@
+     AROS_LIBFUNC_INIT
+ 
+ #if defined(KRN_SPINLOCK_ATOMICS)
++#ifdef krnSpinEnabled
++    if (!krnSpinEnabled())
++        return;
++#endif
+     if (lock->lock & SPINLOCKF_WRITE)
+     {
+         /* The owner goes first: once the word is free it is someone else's */

@@ -1,0 +1,470 @@
+From 250d62c1168b7959ca011b752a944bbeb5cf9566 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 17:53:15 -0300
+Subject: net.lib: if_nametoindex(), if_indextoname(), if_nameindex()
+
+RFC 3493 and POSIX have the interfaces' names and indices in <net/if.h>;
+here only miami.library had them, as vectors, and programs from elsewhere
+brought a wrapper of their own.
+
+<net/if.h> declares them and libnet.a has them, weak as getifaddrs() is.
+They are made from getifaddrs()'s list as on the BSDs, the library's own
+whether or not the program has another getifaddrs().
+
+<clib/miami_protos.h> gives the vectors' prototypes RFC 3493's types, so
+that a program can include both. They go in the same registers.
+
+cunit-net-ifname has all the ways to a name or an index agree.
+---
+ .../debug/test/net/socket/cunit-net-ifname.c  | 161 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   2 +-
+ .../common/include/clib/miami_protos.h        |  11 +-
+ workbench/network/common/include/net/if.h     |  14 ++
+ workbench/network/common/lib/net/getifaddrs.c |   8 +-
+ .../network/common/lib/net/if_nameindex.c     | 146 ++++++++++++++++
+ .../network/common/lib/net/mmakefile.src      |   1 +
+ 7 files changed, 338 insertions(+), 5 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-ifname.c
+ create mode 100644 workbench/network/common/lib/net/if_nameindex.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ifname.c b/developer/debug/test/net/socket/cunit-net-ifname.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5500bd881c81ca2e12531e0b529fb73023539a7
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-ifname.c
+@@ -0,0 +1,161 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for the interfaces' names and indices: libnet.a's
++    if_nametoindex(), if_indextoname(), if_nameindex() (RFC 3493) and the
++    requests SIOCGIFNAME and SIOCGIFINDEX agree with each other, with
++    getifaddrs() and with miami.library's; a name or an index no interface
++    has is ENXIO, and nothing is written past IFNAMSIZ. One interface only,
++    lo0, is enough. An index of an interface that was removed:
++    cunit-net-ifgone.
++    Usage:  cunit-net-ifname
++*/
++
++#include "socktest.h"
++
++#include <errno.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <ifaddrs.h>
++#include <proto/miami.h>
++
++/* libnet.a's: those of miami.library are the macros */
++#define NET(f) (f)
++
++struct Library *SocketBase = NULL;
++struct Library *MiamiBase = NULL;
++
++static int s = -1;
++
++static int name_of(int index, struct ifreq *ifr)
++{
++    memset(ifr, 0x5a, sizeof(*ifr));
++    ifr->ifr_index = index;
++    return IoctlSocket(s, SIOCGIFNAME, (char *)ifr);
++}
++
++static int index_of(const char *name)
++{
++    struct ifreq ifr;
++
++    bzero(&ifr, sizeof(ifr));
++    strncpy(ifr.ifr_name, name, sizeof(ifr.ifr_name) - 1);
++    return IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0 ? ifr.ifr_index : 0;
++}
++
++int init_suite(void) { return (s = socket(AF_INET, SOCK_DGRAM, 0)) < 0 && (s = socket(AF_INET6, SOCK_DGRAM, 0)) < 0 ? -1 : 0; }
++int clean_suite(void) { CloseSocket(s); return 0; }
++
++void testIFNAME_ROUND(void)
++{
++    struct if_nameindex *all = NET(if_nameindex)(), *miami = if_nameindex(), *p;
++    struct ifaddrs *ifap, *ifa;
++    int n = 0, links = 0, lo = 0;
++
++    CU_ASSERT_PTR_NOT_NULL_FATAL(all);
++    CU_ASSERT_PTR_NOT_NULL_FATAL(miami);
++    for (p = all; p->if_index != 0; p++, n++) {
++        char name[IFNAMSIZ + 1];
++        struct ifreq ifr;
++
++        CU_ASSERT(p->if_name != NULL && strlen(p->if_name) < IFNAMSIZ);
++        CU_ASSERT_EQUAL(NET(if_nametoindex)(p->if_name), p->if_index);
++        CU_ASSERT_EQUAL(if_nametoindex(p->if_name), p->if_index);
++        CU_ASSERT_EQUAL(index_of(p->if_name), p->if_index);
++        memset(name, 0x5a, sizeof(name));
++        errno = 77;
++        CU_ASSERT_PTR_EQUAL(NET(if_indextoname)(p->if_index, name), name);
++        CU_ASSERT_EQUAL(errno, 77);
++        CU_ASSERT_STRING_EQUAL(name, p->if_name);
++        CU_ASSERT_EQUAL(name[IFNAMSIZ], 0x5a);
++        CU_ASSERT_EQUAL(name_of(p->if_index, &ifr), 0);
++        CU_ASSERT(memchr(ifr.ifr_name, 0, IFNAMSIZ) != NULL && strcmp(ifr.ifr_name, p->if_name) == 0);
++        CU_ASSERT_EQUAL(miami[n].if_index, p->if_index);
++        CU_ASSERT_STRING_EQUAL(miami[n].if_name, p->if_name);
++        lo += strcmp(p->if_name, "lo0") == 0;
++    }
++    CU_ASSERT_PTR_NULL(p->if_name);
++    CU_ASSERT_EQUAL(miami[n].if_index, 0);
++    CU_ASSERT_EQUAL(lo, 1);
++    CU_ASSERT_EQUAL_FATAL(getifaddrs(&ifap), 0);
++    for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next)
++        links += ifa->ifa_addr->sa_family == AF_LINK;
++    CU_ASSERT_EQUAL(links, n);
++    printf("\n    %d interfaces\n", n);
++    freeifaddrs(ifap);
++    if_freenameindex(miami);
++    NET(if_freenameindex)(all);
++    NET(if_freenameindex)(NULL);
++}
++
++void testIFNAME_NONE(void)
++{
++    static const char *const names[] = { "", "lo", "lo0x", "nosuch0", "a name longer than an interface's 0" };
++    static const unsigned int indices[] = { 0, 0x10001, 30000, 0x7fffffff, 0xffffffff };
++    char name[IFNAMSIZ];
++    struct ifreq ifr;
++    int i;
++
++    for (i = 0; i < 5; i++) {
++        errno = 0;
++        CU_ASSERT_EQUAL(NET(if_nametoindex)(names[i]), 0);
++        CU_ASSERT_EQUAL(errno, ENXIO);
++        memset(name, 0x5a, sizeof(name));
++        errno = 0;
++        CU_ASSERT_PTR_NULL(NET(if_indextoname)(indices[i], name));
++        CU_ASSERT_EQUAL(errno, ENXIO);
++        CU_ASSERT_EQUAL(name[0], 0x5a);
++        /* (the request's index is 16 bits) */
++        if (indices[i] == (unsigned short)indices[i]) {
++            CU_ASSERT_EQUAL(name_of(indices[i], &ifr), -1);
++            CU_ASSERT_EQUAL(Errno(), ENXIO);
++        }
++        /* what succeeds leaves the last error */
++        CU_ASSERT_PTR_NOT_NULL(if_indextoname(NET(if_nametoindex)("lo0"), name));
++        CU_ASSERT_EQUAL(Errno(), ENXIO);
++        CU_ASSERT_PTR_NULL(if_indextoname(indices[i], name));
++        CU_ASSERT_EQUAL(Errno(), ENXIO);
++    }
++}
++
++int main(void)
++{
++    CU_pSuite p;
++
++    SocketBase = OpenLibrary("bsdsocket.library", 4);
++    MiamiBase = OpenLibrary("miami.library", 0);
++    if (SocketBase == NULL || MiamiBase == NULL) {
++        printf("bsdsocket.library or miami.library not available - skipping IFNAME tests\n");
++        if (SocketBase != NULL)
++            CloseLibrary(SocketBase);
++        if (MiamiBase != NULL)
++            CloseLibrary(MiamiBase);
++        return 0;
++    }
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(MiamiBase);
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("IFNAME_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "names and indices there and back", testIFNAME_ROUND) ||
++        !CU_add_test(p, "what no interface has", testIFNAME_NONE))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(MiamiBase);
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-IFNAME");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    CloseLibrary(MiamiBase);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index 37c4c439fc9edf29e695ba7c28d0496672217855..d3227d2bbb0530fe7cf1b970910cfcd35b9db962 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -123,7 +123,7 @@ USER_LDFLAGS := -L$(AROS_CONTRIB_LIB)
+ #MM test-socket-yes-cunit-net : includes includes-copy linklibs linklibs-cunit network-linklibs-netlib
+ 
+ %build_progs mmake=test-socket-yes-cunit-net \
+-    files="cunit-net-getifaddrs" targetdir=$(CUNITEXEDIR) \
++    files="cunit-net-getifaddrs cunit-net-ifname" targetdir=$(CUNITEXEDIR) \
+     uselibs="cunit posixc net"
+ 
+ %common
+diff --git a/workbench/network/common/include/clib/miami_protos.h b/workbench/network/common/include/clib/miami_protos.h
+index 2c6f697b1ba0ee85d76fb2a95f775e307d871a21..5d7d5892496c70d81e66e1cfe4ee9f76c989dcdc 100644
+--- a/workbench/network/common/include/clib/miami_protos.h
++++ b/workbench/network/common/include/clib/miami_protos.h
+@@ -5,6 +5,8 @@
+     Copyright (C) 2005-2026, The AROS Development Team. All rights reserved.
+ */
+ 
++#include <stddef.h>
++#include <sys/cdefs.h>
+ #include <aros/libcall.h>
+ 
+ AROS_LP7(int, MiamiSysCtl,
+@@ -152,12 +154,14 @@ AROS_LP7(LONG, getnameinfo,
+          AROS_LPA(LONG, flags, D3),
+          LIBBASETYPEPTR, MiamiBase, 45, Miami
+ );
+-AROS_LP1(LONG, if_nametoindex,
+-         AROS_LPA(char *, name, A0),
++__BEGIN_DECLS
++/* the types are RFC 3493's, as in <net/if.h>, which declares libnet.a's */
++AROS_LP1(unsigned int, if_nametoindex,
++         AROS_LPA(const char *, name, A0),
+          LIBBASETYPEPTR, MiamiBase, 46, Miami
+ );
+ AROS_LP2(char *, if_indextoname,
+-         AROS_LPA(LONG, index, D0),
++         AROS_LPA(unsigned int, index, D0),
+          AROS_LPA(char *, name, A0),
+          LIBBASETYPEPTR, MiamiBase, 47, Miami
+ );
+@@ -168,6 +172,7 @@ AROS_LP1(void, if_freenameindex,
+          AROS_LPA(struct if_nameindex *, nameindex, D0),
+          LIBBASETYPEPTR, MiamiBase, 49, Miami
+ );
++__END_DECLS
+ AROS_LP0(LONG, MiamiSupportsIPV6,
+          LIBBASETYPEPTR, MiamiBase, 50, Miami
+ );
+diff --git a/workbench/network/common/include/net/if.h b/workbench/network/common/include/net/if.h
+index 3314ee2e6d93c199df0267ea5cbc776d57ccab54..0092348b0c80fda4801a208dded6ec30672777ec 100644
+--- a/workbench/network/common/include/net/if.h
++++ b/workbench/network/common/include/net/if.h
+@@ -529,6 +529,20 @@ struct if_nameindex {
+ 	char 			*if_name;
+ };
+ 
++#ifndef KERNEL
++/*
++ * RFC 3493's calls, in libnet.a (-lnet). miami.library has the same as
++ * vectors, which are macros after <proto/miami.h>: what one of the two
++ * if_nameindex() gave goes back to its own if_freenameindex().
++ */
++__BEGIN_DECLS
++unsigned int (if_nametoindex)(const char *ifname);
++char *(if_indextoname)(unsigned int ifindex, char *ifname);
++struct if_nameindex *(if_nameindex)(void);
++void (if_freenameindex)(struct if_nameindex *ptr);
++__END_DECLS
++#endif
++
+ #ifndef NET_IF_ARP_H
+ #include <net/if_arp.h>
+ #endif
+diff --git a/workbench/network/common/lib/net/getifaddrs.c b/workbench/network/common/lib/net/getifaddrs.c
+index dc866e3c6321781ac45d717c15ab4babda30f9a9..bd849fce417aab55d98705af7f811ab23002026d 100644
+--- a/workbench/network/common/lib/net/getifaddrs.c
++++ b/workbench/network/common/lib/net/getifaddrs.c
+@@ -60,6 +60,7 @@
+ /* Weak: a program that brings its own pair (Rust's std has one) keeps it,
+  * wherever this library stands in the link. */
+ int getifaddrs(struct ifaddrs **ifap) __attribute__((weak));
++int __net_getifaddrs(struct ifaddrs **ifap);    /* this library's, for the library */
+ void freeifaddrs(struct ifaddrs *ifa) __attribute__((weak));
+ 
+ #define TRIES   5       /* while the list grows between its size and itself */
+@@ -190,7 +191,7 @@ static void walk(struct out *o, const char *buf, LONG len)
+     }
+ }
+ 
+-int getifaddrs(struct ifaddrs **ifap)
++int __net_getifaddrs(struct ifaddrs **ifap)
+ {
+     struct out o;
+     char *buf;
+@@ -225,6 +226,11 @@ int getifaddrs(struct ifaddrs **ifap)
+     return 0;
+ }
+ 
++int getifaddrs(struct ifaddrs **ifap)
++{
++    return __net_getifaddrs(ifap);
++}
++
+ void freeifaddrs(struct ifaddrs *ifa)
+ {
+     free(ifa);
+diff --git a/workbench/network/common/lib/net/if_nameindex.c b/workbench/network/common/lib/net/if_nameindex.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..7525a13ec726871c7f996cfcce01eb54c4de1a06
+--- /dev/null
++++ b/workbench/network/common/lib/net/if_nameindex.c
+@@ -0,0 +1,146 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    The names and the indices of the interfaces (RFC 3493, POSIX), from the
++    list getifaddrs() makes.
++*/
++
++/****** net.lib/if_nameindex **************************************************
++
++    NAME
++        if_nametoindex, if_indextoname, if_nameindex, if_freenameindex -
++        the network interfaces' names and indices
++
++    SYNOPSIS
++        #include <sys/types.h>
++        #include <sys/socket.h>
++        #include <net/if.h>
++
++        unsigned int if_nametoindex(const char *ifname);
++        char *if_indextoname(unsigned int ifindex, char *ifname);
++        struct if_nameindex *if_nameindex(void);
++        void if_freenameindex(struct if_nameindex *ptr);
++
++    FUNCTION
++        if_nametoindex() gives the index of the interface of that name;
++        if_indextoname() puts the name of the interface of that index in
++        ifname, which has room for IFNAMSIZ bytes, and returns it.
++
++        if_nameindex() gives all interfaces, as they are at one moment: an
++        array whose last entry has if_index 0 and if_name NULL. It is given
++        back with if_freenameindex().
++
++        An index is never 0, and that of an interface that was removed is
++        not given to another while the stack runs.
++
++        Any task may call them. No library base is needed.
++
++    RESULT
++        0 from if_nametoindex() and NULL from the others when they fail,
++        with the reason in errno.
++
++    ERRORS
++        ENXIO           there is no such interface
++        and those of getifaddrs().
++
++    SEE ALSO
++        getifaddrs()
++
++******************************************************************************/
++
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <sys/types.h>
++#include <sys/socket.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <ifaddrs.h>
++
++/* Weak, as getifaddrs() is and for the same reason. The list is the
++ * library's own getifaddrs()'s: a program's may leave AF_LINK out. */
++unsigned int if_nametoindex(const char *ifname) __attribute__((weak));
++char *if_indextoname(unsigned int ifindex, char *ifname) __attribute__((weak));
++struct if_nameindex *if_nameindex(void) __attribute__((weak));
++void if_freenameindex(struct if_nameindex *ptr) __attribute__((weak));
++int __net_getifaddrs(struct ifaddrs **ifap);
++
++/* The index of an interface's own entry; 0 for one of its addresses. */
++static unsigned int link_index(const struct ifaddrs *ifa)
++{
++    return ifa->ifa_addr->sa_family == AF_LINK ?
++           ((const struct sockaddr_dl *)ifa->ifa_addr)->sdl_index : 0;
++}
++
++unsigned int if_nametoindex(const char *ifname)
++{
++    struct ifaddrs *list, *ifa;
++    unsigned int index = 0;
++
++    if (__net_getifaddrs(&list) != 0)
++        return 0;
++    for (ifa = list; ifa != NULL && index == 0; ifa = ifa->ifa_next)
++        if (strcmp(ifa->ifa_name, ifname) == 0)
++            index = link_index(ifa);
++    free(list);
++    if (index == 0)
++        errno = ENXIO;
++    return index;
++}
++
++char *if_indextoname(unsigned int ifindex, char *ifname)
++{
++    struct ifaddrs *list, *ifa;
++
++    if (__net_getifaddrs(&list) != 0)
++        return NULL;
++    for (ifa = list; ifa != NULL; ifa = ifa->ifa_next)
++        if (ifindex != 0 && link_index(ifa) == ifindex)
++            break;
++    if (ifa != NULL)
++        strlcpy(ifname, ifa->ifa_name, IFNAMSIZ);
++    free(list);
++    if (ifa == NULL) {
++        errno = ENXIO;
++        return NULL;
++    }
++    return ifname;
++}
++
++struct if_nameindex *if_nameindex(void)
++{
++    struct ifaddrs *list, *ifa;
++    struct if_nameindex *array, *entry;
++    size_t n = 1, names = 0;
++    char *name;
++
++    if (__net_getifaddrs(&list) != 0)
++        return NULL;
++    for (ifa = list; ifa != NULL; ifa = ifa->ifa_next)
++        if (link_index(ifa) != 0) {
++            n++;
++            names += strlen(ifa->ifa_name) + 1;
++        }
++    if ((array = malloc(n * sizeof(*array) + names)) != NULL) {
++        name = (char *)(array + n);
++        for (ifa = list, entry = array; ifa != NULL; ifa = ifa->ifa_next)
++            if (link_index(ifa) != 0) {
++                entry->if_index = link_index(ifa);
++                entry->if_name = strcpy(name, ifa->ifa_name);
++                name += strlen(name) + 1;
++                entry++;
++            }
++        entry->if_index = 0;
++        entry->if_name = NULL;
++    }
++    free(list);
++    if (array == NULL)
++        errno = ENOMEM;
++    return array;
++}
++
++void if_freenameindex(struct if_nameindex *ptr)
++{
++    free(ptr);
++}
+diff --git a/workbench/network/common/lib/net/mmakefile.src b/workbench/network/common/lib/net/mmakefile.src
+index caa5991c9db86009862563b070b84fd439bd62bc..343a72360914a0f50336331e928c6dba7f1ffd46 100644
+--- a/workbench/network/common/lib/net/mmakefile.src
++++ b/workbench/network/common/lib/net/mmakefile.src
+@@ -13,6 +13,7 @@ USER_CFLAGS := $(NOWARN_FLAGS) -DAMITCP_NEW_NAMES -DSOCKETBASE_IN_CONTEXT -DUSER
+ 
+ NETLIBSRC = strerror \
+            getifaddrs \
++           if_nameindex \
+            autoinit \
+            dummy \
+            lineread \

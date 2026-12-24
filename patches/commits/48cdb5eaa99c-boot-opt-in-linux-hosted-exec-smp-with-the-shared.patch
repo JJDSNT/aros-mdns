@@ -1,0 +1,825 @@
+From 48cdb5eaa99c6d53aa3b75b55b5274566ec103a1 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 16:38:13 -0300
+Subject: Boot opt-in Linux hosted Exec SMP with the shared x86 scheduler
+
+---
+ arch/all-pc/exec/platform_init.c   | 243 +---------------------------
+ arch/all-unix/exec/exec_platform.h |  60 ++++++-
+ arch/all-unix/kernel/kernel.c      |  13 +-
+ arch/all-unix/kernel/kernel_intr.c |  14 +-
+ configure                          |   6 +
+ configure.in                       |   6 +
+ rom/exec/exec_util.c               |  12 ++
+ rom/exec/exec_x86_resched.inc      | 249 +++++++++++++++++++++++++++++
+ rom/exec/remtask.c                 |   5 +
+ rom/kernel/kernel_scheduler.c      |  29 +++-
+ 10 files changed, 384 insertions(+), 253 deletions(-)
+ create mode 100644 rom/exec/exec_x86_resched.inc
+
+diff --git a/arch/all-pc/exec/platform_init.c b/arch/all-pc/exec/platform_init.c
+index e8738709cfba7d3f54040167380e8a93e75b4862..f4427c32e1d4bd706d2dd9147843554c8ddc5a36 100644
+--- a/arch/all-pc/exec/platform_init.c
++++ b/arch/all-pc/exec/platform_init.c
+@@ -204,250 +204,11 @@ struct syscallx86_Handler x86_SCSwitchHandler =
+     (APTR)X86_HandleSwitch
+ };
+ 
+-#if defined(__AROSEXEC_SMP__)
+-/* Runlist spinlock guarding a task in this state; NULL if it has no runlist. */
+-static spinlock_t *X86_TaskListSpinLock(ULONG state)
+-{
+-    switch (state)
+-    {
+-        case TS_RUN:
+-            return &PrivExecBase(SysBase)->TaskRunningSpinLock;
+-        case TS_READY:
+-            return &PrivExecBase(SysBase)->TaskReadySpinLock;
+-        case TS_WAIT:
+-            return &PrivExecBase(SysBase)->TaskWaitSpinLock;
+-        case TS_SPIN:
+-            return &PrivExecBase(SysBase)->TaskSpinningLock;
+-        default:
+-            return NULL;
+-    }
+-}
+-
+-#endif
+-
+-#if defined(__AROSEXEC_SMP__)
+-/* Position of a run list lock in the order they are taken in; -1 for none */
+-static int X86_TaskListOrder(ULONG state)
+-{
+-    switch (state)
+-    {
+-        case TS_RUN:
+-            return 0;
+-        case TS_READY:
+-            return 1;
+-        case TS_WAIT:
+-            return 2;
+-        case TS_SPIN:
+-            return 3;
+-        default:
+-            return -1;
+-    }
+-}
+-#endif
+-
+-/*
+- * Put changeTask on the list for newState. On SMP tc_State is written under
+- * that list's spinlock, in the same step as the Enqueue(), so another CPU
+- * never sees the new state before the task is on the list. dolock is FALSE
+- * when the caller holds that lock.
+- */
+-static void X86_SetTaskState(struct Task *changeTask, ULONG newState, BOOL dolock)
+-{
+-#if defined(__AROSEXEC_SMP__)
+-    spinlock_t *task_listlock = X86_TaskListSpinLock(newState);
+-#endif
+-    struct List *task_list = NULL;
+-    D(bug("[Exec:X86] %s(0x%p,%08x)\n", __func__, changeTask, newState));
++#include "exec_x86_resched.inc"
+ 
+-    switch (newState)
+-    {
+-        case TS_RUN:
+-#if defined(__AROSEXEC_SMP__)
+-            task_list = &PrivExecBase(SysBase)->TaskRunning;
+-#endif
+-            break;
+-        case TS_READY:
+-            task_list = &SysBase->TaskReady;
+-            break;
+-        case TS_WAIT:
+-            task_list = &SysBase->TaskWait;
+-            break;
+-#if defined(__AROSEXEC_SMP__)
+-        case TS_SPIN:
+-            task_list = &PrivExecBase(SysBase)->TaskSpinning;
+-            break;
+-#endif
+-        default:
+-            break;
+-    }
+-    if (task_list)
+-    {
+-#if defined(__AROSEXEC_SMP__)
+-        if (dolock && task_listlock) EXEC_SPINLOCK_LOCK(task_listlock, NULL, SPINLOCK_MODE_WRITE);
+-#endif
+-        changeTask->tc_State = newState;
+-        Enqueue(task_list, &changeTask->tc_Node);
+-#if defined(__AROSEXEC_SMP__)
+-        if (dolock && task_listlock) EXEC_SPINLOCK_UNLOCK(task_listlock);
+-#endif
+-    }
+-    else
+-    {
+-        changeTask->tc_State = newState;
+-    }
+-}
+-
+-/*
+- * krnSysCallReschedTask(): move reschTask to the list for reschState.
+- *
+- * This runs in supervisor mode with interrupts off, which is where the run
+- * lists are changed. On SMP the rule is that a task's state and the list it
+- * is on change together, under the lock of the list it is on. The state
+- * says which lock that is, and it can change until the lock is held; so the
+- * lock is taken and the state read again, and if it is not what it was the
+- * lock is dropped and the whole test made again. Another CPU may have woken
+- * the task in the meantime, and then there is nothing left to do.
+- *
+- * Both lists' locks are held across the move, taken in the order
+- * TaskRunning, TaskReady, TaskWait, TaskSpinning, so the task is never on
+- * no list with a state that names one.
+- */
+ void X86_HandleReschedTask(struct ExceptionContext *regs)
+ {
+-    struct Task *reschTask = (struct Task *)EXCX_REGB;
+-    ULONG reschState = (ULONG)EXCX_REGC;
+-#if defined(__AROSEXEC_SMP__)
+-    ULONG oldState;
+-    spinlock_t *fromLock = NULL, *toLock, *first, *second;
+-    BOOL unspin = FALSE;
+-#endif
+-
+-    D(bug("[Exec:X86] %s(0x%p,%08x)\n", __func__, reschTask, reschState));
+-
+-#if defined(__AROSEXEC_SMP__)
+-    if (reschState == TS_UNSPIN)
+-    {
+-        reschState = TS_READY;
+-        unspin = TRUE;
+-    }
+-
+-    if ((reschState != TS_READY) && (reschState != TS_SPIN) && (reschState != TS_REMOVED))
+-    {
+-        bug("[Exec:X86] %s: unexpected state %u for task 0x%p, ignored\n",
+-            __func__, (unsigned)reschState, reschTask);
+-        return;
+-    }
+-
+-    for (;;)
+-    {
+-        oldState = reschTask->tc_State;
+-
+-        if (reschState == TS_READY)
+-        {
+-            /* Only a waiting, spinning or new task is made ready. */
+-            switch (oldState)
+-            {
+-                case TS_WAIT:
+-                case TS_INVALID:
+-                case TS_ADDED:
+-                    break;
+-                case TS_SPIN:
+-                    if (unspin)
+-                        break;
+-                    /* Fall through */
+-                default:
+-                    return;
+-            }
+-        }
+-        else if (reschState == TS_SPIN)
+-        {
+-            /* Only a running task goes to the spinning list */
+-            if (oldState != TS_RUN)
+-                return;
+-        }
+-        else if ((oldState == TS_REMOVED) || (oldState == TS_TOMBSTONED))
+-        {
+-            /* Already on its way out, and on no list */
+-            return;
+-        }
+-
+-        fromLock = X86_TaskListSpinLock(oldState);
+-        toLock = (reschState == TS_REMOVED) ? NULL : X86_TaskListSpinLock(reschState);
+-
+-        /* Both locks, in their order */
+-        first = fromLock;
+-        second = toLock;
+-        if (fromLock && toLock && (X86_TaskListOrder(reschState) < X86_TaskListOrder(oldState)))
+-        {
+-            first = toLock;
+-            second = fromLock;
+-        }
+-        if (first == second)
+-            second = NULL;
+-
+-        if (first)
+-            EXEC_SPINLOCK_LOCK(first, NULL, SPINLOCK_MODE_WRITE);
+-        if (second)
+-            EXEC_SPINLOCK_LOCK(second, NULL, SPINLOCK_MODE_WRITE);
+-
+-        /*
+-         * A task on no list (a new one) is known to its creator alone.
+-         * Otherwise it is on the list its state names, and stays there
+-         * while that list's lock is held.
+-         */
+-        if (!fromLock || (reschTask->tc_State == oldState))
+-            break;
+-
+-        if (second)
+-            EXEC_SPINLOCK_UNLOCK(second);
+-        if (first)
+-            EXEC_SPINLOCK_UNLOCK(first);
+-    }
+-
+-    if ((reschState == TS_REMOVED) && (oldState == TS_RUN) &&
+-        (reschTask != GET_THIS_TASK) && GetIntETask(reschTask))
+-    {
+-        /*
+-         * It is running on another CPU, and only that CPU can take it off
+-         * itself. It stays on TaskRunning, marked: the CPU drops it the
+-         * next time it is about to return to it (core_EvictTask(),
+-         * rom/kernel/kernel_intr.c), and then makes it TS_INVALID.
+-         * RemTask() asks that CPU to reschedule and waits for that.
+-         */
+-        GetIntETask(reschTask)->iet_Evict = TRUE;
+-        __atomic_store_n(&reschTask->tc_State, TS_REMOVED, __ATOMIC_RELEASE);
+-
+-        if (second)
+-            EXEC_SPINLOCK_UNLOCK(second);
+-        if (first)
+-            EXEC_SPINLOCK_UNLOCK(first);
+-        return;
+-    }
+-
+-    if (fromLock)
+-        Remove(&reschTask->tc_Node);
+-
+-    if (reschState == TS_REMOVED)
+-    {
+-        reschTask->tc_State = TS_TOMBSTONED;
+-    }
+-    else
+-    {
+-        /* The destination list's lock is held already */
+-        X86_SetTaskState(reschTask, reschState, FALSE);
+-    }
+-
+-    if (second)
+-        EXEC_SPINLOCK_UNLOCK(second);
+-    if (first)
+-        EXEC_SPINLOCK_UNLOCK(first);
+-#else
+-    if ((reschTask->tc_State != TS_INVALID) && (reschTask->tc_State != TS_RUN))
+-        Remove(&reschTask->tc_Node);
+-    X86_SetTaskState(reschTask, reschState, (BOOL)(reschTask->tc_State != reschState));
+-#endif
+-
+-    return;
++    Exec_X86RescheduleTask((struct Task *)EXCX_REGB, (ULONG)EXCX_REGC, SysBase);
+ }
+ 
+ struct syscallx86_Handler x86_SCReschedTaskHandler =
+diff --git a/arch/all-unix/exec/exec_platform.h b/arch/all-unix/exec/exec_platform.h
+index 89257d9bb11cb6d25de7d47c95a4b7f8b8e55f1d..54dfd67d4d33b49d5838cf3a5e248e0cce96683d 100644
+--- a/arch/all-unix/exec/exec_platform.h
++++ b/arch/all-unix/exec/exec_platform.h
+@@ -72,12 +72,25 @@ struct Exec_PlatformData
+ extern unsigned int hosted_exec_slots;
+ struct HostedExecState *core_SecondaryExecState(void);
+ 
+-/* CPU 0 keeps the legacy fields. Secondaries have private slots while
++#if defined(__AROSEXEC_SMP__)
++extern struct HostedExecState hosted_boot_exec;
++#define HOSTED_EXEC_BOOT_ThisTask hosted_boot_exec.ThisTask
++#define HOSTED_EXEC_BOOT_IDNestCnt hosted_boot_exec.IDNestCnt
++#define HOSTED_EXEC_BOOT_TDNestCnt hosted_boot_exec.TDNestCnt
++#define HOSTED_EXEC_BOOT_Quantum hosted_boot_exec.Quantum
++#define HOSTED_EXEC_BOOT_Elapsed hosted_boot_exec.Elapsed
++#define HOSTED_EXEC_BOOT_SysFlags SysBase->SysFlags
++#define HOSTED_EXEC_BOOT(field) HOSTED_EXEC_BOOT_ ## field
++#else
++#define HOSTED_EXEC_BOOT(field) SysBase->field
++#endif
++
++/* In the UP build CPU 0 uses the legacy fields. Secondaries have private slots while
+  * migration is disabled. A migratable path must use single GS accesses. */
+ #define HOSTED_EXEC_FIELD(field) (*({ \
+     struct HostedExecState *state = __atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE) ? \
+         core_SecondaryExecState() : NULL; \
+-    state ? &state->field : &SysBase->field; \
++    state ? &state->field : &HOSTED_EXEC_BOOT(field); \
+ }))
+ #else
+ #define HOSTED_EXEC_FIELD(field) (SysBase->field)
+@@ -119,6 +132,49 @@ struct HostedExecState *core_SecondaryExecState(void);
+ #define FLAG_SCHEDDISPATCH_ISSET        (SysBase->AttnResched & ARF_AttnDispatch)
+ 
+ #define GET_THIS_TASK                   (HOSTED_EXEC_FIELD(ThisTask))
++#if defined(__AROSEXEC_SMP__)
++#include <aros/types/spinlock_s.h>
++
++struct Hook;
++#define TS_UNSPIN 0x10
++#define EXEC_REMTASK_NEEDSSWITCH
++void Exec_HostedRescheduleTask(struct Task *, ULONG, struct ExecBase *);
++#define krnSysCallReschedTask(task, state) Exec_HostedRescheduleTask((task), (state), SysBase)
++
++extern void Kernel_49_KrnSpinInit(spinlock_t *, void *);
++extern spinlock_t *Kernel_52_KrnSpinLock(spinlock_t *, struct Hook *, ULONG, void *);
++extern void Kernel_53_KrnSpinUnLock(spinlock_t *, void *);
++
++#define EXEC_SPINLOCK_INIT(lock) Kernel_49_KrnSpinInit((lock), NULL)
++#define EXEC_SPINLOCK_LOCK(lock, hook, mode) Kernel_52_KrnSpinLock((lock), (hook), (mode), NULL)
++#define EXEC_SPINLOCK_UNLOCK(lock) Kernel_53_KrnSpinUnLock((lock), NULL)
++#define EXEC_MEMORY_BARRIER() asm volatile("" ::: "memory")
++
++/* Private SysFlags bits for the shared scheduler. */
++#define HOSTED_SCHED_PARK (1U << 12)
++#define HOSTED_SCHED_EVICT (1U << 11)
++#define FLAG_SCHEDPARK_SET AROS_ATOMIC_OR(HOSTED_EXEC_FIELD(SysFlags), HOSTED_SCHED_PARK)
++#define FLAG_SCHEDPARK_CLEAR AROS_ATOMIC_AND(HOSTED_EXEC_FIELD(SysFlags), ~HOSTED_SCHED_PARK)
++#define FLAG_SCHEDPARK_ISSET (HOSTED_EXEC_FIELD(SysFlags) & HOSTED_SCHED_PARK)
++#define FLAG_SCHEDEVICT_SET AROS_ATOMIC_OR(HOSTED_EXEC_FIELD(SysFlags), HOSTED_SCHED_EVICT)
++#define FLAG_SCHEDEVICT_CLEAR AROS_ATOMIC_AND(HOSTED_EXEC_FIELD(SysFlags), ~HOSTED_SCHED_EVICT)
++#define FLAG_SCHEDEVICT_ISSET (HOSTED_EXEC_FIELD(SysFlags) & HOSTED_SCHED_EVICT)
++
++#define SET_THIS_TASK_LOCKED(task) do { \
++    struct Task *nextTask = (task); \
++    HOSTED_EXEC_FIELD(ThisTask) = nextTask; \
++    if (nextTask) \
++        AddHead(&PrivExecBase(SysBase)->TaskRunning, &nextTask->tc_Node); \
++} while (0)
++
++#define SET_THIS_TASK(task) do { \
++    EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock, NULL, SPINLOCK_MODE_WRITE); \
++    SET_THIS_TASK_LOCKED(task); \
++    EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock); \
++} while (0)
++#else
+ #define SET_THIS_TASK(x)                (HOSTED_EXEC_FIELD(ThisTask)=(x))
+ 
++#endif
++
+ #endif /* __EXEC_PLATFORM_H */
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index f31d3747a0a4b5c3e96c53a933976c70028fcf9d..86f03f2be6796f3393bd224e758876e9c4d114ca 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -234,6 +234,9 @@ ULONG core_HostedAffinityCapacity(void)
+ }
+ unsigned int hosted_cpu_local;
+ unsigned int hosted_exec_slots;
++#if defined(__AROSEXEC_SMP__)
++struct HostedExecState hosted_boot_exec;
++#endif
+ 
+ struct HostedExecState *core_SecondaryExecState(void)
+ {
+@@ -629,10 +632,11 @@ static void hosted_run_bootstrap(void *arg)
+         return;
+ 
+     task->tc_State = TS_RUN;
+-    SET_THIS_TASK(task);
++    /* The diagnostic task is never published to an Exec list. */
++    HOSTED_EXEC_FIELD(ThisTask) = task;
+     struct AROSCPUContext *ctx = et->et_RegFrame;
+     krn_HostedEnterBootstrap(ctx->regs.rsp, ctx->regs.rip, ctx->regs.rdi);
+-    SET_THIS_TASK(NULL);
++    HOSTED_EXEC_FIELD(ThisTask) = NULL;
+     task->tc_State = TS_READY;
+     check->observed = check->observed && FindTask(NULL) == NULL &&
+         IDNESTCOUNT_GET == -1 && TDNESTCOUNT_GET == -1;
+@@ -974,6 +978,11 @@ int core_Start(void *libc)
+         AROS_HOST_BARRIER
+         if (h2 != 0)
+         {
++#if defined(__AROSEXEC_SMP__)
++            hosted_ipi->close();
++            nbug("[SMP] secondary execution is disabled in this build checkpoint\n");
++            return FALSE;
++#endif
+             if (h2 > 0 && HostIFace->Version >= HOSTINTERFACE_LOCAL_VERSION &&
+                 hosted_ipi->supervisor && hosted_ipi->on_exit)
+             {
+diff --git a/arch/all-unix/kernel/kernel_intr.c b/arch/all-unix/kernel/kernel_intr.c
+index 488e0b2d0898570d3cdb040f57b23a5f23af9908..098a5505719e5228c225a646589a8433bf33bfe2 100644
+--- a/arch/all-unix/kernel/kernel_intr.c
++++ b/arch/all-unix/kernel/kernel_intr.c
+@@ -90,7 +90,11 @@ void core_SysCall(int sig, regs_t *regs)
+     {
+     /* A running task needs to be put into TaskReady list first. It's SC_SCHEDULE. */
+     case TS_RUN:
++#if defined(__AROSEXEC_SMP__)
++        if (!FLAG_SCHEDPARK_ISSET && !core_Schedule())
++#else
+         if (!core_Schedule())
++#endif
+             break;
+ 
+     /* If the task is already in some list with appropriate state, it's SC_SWITCH */
+@@ -98,8 +102,16 @@ void core_SysCall(int sig, regs_t *regs)
+     case TS_READY:
+     case TS_WAIT:
+         cpu_Switch(regs);
++#if defined(__AROSEXEC_SMP__)
++        cpu_Dispatch(regs);
++        break;
+ 
+-    /* If the task is removed, it's simply SC_DISPATCH */
++    case TS_TOMBSTONED:
++        /* Only CPU 0 is online; the reaper cannot run before dispatch. */
++        HOSTED_EXEC_FIELD(ThisTask) = NULL;
++        __atomic_store_n(&task->tc_State, TS_INVALID, __ATOMIC_RELEASE);
++        /* Fall through */
++#endif
+     case TS_INVALID:
+         cpu_Dispatch(regs);
+         break;
+diff --git a/configure b/configure
+index edbc3663892914ee51eae2d4175b5fa70b997108..236c541ed1c9e859c19ca874ab831ac9330aff90 100755
+--- a/configure
++++ b/configure
+@@ -10877,6 +10877,12 @@ case "$target_os" in
+                 ;;
+         esac
+         case "$aros_target_variant" in
++            smp)
++                if test "$aros_target_cpu" != "x86_64"; then
++                    as_fn_error $? "The Linux hosted SMP variant requires x86_64" "$LINENO" 5
++                fi
++                ENABLE_EXECSMP="#define __AROSEXEC_SMP__"
++            ;;
+             android)
+ 
+                                 if test "$android_ndk_arch" = ""; then
+diff --git a/configure.in b/configure.in
+index baf771080250d70df9156b3ad374ba40b586e5c2..9a2cc123d0fe87c6f3a18f58f21018067b002f35 100644
+--- a/configure.in
++++ b/configure.in
+@@ -1590,6 +1590,12 @@ case "$target_os" in
+                 ;;
+         esac
+         case "$aros_target_variant" in
++            smp)
++                if test "$aros_target_cpu" != "x86_64"; then
++                    AC_MSG_ERROR([The Linux hosted SMP variant requires x86_64])
++                fi
++                ENABLE_EXECSMP="#define __AROSEXEC_SMP__"
++            ;;
+             android)
+ 
+                 dnl Not all Linux CPUs are supported by Android
+diff --git a/rom/exec/exec_util.c b/rom/exec/exec_util.c
+index 71e6f0bb4bd574d0f5735f2166c0195a69771caf..d156fd607d84b1127b697e2ea761e3b5ae828278 100644
+--- a/rom/exec/exec_util.c
++++ b/rom/exec/exec_util.c
+@@ -19,6 +19,18 @@
+ #include "exec_intern.h"
+ #include "exec_util.h"
+ 
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++#include "exec_x86_resched.inc"
++
++void Exec_HostedRescheduleTask(struct Task *task, ULONG state, struct ExecBase *SysBase)
++{
++    Disable();
++    Exec_X86RescheduleTask(task, state, SysBase);
++    Enable();
++}
++#endif
++
++
+ /****************************************************************************
+ 
+     NAME */
+diff --git a/rom/exec/exec_x86_resched.inc b/rom/exec/exec_x86_resched.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..9481f47f4c5595663b2f7cf8a0e2715fbd912e7b
+--- /dev/null
++++ b/rom/exec/exec_x86_resched.inc
+@@ -0,0 +1,249 @@
++/*
++    Copyright (C) 2017-2026, The AROS Development Team. All rights reserved.
++*/
++
++#if defined(__AROSEXEC_SMP__)
++/* Runlist spinlock guarding a task in this state; NULL if it has no runlist. */
++static spinlock_t *X86_TaskListSpinLock(ULONG state, struct ExecBase *SysBase)
++{
++    switch (state)
++    {
++        case TS_RUN:
++            return &PrivExecBase(SysBase)->TaskRunningSpinLock;
++        case TS_READY:
++            return &PrivExecBase(SysBase)->TaskReadySpinLock;
++        case TS_WAIT:
++            return &PrivExecBase(SysBase)->TaskWaitSpinLock;
++        case TS_SPIN:
++            return &PrivExecBase(SysBase)->TaskSpinningLock;
++        default:
++            return NULL;
++    }
++}
++
++#endif
++
++#if defined(__AROSEXEC_SMP__)
++/* Position of a run list lock in the order they are taken in; -1 for none */
++static int X86_TaskListOrder(ULONG state)
++{
++    switch (state)
++    {
++        case TS_RUN:
++            return 0;
++        case TS_READY:
++            return 1;
++        case TS_WAIT:
++            return 2;
++        case TS_SPIN:
++            return 3;
++        default:
++            return -1;
++    }
++}
++#endif
++
++/*
++ * Put changeTask on the list for newState. On SMP tc_State is written under
++ * that list's spinlock, in the same step as the Enqueue(), so another CPU
++ * never sees the new state before the task is on the list. dolock is FALSE
++ * when the caller holds that lock.
++ */
++static void X86_SetTaskState(struct Task *changeTask, ULONG newState, BOOL dolock,
++                             struct ExecBase *SysBase)
++{
++#if defined(__AROSEXEC_SMP__)
++    spinlock_t *task_listlock = X86_TaskListSpinLock(newState, SysBase);
++#endif
++    struct List *task_list = NULL;
++    D(bug("[Exec:X86] %s(0x%p,%08x)\n", __func__, changeTask, newState));
++
++    switch (newState)
++    {
++        case TS_RUN:
++#if defined(__AROSEXEC_SMP__)
++            task_list = &PrivExecBase(SysBase)->TaskRunning;
++#endif
++            break;
++        case TS_READY:
++            task_list = &SysBase->TaskReady;
++            break;
++        case TS_WAIT:
++            task_list = &SysBase->TaskWait;
++            break;
++#if defined(__AROSEXEC_SMP__)
++        case TS_SPIN:
++            task_list = &PrivExecBase(SysBase)->TaskSpinning;
++            break;
++#endif
++        default:
++            break;
++    }
++    if (task_list)
++    {
++#if defined(__AROSEXEC_SMP__)
++        if (dolock && task_listlock) EXEC_SPINLOCK_LOCK(task_listlock, NULL, SPINLOCK_MODE_WRITE);
++#endif
++        changeTask->tc_State = newState;
++        Enqueue(task_list, &changeTask->tc_Node);
++#if defined(__AROSEXEC_SMP__)
++        if (dolock && task_listlock) EXEC_SPINLOCK_UNLOCK(task_listlock);
++#endif
++    }
++    else
++    {
++        changeTask->tc_State = newState;
++    }
++}
++
++/*
++ * krnSysCallReschedTask(): move reschTask to the list for reschState.
++ *
++ * The caller keeps interrupts off, which is where the run
++ * lists are changed. On SMP the rule is that a task's state and the list it
++ * is on change together, under the lock of the list it is on. The state
++ * says which lock that is, and it can change until the lock is held; so the
++ * lock is taken and the state read again, and if it is not what it was the
++ * lock is dropped and the whole test made again. Another CPU may have woken
++ * the task in the meantime, and then there is nothing left to do.
++ *
++ * Both lists' locks are held across the move, taken in the order
++ * TaskRunning, TaskReady, TaskWait, TaskSpinning, so the task is never on
++ * no list with a state that names one.
++ */
++static void Exec_X86RescheduleTask(struct Task *reschTask, ULONG reschState,
++                                   struct ExecBase *SysBase)
++{
++#if defined(__AROSEXEC_SMP__)
++    ULONG oldState;
++    spinlock_t *fromLock = NULL, *toLock, *first, *second;
++    BOOL unspin = FALSE;
++#endif
++
++    D(bug("[Exec:X86] %s(0x%p,%08x)\n", __func__, reschTask, reschState));
++
++#if defined(__AROSEXEC_SMP__)
++    if (reschState == TS_UNSPIN)
++    {
++        reschState = TS_READY;
++        unspin = TRUE;
++    }
++
++    if ((reschState != TS_READY) && (reschState != TS_SPIN) && (reschState != TS_REMOVED))
++    {
++        bug("[Exec:X86] %s: unexpected state %u for task 0x%p, ignored\n",
++            __func__, (unsigned)reschState, reschTask);
++        return;
++    }
++
++    for (;;)
++    {
++        oldState = reschTask->tc_State;
++
++        if (reschState == TS_READY)
++        {
++            /* Only a waiting, spinning or new task is made ready. */
++            switch (oldState)
++            {
++                case TS_WAIT:
++                case TS_INVALID:
++                case TS_ADDED:
++                    break;
++                case TS_SPIN:
++                    if (unspin)
++                        break;
++                    /* Fall through */
++                default:
++                    return;
++            }
++        }
++        else if (reschState == TS_SPIN)
++        {
++            /* Only a running task goes to the spinning list */
++            if (oldState != TS_RUN)
++                return;
++        }
++        else if ((oldState == TS_REMOVED) || (oldState == TS_TOMBSTONED))
++        {
++            /* Already on its way out, and on no list */
++            return;
++        }
++
++        fromLock = X86_TaskListSpinLock(oldState, SysBase);
++        toLock = (reschState == TS_REMOVED) ? NULL : X86_TaskListSpinLock(reschState, SysBase);
++
++        /* Both locks, in their order */
++        first = fromLock;
++        second = toLock;
++        if (fromLock && toLock && (X86_TaskListOrder(reschState) < X86_TaskListOrder(oldState)))
++        {
++            first = toLock;
++            second = fromLock;
++        }
++        if (first == second)
++            second = NULL;
++
++        if (first)
++            EXEC_SPINLOCK_LOCK(first, NULL, SPINLOCK_MODE_WRITE);
++        if (second)
++            EXEC_SPINLOCK_LOCK(second, NULL, SPINLOCK_MODE_WRITE);
++
++        /*
++         * A task on no list (a new one) is known to its creator alone.
++         * Otherwise it is on the list its state names, and stays there
++         * while that list's lock is held.
++         */
++        if (!fromLock || (reschTask->tc_State == oldState))
++            break;
++
++        if (second)
++            EXEC_SPINLOCK_UNLOCK(second);
++        if (first)
++            EXEC_SPINLOCK_UNLOCK(first);
++    }
++
++    if ((reschState == TS_REMOVED) && (oldState == TS_RUN) &&
++        (reschTask != GET_THIS_TASK) && GetIntETask(reschTask))
++    {
++        /*
++         * It is running on another CPU, and only that CPU can take it off
++         * itself. It stays on TaskRunning, marked: the CPU drops it the
++         * next time it is about to return to it (core_EvictTask(),
++         * rom/kernel/kernel_intr.c), and then makes it TS_INVALID.
++         * RemTask() asks that CPU to reschedule and waits for that.
++         */
++        GetIntETask(reschTask)->iet_Evict = TRUE;
++        __atomic_store_n(&reschTask->tc_State, TS_REMOVED, __ATOMIC_RELEASE);
++
++        if (second)
++            EXEC_SPINLOCK_UNLOCK(second);
++        if (first)
++            EXEC_SPINLOCK_UNLOCK(first);
++        return;
++    }
++
++    if (fromLock)
++        Remove(&reschTask->tc_Node);
++
++    if (reschState == TS_REMOVED)
++    {
++        reschTask->tc_State = TS_TOMBSTONED;
++    }
++    else
++    {
++        /* The destination list's lock is held already */
++        X86_SetTaskState(reschTask, reschState, FALSE, SysBase);
++    }
++
++    if (second)
++        EXEC_SPINLOCK_UNLOCK(second);
++    if (first)
++        EXEC_SPINLOCK_UNLOCK(first);
++#else
++    if ((reschTask->tc_State != TS_INVALID) && (reschTask->tc_State != TS_RUN))
++        Remove(&reschTask->tc_Node);
++    X86_SetTaskState(reschTask, reschState, (BOOL)(reschTask->tc_State != reschState), SysBase);
++#endif
++
++    return;
++}
+diff --git a/rom/exec/remtask.c b/rom/exec/remtask.c
+index d543a3017a4b100e6a52a1b08e571840c3784ab4..679b7cbbab2ad20c3c506a1ced2eb19659116aa3 100644
+--- a/rom/exec/remtask.c
++++ b/rom/exec/remtask.c
+@@ -82,10 +82,15 @@
+         if (suicide == task)
+         {
+             DREMTASK("Removing itself");
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++            /* Unlink while the task still names its current run list. */
++            krnSysCallReschedTask(task, TS_REMOVED);
++#else
+             task->tc_State = TS_REMOVED;
+ #if defined(EXEC_REMTASK_NEEDSSWITCH)
+             // make the scheduler detach us...
+             krnSysCallSwitch();
++#endif
+ #endif
+         }
+         else
+diff --git a/rom/kernel/kernel_scheduler.c b/rom/kernel/kernel_scheduler.c
+index 51b78854551fe67f7a5595b6c2f074ba5d6acc75..4ce6608ce0f1c7bc257e0d6f60010f1611e64483 100644
+--- a/rom/kernel/kernel_scheduler.c
++++ b/rom/kernel/kernel_scheduler.c
+@@ -11,10 +11,17 @@
+ #include <kernel_base.h>
+ #include <kernel_debug.h>
+ #include <kernel_scheduler.h>
+-
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++#define __AROS_KERNEL__
++#include <aros/atomic.h>
++#include "exec_intern.h"
++#include "etask.h"
++#else
+ #define AROS_NO_ATOMIC_OPERATIONS
++#endif
+ #include "exec_platform.h"
+ 
++#undef D
+ #define D(x)
+ 
+ #ifdef AROS_LINUX_HOSTED_IPI
+@@ -218,23 +225,31 @@ static void hosted_stack_alert(struct Task *task, struct ExecBase *base)
+ 
+ BOOL core_Schedule(void)
+ {
+-    if (__atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE))
+-        return hosted_x86_schedule();
+-    return hosted_up_schedule();
++#if !defined(__AROSEXEC_SMP__)
++    if (!__atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE))
++        return hosted_up_schedule();
++#endif
++    return hosted_x86_schedule();
+ }
+ 
+ void core_Switch(void)
+ {
+-    if (__atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE))
+-        hosted_x86_switch();
+-    else
++#if !defined(__AROSEXEC_SMP__)
++    if (!__atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE))
++    {
+         hosted_up_switch();
++        return;
++    }
++#endif
++    hosted_x86_switch();
+ }
+ 
+ struct Task *core_Dispatch(void)
+ {
++#if !defined(__AROSEXEC_SMP__)
+     if (!__atomic_load_n(&hosted_exec_slots, __ATOMIC_ACQUIRE))
+         return hosted_up_dispatch();
++#endif
+ 
+     static BOOL reported, idle_reported;
+     struct Task *task = hosted_x86_dispatch();

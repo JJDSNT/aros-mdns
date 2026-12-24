@@ -1,0 +1,107 @@
+From 247c2ca0c6425e263024291dbd2e1614ec4e20d0 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 20 Dec 2026 21:20:20 -0300
+Subject: Reschedule only the CPUs an affinity change concerns
+
+SetTaskAffinity() asked every CPU of the new mask to reschedule for every
+accepted change on the hosted variant, the caller's CPU included, so a
+caller whose CPU was in the mask rescheduled itself on each call. Ask
+only when there is something to decide: the CPUs of the new mask when the
+task is ready (one of them may now run it) or must leave its CPU, and in
+the latter case also the source CPU, which has to switch it out. A
+waiting task needs no request; Signal() wakes it under its new mask.
+This replaces the hosted-only branch with one path for every SMP port;
+on native SMP it only adds the source CPU's request.
+
+The mask is rewritten in place and lock-free readers may see it partly
+written. Add a full fence between the rewrite and the read of the task
+state, so that a CPU that switches the task out after that read also
+sees the whole mask when it looks for work.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017akNWuDLMHkkmU2UbZQGWw
+---
+ rom/task/SetTaskAffinity.c | 48 ++++++++++++++++++++++++--------------
+ 1 file changed, 30 insertions(+), 18 deletions(-)
+
+diff --git a/rom/task/SetTaskAffinity.c b/rom/task/SetTaskAffinity.c
+index 29df8e7e7ba87d0d9656d35f0109bb9c52b8c95b..6bd979aae26fed37ab143360eaf52797984fef4a 100644
+--- a/rom/task/SetTaskAffinity.c
++++ b/rom/task/SetTaskAffinity.c
+@@ -69,10 +69,8 @@
+     struct IntETask *iet;
+     APTR cur, fresh = NULL;
+     BOOL any = ((IPTR)affinity == TASKAFFINITY_ANY);
+-    BOOL kickSource = FALSE;
+-#if defined(AROS_LINUX_HOSTED_IPI)
+-    cpuid_t sourceCPU = 0;
+-#endif
++    BOOL kickSource = FALSE, kickReady = FALSE;
++    IPTR sourceCPU = 0;
+     int i, count;
+ 
+     if (!task)
+@@ -130,13 +128,25 @@
+     else
+         iet->iet_CpuAffinity = cur = (APTR)TASKAFFINITY_ANY;
+ 
+-    if ((IPTR)cur != TASKAFFINITY_ANY && task->tc_State == TS_RUN &&
+-        !KrnCPUInMask(iet->iet_CpuNumber, cur))
++    /*
++     * The mask was rewritten in place above and lock-free readers may have
++     * seen it partly written. Publish it before reading the task's state:
++     * a CPU that switches the task out after this read also sees the whole
++     * new mask when it looks for work, and one that did so before it is
++     * covered by the request below.
++     */
++    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+     {
+-        kickSource = TRUE;
+-#if defined(AROS_LINUX_HOSTED_IPI)
+-        sourceCPU = iet->iet_CpuNumber;
+-#endif
++        ULONG state = __atomic_load_n(&task->tc_State, __ATOMIC_ACQUIRE);
++
++        if ((IPTR)cur != TASKAFFINITY_ANY && state == TS_RUN &&
++            !KrnCPUInMask(iet->iet_CpuNumber, cur))
++        {
++            kickSource = TRUE;
++            sourceCPU = iet->iet_CpuNumber;
++        }
++        /* A ready task may have no CPU looking for it under the new mask. */
++        kickReady = (state == TS_READY);
+     }
+ 
+     EXEC_SPINLOCK_UNLOCK(&iet->iet_TaskLock);
+@@ -146,10 +156,16 @@
+     if (fresh)
+         KrnFreeCPUMask(fresh);
+ 
+-#if defined(AROS_LINUX_HOSTED_IPI)
+-    /* A ready task may have no CPU to run it until this new mask is
+-     * announced. Kick eligible CPUs for every accepted affinity change. */
+-    KrnScheduleCPU(cur);
++    /*
++     * Ask only the CPUs that have something to decide: those the new mask
++     * allows, when the task is waiting for one of them (ready) or must
++     * leave its CPU (running outside the mask), and that source CPU, which
++     * has to switch it out. A waiting task needs nothing: Signal() wakes it
++     * under its new mask. KrnScheduleCPU() is an interrupt-style request,
++     * so a Forbid() or Disable() of the caller is honoured on its own CPU.
++     */
++    if (kickReady || kickSource)
++        KrnScheduleCPU(cur);
+     if (kickSource)
+     {
+         void *sourceMask = KrnAllocCPUMask();
+@@ -160,10 +176,6 @@
+             KrnFreeCPUMask(sourceMask);
+         }
+     }
+-#else
+-    if (kickSource)
+-        KrnScheduleCPU(cur);
+-#endif
+ 
+     return TRUE;
+ #else

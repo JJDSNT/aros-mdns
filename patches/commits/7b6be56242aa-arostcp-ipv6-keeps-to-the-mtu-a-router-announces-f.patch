@@ -1,0 +1,566 @@
+From 7b6be56242aa5e30371064e9071c76023e91fd4e Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 20:25:22 -0300
+Subject: AROSTCP: IPv6 keeps to the MTU a router announces for the link
+
+The MTU option of a Router Advertisement was stored and never used: the
+function that would have applied it, nd6_setmtu(), had no caller, and would
+have lowered the interface's MTU, IPv4's as well, without ever raising it.
+On a link whose routers announce less than the device takes (a tunnel behind
+the router, some VPNs) packets were lost until path MTU discovery found out,
+or for good where it does not work.
+
+nd6_linkmtu() gives IPv6's MTU of a link, what was announced or the
+interface's, as FreeBSD's IN6_LINKMTU(). It is asked for where IPv6 sends and
+forwards, for the path MTU a socket reads, and for TCP's segment size, by a
+new operation of the protocol families (inf_linkmtu), which IPv4 leaves out.
+A larger MTU announced later counts again.
+
+cunit-net-linkmtu6 tests the path MTU, whole packets and TCP's segments.
+---
+ .../test/net/socket/cunit-net-linkmtu6.c      | 299 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../AROSTCP/bsdsocket/netinet/inetfamily.h    |   9 +
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     |   6 +-
+ .../AROSTCP/bsdsocket/netinet/tcp_subr.c      |   2 +-
+ .../AROSTCP/bsdsocket/netinet6/in6_family.c   |   6 +-
+ .../AROSTCP/bsdsocket/netinet6/ip6_input.c    |   4 +-
+ .../AROSTCP/bsdsocket/netinet6/ip6_output.c   |   8 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   |  18 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.h   |   5 +-
+ 10 files changed, 335 insertions(+), 23 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-linkmtu6.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-linkmtu6.c b/developer/debug/test/net/socket/cunit-net-linkmtu6.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4676434fa6328e3ae6e64692ff9f39ccb3d998c
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-linkmtu6.c
+@@ -0,0 +1,299 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for the MTU a router announces for a link (RFC 4861 section
++    6.3.4): IPv6 sends nothing larger there, and TCP over IPv6 asks for no
++    more; the interface's own MTU, which is IPv4's too, stays as it was, and
++    a larger one announced later counts again.
++
++    The test sends the Router Advertisements itself, router lifetime 0, to
++    the interface's own link-local address, and at the end one with the
++    interface's MTU.
++    Usage:  cunit-net-linkmtu6 [IFNAME]  (default eth0). Without an interface
++    with a link-local address the tests are skipped.
++*/
++
++#define __CONFIG_ROADSHOW__     /* inet_pton() */
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <net/if.h>
++#include <netinet/in_var.h>
++#include <netinet/icmp6.h>
++
++struct Library *SocketBase = NULL;
++
++static const char *ifname = "eth0";
++static unsigned ifindex;
++static int mtu;                 /* the interface's */
++static struct in6_addr linklocal;
++static int ready;
++
++#define LINKMTU 1400
++
++#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++
++static void sa6(struct sockaddr_in6 *a, const struct in6_addr *addr, unsigned short port, unsigned scope)
++{
++    bzero(a, sizeof(*a));
++    a->sin6_len = sizeof(*a);
++    a->sin6_family = AF_INET6;
++    if (addr)
++        a->sin6_addr = *addr;
++    a->sin6_port = port;
++    a->sin6_scope_id = scope;
++}
++
++static int get_mtu(void)
++{
++    struct ifreq ifr;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), r;
++
++    bzero(&ifr, sizeof(ifr));
++    strncpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name) - 1);
++    r = IoctlSocket(s, SIOCGIFMTU, (char *)&ifr) == 0 ? ifr.ifr_mtu : -1;
++    CloseSocket(s);
++    return r;
++}
++
++/* A Router Advertisement with an MTU option. */
++static int announce(u_int32_t value)
++{
++    struct { struct nd_router_advert ra; struct nd_opt_mtu o; } pkt;
++    struct sockaddr_in6 a;
++    int s = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6), hops = 255, n = -1;
++
++    bzero(&pkt, sizeof(pkt));
++    pkt.ra.nd_ra_type = ND_ROUTER_ADVERT;
++    pkt.o.nd_opt_mtu_type = ND_OPT_MTU;
++    pkt.o.nd_opt_mtu_len = 1;
++    pkt.o.nd_opt_mtu_mtu = htonl(value);
++    sa6(&a, &linklocal, 0, ifindex);
++    if (s >= 0 && bind(s, (struct sockaddr *)&a, sizeof(a)) == 0 &&
++            setsockopt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &hops, sizeof(hops)) == 0)
++        n = sendto(s, (char *)&pkt, sizeof(pkt), 0, (struct sockaddr *)&a, sizeof(a));
++    if (s >= 0)
++        CloseSocket(s);
++    Delay(25);
++    return n == (int)sizeof(pkt) ? 0 : -1;
++}
++
++/* A UDP socket connected to a neighbour that is not there. */
++static int to_link(void)
++{
++    struct sockaddr_in6 a;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0);
++
++    sa6(&a, NULL, htons(9), ifindex);
++    inet_pton(AF_INET6, "fe80::4d54:99", &a.sin6_addr);
++    if (s >= 0 && connect(s, (struct sockaddr *)&a, sizeof(a)) != 0) {
++        CloseSocket(s);
++        s = -1;
++    }
++    return s;
++}
++
++static int path_mtu(void)
++{
++    struct ip6_mtuinfo mi;
++    socklen_t len = sizeof(mi);
++    int s = to_link(), r = -1;
++
++    if (s < 0)
++        return -1;
++    bzero(&mi, sizeof(mi));
++    if (getsockopt(s, IPPROTO_IPV6, IPV6_PATHMTU, &mi, &len) == 0)
++        r = mi.ip6m_mtu;
++    CloseSocket(s);
++    return r;
++}
++
++/* The errno of sending a packet of this size, whole; 0 when it is sent. */
++static int send_whole(int size)
++{
++    static char data[2048];
++    int s = to_link(), on = 1, r = -1;
++
++    if (s < 0)
++        return -1;
++    if (setsockopt(s, IPPROTO_IPV6, IPV6_DONTFRAG, &on, sizeof(on)) == 0)
++        r = send(s, data, size - 48, 0) == size - 48 ? 0 : Errno();
++    CloseSocket(s);
++    return r;
++}
++
++/* Connect to [addr]:port%scope from a listener on [::]; *client_mss and
++ * *server_mss get both ends' TCP_MAXSEG. */
++static int pair_mss(const struct in6_addr *addr, unsigned scope, int *client_mss, int *server_mss)
++{
++    struct sockaddr_in6 a;
++    socklen_t len = sizeof(a);
++    int l = socket(AF_INET6, SOCK_STREAM, 0), c = -1, s = -1, r = -1;
++
++    if (l < 0)
++        return -1;
++    sa6(&a, NULL, 0, 0);
++    if (bind(l, (struct sockaddr *)&a, sizeof(a)) == 0 && listen(l, 1) == 0 &&
++            getsockname(l, (struct sockaddr *)&a, &len) == 0) {
++        unsigned short port = a.sin6_port;
++        c = socket(AF_INET6, SOCK_STREAM, 0);
++        sa6(&a, addr, port, scope);
++        if (c >= 0 && connect(c, (struct sockaddr *)&a, sizeof(a)) == 0 && sock_wait(l, 0, 2) > 0 &&
++                (s = accept(l, NULL, NULL)) >= 0) {
++            socklen_t ol = sizeof(int);
++            r = getsockopt(c, IPPROTO_TCP, TCP_MAXSEG, client_mss, &ol);
++            ol = sizeof(int);
++            if (r == 0)
++                r = getsockopt(s, IPPROTO_TCP, TCP_MAXSEG, server_mss, &ol);
++        }
++    }
++    if (s >= 0)
++        CloseSocket(s);
++    if (c >= 0)
++        CloseSocket(c);
++    CloseSocket(l);
++    return r;
++}
++
++int init_suite(void) { return SocketBase != NULL ? 0 : -1; }
++int clean_suite(void) { return 0; }
++
++/* The path MTU over the link is the one announced, and follows it back up;
++ * the interface's does not change. */
++void testLINKMTU6_ANNOUNCED(void)
++{
++    int down, up;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL(path_mtu(), mtu);
++    CU_ASSERT_EQUAL(announce(LINKMTU), 0);
++    down = path_mtu();
++    CU_ASSERT_EQUAL(get_mtu(), mtu);
++    CU_ASSERT_EQUAL(announce(mtu), 0);
++    up = path_mtu();
++    printf("\n    %s, MTU %d: path MTU %d with %d announced, then %d\n", ifname, mtu, down, LINKMTU, up);
++    CU_ASSERT_EQUAL(down, LINKMTU);
++    CU_ASSERT_EQUAL(up, mtu);
++}
++
++/* A packet that may not be fragmented is sent up to that size. */
++void testLINKMTU6_SENT(void)
++{
++    NEED_IF();
++    CU_ASSERT_EQUAL(send_whole(LINKMTU + 1), 0);
++    CU_ASSERT_EQUAL(announce(LINKMTU), 0);
++    CU_ASSERT_EQUAL(send_whole(LINKMTU), 0);
++    CU_ASSERT_EQUAL(send_whole(LINKMTU + 1), EMSGSIZE);
++    CU_ASSERT_EQUAL(announce(mtu), 0);
++}
++
++/* TCP's segments fit, at both ends (60 bytes of headers). */
++void testLINKMTU6_TCP(void)
++{
++    int cm = 0, sm = 0;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL(announce(LINKMTU), 0);
++    CU_ASSERT_EQUAL(pair_mss(&linklocal, ifindex, &cm, &sm), 0);
++    printf("\n    MSS %d and %d with %d announced", cm, sm, LINKMTU);
++    CU_ASSERT(cm > 1000 && cm <= LINKMTU - 60);
++    CU_ASSERT(sm > 1000 && sm <= LINKMTU - 60);
++    CU_ASSERT_EQUAL(announce(mtu), 0);
++    CU_ASSERT_EQUAL(pair_mss(&linklocal, ifindex, &cm, &sm), 0);
++    printf(", %d and %d with %d\n", cm, sm, mtu);
++    CU_ASSERT(cm > LINKMTU - 60 && sm > LINKMTU - 60);
++}
++
++/* Less than IPv6 asks of a link, or more than the interface takes: ignored. */
++void testLINKMTU6_REFUSED(void)
++{
++    NEED_IF();
++    CU_ASSERT_EQUAL(announce(1279), 0);
++    CU_ASSERT_EQUAL(path_mtu(), mtu);
++    CU_ASSERT_EQUAL(announce(mtu + 1), 0);
++    CU_ASSERT_EQUAL(path_mtu(), mtu);
++}
++
++static int setup(void)
++{
++    struct in6_ifreq req[16];
++    struct in6_ifconf ifc;
++    struct ifreq ifr;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), i, t, found = 0;
++
++    if (s < 0)
++        return 0;
++    bzero(&ifr, sizeof(ifr));
++    strncpy(ifr.ifr_name, ifname, sizeof(ifr.ifr_name) - 1);
++    if (IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0)
++        ifindex = (unsigned short)ifr.ifr_index;
++    /* its link-local address, once it has been tested */
++    for (t = 0; ifindex != 0 && t < 100 && !found; t++) {
++        bzero(req, sizeof(req));
++        bzero(&ifc, sizeof(ifc));
++        ifc.ifc6_len = sizeof(req);
++        ifc.ifc6_req = req;
++        if (IoctlSocket(s, SIOCGLIFADDR, (char *)&ifc) != 0)
++            break;
++        for (i = 0; i < (int)(ifc.ifc6_len / sizeof(req[0])); i++) {
++            struct in6_ifreq f = req[i];
++
++            if (strcmp(f.ifr_name, ifname) == 0 &&
++                    IN6_IS_ADDR_LINKLOCAL(&req[i].ifr_ifru.ifru_addr.sin6_addr) &&
++                    IoctlSocket(s, SIOCGIFAFLAG_IN6, (char *)&f) == 0 &&
++                    !(f.ifr_ifru.ifru_flags6 & IN6_IFF_TENTATIVE)) {
++                linklocal = req[i].ifr_ifru.ifru_addr.sin6_addr;
++                found = 1;
++            }
++        }
++        if (!found)
++            Delay(10);
++    }
++    CloseSocket(s);
++    mtu = get_mtu();
++    return found && mtu > LINKMTU && mtu <= 2000;
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++
++    if (argc > 1)
++        ifname = argv[1];
++    SocketBase = OpenLibrary("bsdsocket.library", 3);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping LINKMTU6 tests\n");
++        return 0;
++    }
++    if (st_skip_program("cunit-net-linkmtu6", ST_V6)) {
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    ready = setup();
++
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("LINKMTU6_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "the MTU a router announces is the link's for IPv6 alone", testLINKMTU6_ANNOUNCED) ||
++        !CU_add_test(p, "nothing larger is sent whole", testLINKMTU6_SENT) ||
++        !CU_add_test(p, "TCP's segments fit", testLINKMTU6_TCP) ||
++        !CU_add_test(p, "an MTU out of range is ignored", testLINKMTU6_REFUSED))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-LINKMTU6");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index 50163ce8e7e37f5d96bd3e85ee564cae7b7dfe21..ab36693a0360bdbb1537d4af577e03c83d50acac 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -36,6 +36,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-iflist \
+     cunit-net-inet6 \
+     cunit-net-keepalive \
++    cunit-net-linkmtu6 \
+     cunit-net-localhost \
+     cunit-net-mcast6 \
+     cunit-net-mcast6if \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/inetfamily.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/inetfamily.h
+index 31bd735dfc455db6747711d154a700fdbd0def64..ae7fa8cffbf2a235813907a02cc56cbc2b8fc43f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/inetfamily.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/inetfamily.h
+@@ -421,8 +421,17 @@ struct inetfamily {
+      * NULL.
+      */
+     void      (*inf_pcbifgone)(struct inpcb *, const struct ifnet *ifp);
++
++    /*
++     * The MTU of ifp's link for this family, where that can be less than
++     * the interface's (IPv6: a router announces it). NULL: if_mtu.
++     */
++    u_int32_t (*inf_linkmtu)(const struct ifnet *ifp);
+ };
+ 
++#define INF_LINKMTU(inf, ifp) \
++    ((inf)->inf_linkmtu != NULL ? (*(inf)->inf_linkmtu)(ifp) : (ifp)->if_mtu)
++
+ #define INETFAMILY_MAX  4       /* families at one time */
+ 
+ #ifdef KERNEL
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index a6ba1876c1b6ddc0e04790a2705f37ff6e298793..59896602b2fccb19b1e07bef8dc70c20484ae4f1 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -3014,7 +3014,7 @@ int offer;
+     else
+ #endif /* RTV_MTU */
+     {
+-        mss = ifp->if_mtu - min_protoh;
++        mss = INF_LINKMTU(inf, ifp) - min_protoh;
+         if(!local)
+             mss = MIN(mss, mssdflt);
+     }
+@@ -3123,9 +3123,9 @@ struct tcpcb *tp;
+     if(rt != NULL && rt->rt_rmx.rmx_mtu)
+         mss = rt->rt_rmx.rmx_mtu - (inf->inf_hdrlen + sizeof(struct tcphdr));
+     else if(ifp != NULL)
+-        mss = ifp->if_mtu - (inf->inf_hdrlen + sizeof(struct tcphdr));
++        mss = INF_LINKMTU(inf, ifp) - (inf->inf_hdrlen + sizeof(struct tcphdr));
+     else if(rt != NULL)
+-        mss = rt->rt_ifp->if_mtu - (inf->inf_hdrlen + sizeof(struct tcphdr));
++        mss = INF_LINKMTU(inf, rt->rt_ifp) - (inf->inf_hdrlen + sizeof(struct tcphdr));
+     else
+         mss = *inf->inf_mssdflt;
+     if(rt != NULL && (inf->inf_flags & INF_RTREF))
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+index 1e1f7b6ae54856dbd93f0be7fb31e35221ca76d5..eb04eba52b115df672ef6b9042b14e413e811936 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+@@ -1032,7 +1032,7 @@ tcp_setmtu(struct tcpcb *tp, u_int32_t mtu)
+         if(rt == NULL)
+             return 0;
+         mtu = rt->rt_rmx.rmx_mtu ? rt->rt_rmx.rmx_mtu :
+-              rt->rt_ifp ? rt->rt_ifp->if_mtu : 0;
++              rt->rt_ifp ? INF_LINKMTU(inf, rt->rt_ifp) : 0;
+     }
+     mss = (int)mtu - hdrs;
+     if(mss < TCP_MSS_FLOOR) {
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
+index 0b9af404b184142340fc950982f9bef3a241d028..fda78dc5557b7ec26e07d4d42b4de84a0f0d5ed6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
+@@ -35,6 +35,7 @@
+ #include <netinet/in_pcb.h>
+ #include <netinet/in_var.h>
+ #include <netinet6/in6_var.h>
++#include <netinet6/nd6.h>
+ #include <netinet/inetfamily.h>
+ #include <netinet/icmp6.h>
+ 
+@@ -253,9 +254,9 @@ in6_mtu(const void *faddr, const struct ifnet *zone)
+     if(rt != NULL && rt->rt_rmx.rmx_mtu)
+         mtu = rt->rt_rmx.rmx_mtu;
+     else if(zone != NULL)
+-        mtu = zone->if_mtu;
++        mtu = nd6_linkmtu(zone);
+     else if(rt != NULL)
+-        mtu = rt->rt_ifp->if_mtu;
++        mtu = nd6_linkmtu(rt->rt_ifp);
+     else
+         mtu = tcp_v6mssdflt + sizeof(struct ip6_hdr) + sizeof(struct tcphdr);
+     if(rt != NULL)
+@@ -335,6 +336,7 @@ const struct inetfamily in6_family = {
+     .inf_addr_multicast = in6_addr_multicast,
+     .inf_acceptok       = in6_acceptok,
+     .inf_mtu            = in6_mtu,
++    .inf_linkmtu        = nd6_linkmtu,
+     .inf_pcbroute       = in6_pcbroute,
+ 
+     /* PCB layer (netinet6/in6_family_pcb.c) */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
+index 3dde01a796cd5c3f31c0d2119573ded93cec881c..bacb516f493cce2269852b35c67c22891b4e67c0 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
+@@ -403,9 +403,9 @@ ip6_forward(struct mbuf *m, struct ifnet *srcifp)
+     ifp = rt->rt_ifp;
+ 
+     /* Packet too big? Send ICMPv6 Packet Too Big */
+-    if(m->m_pkthdr.len > ifp->if_mtu) {
++    if((u_int32_t)m->m_pkthdr.len > nd6_linkmtu(ifp)) {
+         icmp6_error(m, ICMP6_PACKET_TOO_BIG, 0,
+-                    ifp->if_mtu);
++                    nd6_linkmtu(ifp));
+         RTFREE(rt);
+         ip6stat.ip6s_cantfrag++;
+         return;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+index 7b3dce52ad0bfcfdd8d3f1a96d8f991f982826e1..a94bc6768a06bdcebce78dbfec689eef9d6494d2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+@@ -204,7 +204,7 @@ ip6_pathmtu(const struct inpcb *inp)
+             rtfree(rt);
+         return 0;
+     }
+-    mtu = ifp->if_mtu;
++    mtu = nd6_linkmtu(ifp);
+     if(rt != NULL) {
+         if(rt->rt_rmx.rmx_mtu != 0 && rt->rt_rmx.rmx_mtu < mtu)
+             mtu = rt->rt_rmx.rmx_mtu;
+@@ -235,7 +235,7 @@ ip6_output(void *args, ...)
+     struct sockaddr_in6 *dst;
+     struct rtentry *rt = NULL;
+     int error = 0;
+-    int mtu, flags;
++    int mtu, linkmtu, flags;
+     struct inpcb *inp;
+     spl_t s;
+ 
+@@ -419,7 +419,7 @@ multicast_output:
+         ip6 = mtod(m, struct ip6_hdr *);
+     }
+ 
+-    mtu = ifp->if_mtu;
++    mtu = linkmtu = (int)nd6_linkmtu(ifp);
+     /*
+      * Honour a path MTU discovered via ICMPv6 Packet Too Big (RFC 8201),
+      * recorded on the route by icmp6_update_pmtu().  Never exceed the link MTU.
+@@ -437,7 +437,7 @@ multicast_output:
+      * message for a socket that asked. As KAME and FreeBSD.
+      */
+     if((flags & IPV6_OUT_DONTFRAG) && m->m_pkthdr.len > mtu) {
+-        if(m->m_pkthdr.len > (int)ifp->if_mtu) {
++        if(m->m_pkthdr.len > linkmtu) {
+             ip6stat.ip6s_cantfrag++;
+             if(inp != NULL) {
+                 struct sockaddr_in6 d6;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index c771d0e22b874b5a7ed25defd3db2394d2da1ea0..7a493fc47b949a79c83451a0f1baec9615376aa7 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -18,7 +18,7 @@
+  *   - Neighbor Unreachability Detection (NUD) timer
+  *   - Per-interface ND state (nd6_ifattach, nd6_ifinfo)
+  *   - Routing table hooks (nd6_rtrequest)
+- *   - Interface helpers (nd6_ifptomac, nd6_setmtu, nd6_ioctl)
++ *   - Interface helpers (nd6_ifptomac, nd6_linkmtu, nd6_ioctl)
+  *
+  * NS/NA handling is in nd6_nbr.c; RS/RA/redirect in nd6_rtr.c.
+  */
+@@ -308,7 +308,6 @@ nd6_ifattach(struct ifnet *ifp)
+     ndi->reachable     = ND6_REACHABLE_TIME;
+     ndi->retrans       = ND6_RETRANS_TIMER;
+     ndi->chlim         = 64;
+-    ndi->maxmtu        = ifp->if_mtu;
+     ndi->flags         = ND6_IFF_PERFORMNUD | ND6_IFF_ACCEPT_RTADV |
+                          ND6_IFF_AUTO_LINKLOCAL;
+     /* the neighbours it has already were counted with those of no state */
+@@ -1226,14 +1225,17 @@ nd6_rtrequest(int req, struct rtentry *rt, struct sockaddr *sa)
+  * ================================================================== */
+ 
+ /* ------------------------------------------------------------------
+- * nd6_setmtu - update link MTU from RA option.
++ * nd6_linkmtu - the MTU of the link for IPv6 (RFC 4861 section 6.3.2):
++ * what a router announced for it, never more than the interface's own,
++ * which stays as it is: it is IPv4's too. As FreeBSD's IN6_LINKMTU().
+  * ------------------------------------------------------------------ */
+-void
+-nd6_setmtu(struct ifnet *ifp)
++u_int32_t
++nd6_linkmtu(const struct ifnet *ifp)
+ {
+-    struct nd_ifinfo *ndi = nd6_ifinfo(ifp);
+-    if(ndi && ndi->linkmtu > 0 && ndi->linkmtu <= ifp->if_mtu)
+-        ifp->if_mtu = ndi->linkmtu;
++    const struct nd_ifinfo *ndi = nd6_ifinfo(ifp);
++
++    return ndi != NULL && ndi->linkmtu != 0 && ndi->linkmtu < ifp->if_mtu ?
++           ndi->linkmtu : ifp->if_mtu;
+ }
+ 
+ /* ------------------------------------------------------------------
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+index 61b6b602c95332c703482ab3c05a4c4e0dbc0c28..838a6d63845e86014628a9c410e83595b5ab1aa8 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+@@ -105,8 +105,7 @@ void nd6_hold_send(struct llinfo_nd6 *, struct ifnet *, struct sockaddr *);
+ struct nd_ifinfo {
+ 	struct nd_ifinfo *next;
+ 	struct ifnet *ifp;
+-	u_int32_t linkmtu;		/* LinkMTU from RA, 0 = if_mtu */
+-	u_int32_t maxmtu;		/* max MTU for this interface */
++	u_int32_t linkmtu;		/* LinkMTU from RA, 0 = if_mtu: nd6_linkmtu() */
+ 	u_int32_t basereachable;	/* BaseReachableTime (ms) */
+ 	u_int32_t reachable;		/* Reachable Time (computed, ms) */
+ 	u_int32_t retrans;		/* Retrans Timer (ms) */
+@@ -277,7 +276,7 @@ struct nfc_llinfo_rows;
+ int  nd6_llinfo_rtmsg(struct nfc_llinfo_rtmsg *);    /* NFC_LLINFO_RTMSG */
+ void nd6_llinfo_rows(struct nfc_llinfo_rows *);      /* NFC_LLINFO_ROWS */
+ void nd6_ifaddr_gone(struct ifnet *, const struct in6_addr *);
+-void nd6_setmtu(struct ifnet *);
++u_int32_t nd6_linkmtu(const struct ifnet *);
+ void nd6_timer(void *);
+ void nd6_nud_hint(struct ifnet *, const struct in6_addr *);
+ int  nd6_resolve(struct ifnet *, struct mbuf *, struct sockaddr *, u_char *);

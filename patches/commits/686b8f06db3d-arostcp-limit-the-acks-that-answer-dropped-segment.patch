@@ -1,0 +1,173 @@
+From 686b8f06db3d415335a4606e47091bc86d0ee09f Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 16:09:42 -0300
+Subject: AROSTCP: limit the ACKs that answer dropped segments
+
+A segment dropped with an ACK in answer (dropafterack: an ACK of data
+not yet sent, a segment outside the window or failing PAWS, one in
+TIME_WAIT) always got its ACK at once. Two ends out of step - one that
+acknowledges data the other never sent, the other whose ACKs fall below
+its window - then answered each other for ever, and the stack task
+spent all its time on them: hosted AROS stopped (an ACK war).
+
+Those ACKs are now limited to 5 a second on each connection, with a
+count of their own (tcp_ackwar_ok(), as FreeBSD's ack_war_cnt in its 1 s
+ack_war_timewindow); beyond it the segment is dropped silently and
+counted (tcps_rcvackwar). Challenge ACKs keep their own limit.
+
+cunit-net-tcpinfo: a loopback connection put out of step (100 bytes
+made by hand with the client's numbers, through a raw socket): 11 ACKs
+in the next second; before, the machine never came back.
+---
+ .../debug/test/net/socket/cunit-net-tcpinfo.c | 42 +++++++++++++++++++
+ .../network/common/include/netinet/tcp_var.h  |  9 ++++
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  6 +++
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     | 24 +++++++++++
+ 4 files changed, 81 insertions(+)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpinfo.c b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+index 295c9f8b5531aac40571b608d97ad824e28423cc..c348a8717d8714b5c99f620323aec83606bb5a18 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+@@ -559,6 +559,47 @@ void testTCPINFO_REASS_FULL(void)
+     CloseSocket(s);
+ }
+ 
++/* Two ends out of step do not answer each other's ACKs for ever: 100
++ * bytes made by hand with the client's numbers reach the server, which
++ * takes them and acknowledges data the client never sent; the client's
++ * ACK of its own state is below the server's window, and so on. Each side
++ * answering at once kept the stack busy for good (an ACK war); the ACKs
++ * for dropped segments are now at most 5 a second on a connection, and in
++ * a second the stack sends a few dozen ACKs at most. */
++void testTCPINFO_ACK_WAR(void)
++{
++    struct tcp_info ci, si;
++    struct sockaddr_in a;
++    socklen_t l = sizeof(a);
++    LONG old = 1, off = 0;
++    u_short cport, sport;
++    long a0, a1;
++    int c, s, r, i;
++
++    CU_ASSERT_EQUAL_FATAL(tcpctl(TCPCTL_DO_RFC1323, &old, &off), 0);
++    i = st_tcp_pair(AF_INET, &c, &s);
++    tcpctl(TCPCTL_DO_RFC1323, &off, &old);
++    CU_ASSERT_EQUAL_FATAL(i, 0);
++    getsockname(c, (struct sockaddr *)&a, &l);
++    cport = ntohs(a.sin_port);
++    l = sizeof(a);
++    getsockname(s, (struct sockaddr *)&a, &l);
++    sport = ntohs(a.sin_port);
++    CU_ASSERT_EQUAL(info(c, &ci, NULL), 0);
++    CU_ASSERT_EQUAL(info(s, &si, NULL), 0);
++    r = socket(AF_INET, SOCK_RAW, IPPROTO_TCP);
++    CU_ASSERT_FATAL(r >= 0);
++    a0 = sent_acks();
++    CU_ASSERT_EQUAL(inject(r, cport, sport, si.tcpi_rcv_nxt, ci.tcpi_rcv_nxt, 100), 120);
++    Delay(50);
++    a1 = sent_acks();
++    printf("\n    out of step for 1 s: %ld ACKs sent\n", a1 - a0);
++    CU_ASSERT(a1 - a0 > 0 && a1 - a0 < 40);
++    CloseSocket(r);
++    CloseSocket(c);
++    CloseSocket(s);
++}
++
+ /* The accepted side of a connection has an RTT from the handshake (the
+  * timestamp its SYN-ACK carried, echoed in the final ACK), before any
+  * data; it used to have none until it sent some. */
+@@ -672,6 +713,7 @@ int main(int argc, char **argv)
+         !CU_add_test(p, "a full reassembly queue takes the segment that fills its hole", testTCPINFO_REASS_FULL) ||
+         !CU_add_test(p, "the accepted side has an RTT from the handshake", testTCPINFO_PASSIVE_RTT) ||
+         !CU_add_test(p, "socket buffers grow unless the application sized them", testTCPINFO_AUTOSIZE) ||
++        !CU_add_test(p, "two ends out of step do not answer each other for ever", testTCPINFO_ACK_WAR) ||
+         !CU_add_test(p, "a listening socket reports LISTEN", testTCPINFO_LISTEN))
+     {
+         CU_cleanup_registry();
+diff --git a/workbench/network/common/include/netinet/tcp_var.h b/workbench/network/common/include/netinet/tcp_var.h
+index 5535045da22db6acc047a72a63b040b24ff6f734..bb970abc9b9b98b3cd81542099899b1a70cb922a 100644
+--- a/workbench/network/common/include/netinet/tcp_var.h
++++ b/workbench/network/common/include/netinet/tcp_var.h
+@@ -300,6 +300,14 @@ struct tcpcb {
+ 	u_long	t_challenge_time;
+ 	u_int	t_challenge_cnt;
+ 
++/*
++ * ACKs sent for segments dropped (dropafterack), counted as the challenge
++ * ACKs are, so that two ends out of step do not answer each other's ACKs
++ * for ever (an ACK war; FreeBSD's tcp_ack_war_check()).
++ */
++	u_long	t_ackwar_time;
++	u_int	t_ackwar_cnt;
++
+ /*
+  * What this connection adds to tcp_now in its TSval (RFC 7323 section 5.4).
+  */
+@@ -499,6 +507,7 @@ struct	tcpstat {
+ 	u_long	tcps_sc_reset;		/* entries removed by RST */
+ 	u_long	tcps_sc_zonefail;	/* entry allocation failures */
+ 	u_long	tcps_sc_aborted;	/* completions aborted (listen full) */
++	u_long	tcps_rcvackwar;		/* ACKs for dropped segments not sent (rate) */
+ };
+ 
+ /*
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 9c219c4ce37c81d440c77a677570a809938f98cc..1edd3eff17143289bcc5ba588e86548b318924e6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -458,6 +458,12 @@ challenge ACK too, not a reset, and so does a segment whose ACK is older than SN
+ the peer's largest window (section 5.2), whose data is dropped. Challenge ACKs are limited to 5 a
+ second on each connection (section 7), not for all of them together.
+ 
++The ACK that answers a dropped segment - an ACK of data not yet sent, a segment outside the window
++or failing PAWS, one in TIME_WAIT - is limited the same way, 5 a second on each connection, with a
++count of its own (`tcp_ackwar_ok()`, as FreeBSD's `ack_war_cnt`): two ends out of step, one
++acknowledging data the other never sent and the other's ACKs below its window, otherwise answered
++each other at once and kept the stack busy for good (an ACK war).
++
+ ---
+ 
+ ## 6. Dual-stack IPv6 (TCP6 / UDP6)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index fee16d8add0c0e26cc773eefd5f55437fe70ffeb..995552819b5ed6ff55f1cd6074934a67a85bff6c 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -885,6 +885,26 @@ tcp_challenge_ok(struct tcpcb *tp)
+     return tp->t_challenge_cnt++ < TCP_CHALLENGE_MAX;
+ }
+ 
++/*
++ * Whether an ACK for a dropped segment may go (dropafterack): at most
++ * TCP_ACKWAR_MAX a second on each connection, as FreeBSD's
++ * net.inet.tcp.ack_war_cnt (5 in its ack_war_timewindow, 1 s). Two ends out
++ * of step - one acknowledging data the other never sent, the other's ACKs
++ * below its window - would otherwise answer each other at once, for ever,
++ * and keep the stack busy.
++ */
++#define TCP_ACKWAR_MAX      5
++
++static int
++tcp_ackwar_ok(struct tcpcb *tp)
++{
++    if(tcp_now - tp->t_ackwar_time >= PR_SLOWHZ) {
++        tp->t_ackwar_time = tcp_now;
++        tp->t_ackwar_cnt = 0;
++    }
++    return tp->t_ackwar_cnt++ < TCP_ACKWAR_MAX;
++}
++
+ /*
+  * The IPv4 lookups do not know interfaces. When the socket they found is
+  * bound to another interface than the one the segment came in by
+@@ -2537,6 +2557,10 @@ dropafterack:
+     D(bug("[AROSTCP:TCP] %s: dropafterack: flags=0x%02x\n", __func__, tiflags));
+     if(tiflags & TH_RST)
+         goto drop;
++    if(!tcp_ackwar_ok(tp)) {
++        tcpstat.tcps_rcvackwar++;
++        goto drop;
++    }
+ #ifdef TCPDEBUG
+     if(so->so_options & SO_DEBUG)
+         tcp_trace(TA_DROP, ostate, tp, &tcp_saveti, 0);

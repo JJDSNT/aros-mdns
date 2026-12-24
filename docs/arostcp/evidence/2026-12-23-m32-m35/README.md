@@ -1,7 +1,7 @@
 # AT-M32 to AT-M35, 2026-12-23
 
 Each correction on a branch of its own, on the fork's side; tests run one at a time, the stack before it and the
-one with it under the same conditions, hosted x86_64, one CPU. The whole suites on the sum are **not run yet**.
+one with it under the same conditions, hosted x86_64, one CPU. The whole suites on the sum, with AT-M36: [there](../2026-12-23-m36-m68k/README.md#5-the-whole-suites).
 
 | | Branch | Before | With it |
 |---|---|---|---|

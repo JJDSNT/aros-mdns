@@ -1,0 +1,3562 @@
+From f86cd51c157734e858b3397ecf941b1a155da1a6 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 13 Nov 2026 20:42:54 -0300
+Subject: mdnsd: keep a registration as DNS has it (canonical, wire names)
+
+A registered service was kept as bonami.library's texts: instance, type
+and domain joined with dots and escaped, made wire names again for each
+packet, compared as text with names read from the wire. dnssd.library's
+requests, which arrive as wire labels, were turned into that text first,
+and the core spoke Bonami's result codes and types.
+
+A registration is now struct dnssd_reg (dnssd_reg.h): the instance's own
+label (UTF-8, dots allowed, counted), type and domain as wire names,
+subtypes as labels, the host a service stands in for with its addresses,
+IPv4 and IPv6, port and link - checked once, when it is made. The names
+the records carry are built from it as wire names and compared with
+those of what comes in (questions, records, known answers, probes), with
+no text in between; a conflict renames it there ("Name (2)", cut at a
+character's start). mdns_reg.c keeps the same algorithms over it.
+
+mdnsd.h no longer includes Bonami: the core has its own result codes and
+limits, and bonami.library's port (its messages, the discovery and query
+engines it uses) is declared in mdns_bonami.h. Its registrations are made
+canonical in mdns_client.c, with its own checks, as dnssd_server.c makes
+dnssd.library's.
+
+developer/debug/test/dnssd/dnssd_reg_test: what a registration accepts
+and refuses, the names it makes, renames. aros-matter: the review
+fixtures (responder, discovery, query) pass under ASan/UBSan; hosted,
+dnssdtest 68/68, dnssd_gone, interop with Avahi on two links, and the
+IPv4 answers leave by the link asked.
+---
+ developer/debug/test/dnssd/dnssd_reg_test.c | 244 +++++
+ developer/debug/test/dnssd/mmakefile.src    |  11 +-
+ workbench/network/mdns/dnssd_reg.c          | 307 +++++++
+ workbench/network/mdns/dnssd_reg.h          | 100 ++
+ workbench/network/mdns/dnssd_server.c       | 142 ++-
+ workbench/network/mdns/mdns_bonami.h        |  45 +
+ workbench/network/mdns/mdns_cache.c         | 102 ---
+ workbench/network/mdns/mdns_client.c        | 200 +++-
+ workbench/network/mdns/mdns_discovery.c     |   2 +-
+ workbench/network/mdns/mdns_dns.c           | 186 +++-
+ workbench/network/mdns/mdns_dns.h           |  16 +-
+ workbench/network/mdns/mdns_host.c          |   2 +-
+ workbench/network/mdns/mdns_net.c           |   8 +-
+ workbench/network/mdns/mdns_packet.c        |   9 +-
+ workbench/network/mdns/mdns_query.c         |   2 +-
+ workbench/network/mdns/mdns_reg.c           | 962 +++++++-------------
+ workbench/network/mdns/mdnsd.c              |   4 +-
+ workbench/network/mdns/mdnsd.h              | 119 +--
+ workbench/network/mdns/mmakefile.src        |   2 +-
+ 19 files changed, 1512 insertions(+), 951 deletions(-)
+ create mode 100644 developer/debug/test/dnssd/dnssd_reg_test.c
+ create mode 100644 workbench/network/mdns/dnssd_reg.c
+ create mode 100644 workbench/network/mdns/dnssd_reg.h
+ create mode 100644 workbench/network/mdns/mdns_bonami.h
+
+diff --git a/developer/debug/test/dnssd/dnssd_reg_test.c b/developer/debug/test/dnssd/dnssd_reg_test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..636ead3ecf232d2f15b97637a3a8092ccfbb06b7
+--- /dev/null
++++ b/developer/debug/test/dnssd/dnssd_reg_test.c
+@@ -0,0 +1,244 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_reg_test - a registration as mdnsd keeps it (dnssd_reg.h): what is
++ * accepted and refused, the wire names it makes, and the names a conflict
++ * gives it.
++ */
++
++#include "dnssd_reg.h"
++
++#include <stdio.h>
++#include <string.h>
++
++static int failures;
++
++#define CHECK(condition, text) do { \
++    if (!(condition)) { \
++        ++failures; \
++        fprintf(stderr, "FAIL %s\n", text); \
++    } \
++} while (0)
++
++static const uint8_t type[] = { 4, '_', 'i', 'p', 'p', 4, '_', 't', 'c', 'p', 0 };
++static const uint8_t domain[] = { 5, 'l', 'o', 'c', 'a', 'l', 0 };
++
++static struct dnssd_reg_parts base(const char *instance)
++{
++    struct dnssd_reg_parts p;
++
++    memset(&p, 0, sizeof(p));
++    p.instance = (const uint8_t *)instance;
++    p.instance_len = (uint32_t)strnlen(instance, 256);
++    p.type = type;
++    p.type_len = sizeof(type);
++    p.domain = domain;
++    p.domain_len = sizeof(domain);
++    p.port = 631;
++    return p;
++}
++
++static int name_is(const uint8_t *name, size_t len, const char *expect, size_t expect_len)
++{
++    return len == expect_len && memcmp(name, expect, len) == 0;
++}
++
++static int instance_is(const struct dnssd_reg *r, const char *text)
++{
++    return r->instance_len == strnlen(text, 64) &&
++           memcmp(r->instance, text, r->instance_len) == 0;
++}
++
++int main(void)
++{
++    struct dnssd_reg r, r2;
++    struct dnssd_reg_parts p;
++    uint8_t name[DNSSD_REG_NAME_MAX];
++    size_t n;
++
++    /* ---- accepted, and the names it makes ---- */
++    p = base("My.Printer\\A");
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK && r.state == DNSSD_REG_PENDING,
++          "an instance with a dot and a backslash");
++    n = dnssd_reg_service_name(&r, name);
++    CHECK(name_is(name, n, "\x0cMy.Printer\\A\x04_ipp\x04_tcp\x05local", 30),
++          "its name: the label as it is, then the type and the domain");
++    n = dnssd_reg_type_name(&r, name);
++    CHECK(name_is(name, n, "\x04_ipp\x04_tcp\x05local", 17), "the type's name");
++    CHECK(dnssd_reg_host_name(&r, name) == 0, "no host of its own: this host's");
++    {
++        static const uint8_t subs[] = { 8, '_', 'p', 'r', 'i', 'n', 't', 'e', 'r', 4, '_', 'f', 'a', 'x' };
++
++        p.subtypes = subs;
++        p.subtypes_len = sizeof(subs);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK && r.subtype_count == 2, "two subtypes");
++        n = dnssd_reg_subtype_name(&r, 1, name);
++        CHECK(name_is(name, n, "\x04_fax\x04_sub\x04_ipp\x04_tcp\x05local", 27),
++              "a subtype's name: <subtype>._sub.<type>.<domain>");
++        CHECK(dnssd_reg_subtype_name(&r, 2, name) == 0, "no third subtype");
++    }
++    {
++        static struct dnssd_model_wire_address a[2];
++
++        memset(a, 0, sizeof(a));
++        a[0].family = DNSSD_MODEL_ADDR_IPV4; a[0].length = 4;
++        a[0].bytes[0] = 192; a[0].bytes[1] = 168; a[0].bytes[2] = 166; a[0].bytes[3] = 77;
++        a[1].family = DNSSD_MODEL_ADDR_IPV6; a[1].length = 16; a[1].interface_index = 2;
++        a[1].bytes[0] = 0xfe; a[1].bytes[1] = 0x80; a[1].bytes[15] = 0x77;
++        p = base("Proxy");
++        p.host = (const uint8_t *)"printer";
++        p.host_len = 7;
++        p.addresses = a;
++        p.address_count = 2;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK && r.address_count == 2,
++              "for another host: IPv4 and link-local IPv6");
++        n = dnssd_reg_host_name(&r, name);
++        CHECK(name_is(name, n, "\x07printer\x05local", 15), "the host's name");
++
++        p.address_count = 0;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_ARGUMENT, "a host without its addresses");
++        p.address_count = 2;
++        p.host_len = 0;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_ARGUMENT, "addresses without a host");
++        p.host = (const uint8_t *)"a.b";
++        p.host_len = 3;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a host label with a dot");
++        p.host = (const uint8_t *)"printer";
++        p.host_len = 7;
++        a[1].interface_index = 0;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_ARGUMENT, "a link-local address without its link");
++        a[1].interface_index = 2;
++        a[0].length = 16;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_ARGUMENT, "an IPv4 address 16 bytes long");
++    }
++
++    /* ---- refused ---- */
++    p = base("");
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "an empty instance");
++    {
++        char longname[65];
++
++        memset(longname, 'x', 64);
++        longname[64] = 0;
++        p = base(longname);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a 64-byte instance");
++        longname[63] = 0;
++        p = base(longname);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK, "a 63-byte instance");
++    }
++    p = base("Bad\xff");
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "an instance that is not UTF-8");
++    p = base("Cut\xc3");
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a UTF-8 sequence cut short");
++    p = base("Caf\xc3\xa9");
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK, "UTF-8 text");
++    p = base("Zero");
++    p.instance_len = 5;                 /* the terminating zero too */
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a zero byte in the instance");
++    {
++        static const uint8_t notype[] = { 3, 'i', 'p', 'p', 4, '_', 't', 'c', 'p', 0 };
++        static const uint8_t sctp[] = { 4, '_', 'i', 'p', 'p', 5, '_', 's', 'c', 't', 'p', 0 };
++        static const uint8_t three[] = { 1, 'a', 4, '_', 'i', 'p', 'p', 4, '_', 't', 'c', 'p', 0 };
++        static const uint8_t upper[] = { 4, '_', 'i', 'p', 'p', 4, '_', 'T', 'C', 'P', 0 };
++
++        p = base("T");
++        p.type = notype; p.type_len = sizeof(notype);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a type without its underscore");
++        p.type = sctp; p.type_len = sizeof(sctp);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a type that is not _tcp or _udp");
++        p.type = three; p.type_len = sizeof(three);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "a type of three labels");
++        p.type = upper; p.type_len = sizeof(upper);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK, "_TCP in capitals");
++    }
++    {
++        static const uint8_t dup[] = { 2, '_', 'a', 2, '_', 'A' };
++        static const uint8_t empty[] = { 2, '_', 'a', 0 };
++
++        p = base("S");
++        p.subtypes = dup; p.subtypes_len = sizeof(dup);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "the same subtype twice");
++        p.subtypes = empty; p.subtypes_len = sizeof(empty);
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_NAME, "an empty subtype label");
++    }
++    p = base("P");
++    p.port = 0;
++    CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_BAD_ARGUMENT, "port 0");
++    {
++        /* a domain long enough that the service's name passes 255 bytes */
++        uint8_t big[DNSSD_REG_NAME_MAX];
++        size_t at = 0;
++        int k;
++
++        for (k = 0; k < 3; k++) {
++            big[at] = 60;
++            memset(big + at + 1, 'd', 60);
++            at += 61;
++        }
++        big[at++] = 0;
++        p = base("Long");
++        p.domain = big;
++        p.domain_len = (uint32_t)at;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_OK, "a long domain that fits");
++        p = base("An instance of sixty-three bytes, which with that domain passes");
++        p.domain = big;
++        p.domain_len = (uint32_t)at;
++        CHECK(dnssd_reg_init(&r, &p) == DNSSD_REG_TOO_LONG, "a service's name past 255 bytes");
++    }
++
++    /* ---- conflicts ---- */
++    p = base("Name");
++    dnssd_reg_init(&r, &p);
++    dnssd_reg_rename(&r);
++    CHECK(instance_is(&r, "Name (2)"), "Name -> Name (2)");
++    dnssd_reg_rename(&r);
++    CHECK(instance_is(&r, "Name (3)"), "Name (2) -> Name (3)");
++    p = base("Name (9)");
++    dnssd_reg_init(&r, &p);
++    dnssd_reg_rename(&r);
++    CHECK(instance_is(&r, "Name (10)"), "Name (9) -> Name (10)");
++    p = base("Name (x)");
++    dnssd_reg_init(&r, &p);
++    dnssd_reg_rename(&r);
++    CHECK(instance_is(&r, "Name (x) (2)"), "a parenthesis that is no number stays");
++    {
++        char longname[64];
++
++        memset(longname, 'x', 63);
++        longname[63] = 0;
++        p = base(longname);
++        dnssd_reg_init(&r, &p);
++        dnssd_reg_rename(&r);
++        CHECK(r.instance_len == 63 && memcmp(r.instance + 59, " (2)", 4) == 0,
++              "a 63-byte name: cut before the suffix");
++        /* the cut falls on a two-byte character: it goes whole */
++        memset(longname, 'x', 63);
++        longname[58] = (char)0xc3;      /* an e acute at the cut (59) */
++        longname[59] = (char)0xa9;
++        longname[61] = 0;
++        p = base(longname);
++        dnssd_reg_init(&r, &p);
++        dnssd_reg_rename(&r);
++        CHECK(r.instance_len == 62 && memcmp(r.instance + 58, " (2)", 4) == 0,
++              "a character at the cut goes whole: UTF-8 stays");
++        dnssd_reg_rename(&r);
++        p.instance = r.instance;
++        p.instance_len = r.instance_len;
++        CHECK(dnssd_reg_init(&r2, &p) == DNSSD_REG_OK, "the renamed name is a valid instance");
++    }
++
++    /* ---- the same service ---- */
++    p = base("Printer");
++    dnssd_reg_init(&r, &p);
++    p = base("PRINTER");
++    dnssd_reg_init(&r2, &p);
++    CHECK(dnssd_reg_same_service(&r, &r2), "the same service, letters in either case");
++    p = base("Printer 2");
++    dnssd_reg_init(&r2, &p);
++    CHECK(!dnssd_reg_same_service(&r, &r2), "another instance");
++
++    if (failures == 0)
++        printf("DNS-SD registrations: 0 failures\n");
++    return failures != 0;
++}
+diff --git a/developer/debug/test/dnssd/mmakefile.src b/developer/debug/test/dnssd/mmakefile.src
+index 9f0933e5c4bb44a2bdf530251cea35e04396121c..1102f5e737ba13de4e34a3aebf219ba92637cce2 100644
+--- a/developer/debug/test/dnssd/mmakefile.src
++++ b/developer/debug/test/dnssd/mmakefile.src
+@@ -5,8 +5,8 @@ include $(SRCDIR)/config/aros.cfg
+ USER_CFLAGS := $(CFLAGS_GNU99) -Wall -Wextra -Werror
+ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+ 
+-#MM- test : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros
+-#MM- test-quick : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros
++#MM- test : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg
++#MM- test-quick : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg
+ #MM test-dnssd-model : includes linklibs
+ #MM test-dnssd-model-quick : test-dnssd-model
+ #MM test-dnssd-ipc : includes linklibs
+@@ -15,6 +15,8 @@ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+ #MM test-dnssd-link-quick : test-dnssd-link
+ #MM test-dnssd-link-aros : includes linklibs
+ #MM test-dnssd-link-aros-quick : test-dnssd-link-aros
++#MM test-dnssd-reg : includes linklibs
++#MM test-dnssd-reg-quick : test-dnssd-reg
+ 
+ %build_prog mmake=test-dnssd-model \
+     progname=dnssdmodeltest \
+@@ -38,4 +40,9 @@ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+         $(SRCDIR)/workbench/network/mdns/dnssd_link_aros" \
+     targetdir=$(AROS_TESTS)/dnssd
+ 
++%build_prog mmake=test-dnssd-reg \
++    progname=dnssdregtest \
++    files="dnssd_reg_test $(SRCDIR)/workbench/network/mdns/dnssd_reg" \
++    targetdir=$(AROS_TESTS)/dnssd
++
+ %common
+diff --git a/workbench/network/mdns/dnssd_reg.c b/workbench/network/mdns/dnssd_reg.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9226f326386b3ec2c02f4338493cd72f75f2f11d
+--- /dev/null
++++ b/workbench/network/mdns/dnssd_reg.c
+@@ -0,0 +1,307 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_reg.c - a registration, as mdnsd keeps it (dnssd_reg.h)
++ */
++#include <string.h>
++
++#include "dnssd_reg.h"
++
++static uint8_t
++lower(uint8_t c)
++{
++    return (c >= 'A' && c <= 'Z') ? (uint8_t)(c + 'a' - 'A') : c;
++}
++
++static int
++bytes_equal_nocase(const uint8_t *a, const uint8_t *b, size_t n)
++{
++    size_t i;
++
++    for (i = 0; i < n; i++)
++        if (lower(a[i]) != lower(b[i]))
++            return 0;
++    return 1;
++}
++
++size_t
++dnssd_wire_length(const uint8_t *name, size_t size)
++{
++    size_t at = 0;
++
++    if (name == NULL || size == 0 || size > DNSSD_REG_NAME_MAX)
++        return 0;
++    while (at < size) {
++        uint8_t len = name[at];
++
++        if (len == 0)
++            return at + 1 == size ? size : 0;
++        if (len > DNSSD_REG_LABEL_MAX)
++            return 0;
++        at += 1u + len;
++    }
++    return 0;
++}
++
++int
++dnssd_wire_equal(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len)
++{
++    return a_len == b_len && bytes_equal_nocase(a, b, a_len);
++}
++
++/* Well-formed UTF-8, no zero byte (RFC 6763 section 4.1.1: an instance's
++ * name is UTF-8 text). */
++static int
++utf8_ok(const uint8_t *s, size_t n)
++{
++    size_t i = 0;
++
++    while (i < n) {
++        uint8_t c = s[i];
++        size_t more, k;
++
++        if (c == 0)
++            return 0;
++        if (c < 0x80)
++            more = 0;
++        else if (c >= 0xc2 && c <= 0xdf)
++            more = 1;
++        else if (c >= 0xe0 && c <= 0xef)
++            more = 2;
++        else if (c >= 0xf0 && c <= 0xf4)
++            more = 3;
++        else
++            return 0;
++        if (more != 0 && i + more >= n)
++            return 0;                   /* cut short */
++        for (k = 1; k <= more; k++)
++            if ((s[i + k] & 0xc0) != 0x80)
++                return 0;
++        i += 1 + more;
++    }
++    return 1;
++}
++
++/* Labels of a wire name, and its first and last label. */
++static unsigned
++labels(const uint8_t *name, size_t len, const uint8_t **first, const uint8_t **last)
++{
++    size_t at = 0;
++    unsigned n = 0;
++
++    *first = *last = NULL;
++    while (at < len && name[at] != 0) {
++        if (n == 0)
++            *first = name + at;
++        *last = name + at;
++        n++;
++        at += 1u + name[at];
++    }
++    return n;
++}
++
++int
++dnssd_reg_init(struct dnssd_reg *reg, const struct dnssd_reg_parts *p)
++{
++    const uint8_t *first, *last;
++    uint32_t at, i, j;
++
++    if (reg == NULL || p == NULL)
++        return DNSSD_REG_BAD_ARGUMENT;
++    memset(reg, 0, sizeof(*reg));
++
++    /* the instance's own label: UTF-8, dots and backslashes as they are */
++    if (p->instance == NULL || p->instance_len == 0 ||
++        p->instance_len > DNSSD_REG_LABEL_MAX || !utf8_ok(p->instance, p->instance_len))
++        return DNSSD_REG_BAD_NAME;
++    /* the type: "_name._tcp" or "_name._udp" (RFC 6763 section 7) */
++    if (dnssd_wire_length(p->type, p->type_len) == 0 ||
++        labels(p->type, p->type_len, &first, &last) != 2 ||
++        first[0] < 2 || first[1] != '_' ||
++        last[0] != 4 || !(bytes_equal_nocase(last + 1, (const uint8_t *)"_tcp", 4) ||
++                          bytes_equal_nocase(last + 1, (const uint8_t *)"_udp", 4)))
++        return DNSSD_REG_BAD_NAME;
++    if (dnssd_wire_length(p->domain, p->domain_len) == 0)
++        return DNSSD_REG_BAD_NAME;
++    if (p->port == 0)
++        return DNSSD_REG_BAD_ARGUMENT;
++
++    memcpy(reg->instance, p->instance, p->instance_len);
++    reg->instance_len = (uint8_t)p->instance_len;
++    memcpy(reg->type, p->type, p->type_len);
++    reg->type_len = (uint16_t)p->type_len;
++    memcpy(reg->domain, p->domain, p->domain_len);
++    reg->domain_len = (uint16_t)p->domain_len;
++
++    /* subtypes: labels of any bytes but none empty (RFC 6763 section 7.1),
++     * each once */
++    for (at = 0; at < p->subtypes_len; ) {
++        uint8_t len = p->subtypes[at];
++
++        if (len == 0 || len > DNSSD_REG_LABEL_MAX || at + 1u + len > p->subtypes_len ||
++            reg->subtype_count == DNSSD_REG_SUBTYPES)
++            return DNSSD_REG_BAD_NAME;
++        for (j = 0; j < reg->subtype_count; j++)
++            if (reg->subtype_len[j] == len &&
++                bytes_equal_nocase(reg->subtypes[j], p->subtypes + at + 1, len))
++                return DNSSD_REG_BAD_NAME;
++        memcpy(reg->subtypes[reg->subtype_count], p->subtypes + at + 1, len);
++        reg->subtype_len[reg->subtype_count++] = len;
++        at += 1u + len;
++    }
++
++    /* a host it stands in for: its label, with its addresses, and only so */
++    if ((p->host_len != 0) != (p->address_count != 0) ||
++        p->address_count > DNSSD_REG_ADDRESSES)
++        return DNSSD_REG_BAD_ARGUMENT;
++    if (p->host_len != 0) {
++        if (p->host == NULL || p->host_len > DNSSD_REG_LABEL_MAX ||
++            !utf8_ok(p->host, p->host_len) || memchr(p->host, '.', p->host_len) != NULL)
++            return DNSSD_REG_BAD_NAME;
++        for (i = 0; i < p->address_count; i++) {
++            const struct dnssd_model_wire_address *a = &p->addresses[i];
++
++            if (!((a->family == DNSSD_MODEL_ADDR_IPV4 && a->length == 4) ||
++                  (a->family == DNSSD_MODEL_ADDR_IPV6 && a->length == 16)))
++                return DNSSD_REG_BAD_ARGUMENT;
++            if (a->family == DNSSD_MODEL_ADDR_IPV6 && a->bytes[0] == 0xfe &&
++                (a->bytes[1] & 0xc0) == 0x80 && a->interface_index == 0)
++                return DNSSD_REG_BAD_ARGUMENT;  /* fe80::/10 needs its link */
++        }
++        memcpy(reg->host, p->host, p->host_len);
++        reg->host_len = (uint8_t)p->host_len;
++        memcpy(reg->addresses, p->addresses, p->address_count * sizeof(p->addresses[0]));
++        reg->address_count = (uint8_t)p->address_count;
++    }
++    reg->port = p->port;
++    reg->interface_index = p->interface_index;
++    reg->state = DNSSD_REG_PENDING;
++
++    /* every name it will make fits */
++    {
++        uint8_t name[DNSSD_REG_NAME_MAX];
++
++        if (dnssd_reg_service_name(reg, name) == 0 || dnssd_reg_type_name(reg, name) == 0 ||
++            (reg->host_len != 0 && dnssd_reg_host_name(reg, name) == 0))
++            return DNSSD_REG_TOO_LONG;
++        for (i = 0; i < reg->subtype_count; i++)
++            if (dnssd_reg_subtype_name(reg, i, name) == 0)
++                return DNSSD_REG_TOO_LONG;
++    }
++    return DNSSD_REG_OK;
++}
++
++/* label(s) + type without its root + domain */
++static size_t
++compose(const struct dnssd_reg *reg, const uint8_t *prefix, size_t prefix_len,
++    int with_type, uint8_t *out)
++{
++    size_t n = prefix_len;
++
++    if (prefix_len + (with_type ? reg->type_len - 1u : 0) + reg->domain_len > DNSSD_REG_NAME_MAX)
++        return 0;
++    if (prefix_len != 0)
++        memcpy(out, prefix, prefix_len);
++    if (with_type) {
++        memcpy(out + n, reg->type, reg->type_len - 1u);
++        n += reg->type_len - 1u;
++    }
++    memcpy(out + n, reg->domain, reg->domain_len);
++    return n + reg->domain_len;
++}
++
++size_t
++dnssd_reg_service_name(const struct dnssd_reg *reg, uint8_t *out)
++{
++    uint8_t label[1 + DNSSD_REG_LABEL_MAX];
++
++    label[0] = reg->instance_len;
++    memcpy(label + 1, reg->instance, reg->instance_len);
++    return compose(reg, label, 1u + reg->instance_len, 1, out);
++}
++
++size_t
++dnssd_reg_type_name(const struct dnssd_reg *reg, uint8_t *out)
++{
++    return compose(reg, NULL, 0, 1, out);
++}
++
++size_t
++dnssd_reg_subtype_name(const struct dnssd_reg *reg, unsigned subtype, uint8_t *out)
++{
++    uint8_t prefix[1 + DNSSD_REG_LABEL_MAX + 5];
++    uint8_t len;
++
++    if (subtype >= reg->subtype_count)
++        return 0;
++    len = reg->subtype_len[subtype];
++    prefix[0] = len;
++    memcpy(prefix + 1, reg->subtypes[subtype], len);
++    memcpy(prefix + 1 + len, "\4_sub", 5);
++    return compose(reg, prefix, 1u + len + 5u, 1, out);
++}
++
++size_t
++dnssd_reg_host_name(const struct dnssd_reg *reg, uint8_t *out)
++{
++    uint8_t label[1 + DNSSD_REG_LABEL_MAX];
++
++    if (reg->host_len == 0)
++        return 0;
++    label[0] = reg->host_len;
++    memcpy(label + 1, reg->host, reg->host_len);
++    return compose(reg, label, 1u + reg->host_len, 0, out);
++}
++
++void
++dnssd_reg_rename(struct dnssd_reg *reg)
++{
++    uint8_t *name = reg->instance;
++    size_t len = reg->instance_len, cut = len;
++    unsigned long number = 1;
++    char digits[12];
++    size_t n = 0;
++
++    /* a " (n)" it has already */
++    if (len >= 4 && name[len - 1] == ')') {
++        size_t i = len - 2;
++
++        while (i > 0 && name[i] >= '0' && name[i] <= '9')
++            i--;
++        if (i < len - 2 && i > 0 && name[i] == '(' && name[i - 1] == ' ') {
++            size_t d;
++
++            number = 0;
++            for (d = i + 1; d < len - 1; d++)
++                number = number * 10 + (unsigned long)(name[d] - '0');
++            cut = i - 1;
++        }
++    }
++    number++;
++    do {
++        digits[n++] = (char)('0' + number % 10);
++        number /= 10;
++    } while (number != 0);
++    /* room for " (" digits ")": cut the name before, at a character's start */
++    if (cut + 3 + n > DNSSD_REG_LABEL_MAX) {
++        cut = DNSSD_REG_LABEL_MAX - 3 - n;
++        while (cut > 0 && (name[cut] & 0xc0) == 0x80)
++            cut--;
++    }
++    name[cut++] = ' ';
++    name[cut++] = '(';
++    while (n > 0)
++        name[cut++] = (uint8_t)digits[--n];
++    name[cut++] = ')';
++    reg->instance_len = (uint8_t)cut;
++}
++
++int
++dnssd_reg_same_service(const struct dnssd_reg *a, const struct dnssd_reg *b)
++{
++    return a->instance_len == b->instance_len &&
++           bytes_equal_nocase(a->instance, b->instance, a->instance_len) &&
++           dnssd_wire_equal(a->type, a->type_len, b->type, b->type_len) &&
++           dnssd_wire_equal(a->domain, a->domain_len, b->domain, b->domain_len);
++}
+diff --git a/workbench/network/mdns/dnssd_reg.h b/workbench/network/mdns/dnssd_reg.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..14fb01e78a139e6a44efd58182bcc99ec986c215
+--- /dev/null
++++ b/workbench/network/mdns/dnssd_reg.h
+@@ -0,0 +1,100 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_reg.h - a registration, as mdnsd keeps it (D2/D4)
++ *
++ * What a client asked to publish, in DNS terms and nothing else: the
++ * instance's own label (UTF-8, dots allowed, counted), the service type
++ * and the domain as wire names, the subtypes as labels, the host a service
++ * stands in for (its label and its addresses, IPv4 and IPv6 alike), the
++ * port and the link. The names the records carry are built from it, as
++ * wire names; a conflict renames the instance ("Name (2)") here. No client
++ * library's types are in it: the daemon's two front ends - dnssd.library's
++ * requests, and bonami.library's until it goes - fill it in.
++ *
++ * Plain C, as dnssd_model.c: built into mdnsd and into the host test.
++ */
++#ifndef MDNSD_DNSSD_REG_H
++#define MDNSD_DNSSD_REG_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include "dnssd_model.h"
++
++#define DNSSD_REG_LABEL_MAX     63
++#define DNSSD_REG_NAME_MAX      255
++#define DNSSD_REG_SUBTYPES      8
++#define DNSSD_REG_ADDRESSES     8
++
++/* Where a registration is (RFC 6762 section 8). */
++enum dnssd_reg_state {
++    DNSSD_REG_PENDING = 1,      /* its name is being probed */
++    DNSSD_REG_ESTABLISHED = 2,  /* announced, under the name it has */
++    DNSSD_REG_CONFLICT = 3,     /* the host it stands in for is another's: ended */
++    DNSSD_REG_REMOVED = 4       /* withdrawn, its goodbyes sent */
++};
++
++enum dnssd_reg_result {
++    DNSSD_REG_OK = 0,
++    DNSSD_REG_BAD_ARGUMENT = -1,
++    DNSSD_REG_BAD_NAME = -2,
++    DNSSD_REG_TOO_LONG = -3     /* a name it makes would pass 255 bytes */
++};
++
++struct dnssd_reg {
++    uint8_t  instance[DNSSD_REG_LABEL_MAX];     /* as announced now */
++    uint8_t  instance_len;
++    uint8_t  type[DNSSD_REG_NAME_MAX];          /* wire, root label included */
++    uint16_t type_len;
++    uint8_t  domain[DNSSD_REG_NAME_MAX];        /* wire */
++    uint16_t domain_len;
++    uint8_t  subtype_count;
++    uint8_t  subtype_len[DNSSD_REG_SUBTYPES];
++    uint8_t  subtypes[DNSSD_REG_SUBTYPES][DNSSD_REG_LABEL_MAX];
++    uint8_t  host[DNSSD_REG_LABEL_MAX];         /* a host it stands in for */
++    uint8_t  host_len;                          /* 0: this host */
++    uint8_t  address_count;
++    struct dnssd_model_wire_address addresses[DNSSD_REG_ADDRESSES];
++    uint16_t port;
++    uint32_t interface_index;                   /* 0: every link */
++    uint8_t  state;                             /* enum dnssd_reg_state */
++};
++
++/* The parts, as a client gives them; each checked. subtypes: labels, each
++ * a length byte and its bytes; addresses: address_count records. */
++struct dnssd_reg_parts {
++    const uint8_t *instance;    uint32_t instance_len;
++    const uint8_t *type;        uint32_t type_len;
++    const uint8_t *domain;      uint32_t domain_len;
++    const uint8_t *subtypes;    uint32_t subtypes_len;
++    const uint8_t *host;        uint32_t host_len;
++    const struct dnssd_model_wire_address *addresses; uint32_t address_count;
++    uint16_t port;
++    uint32_t interface_index;
++};
++
++int dnssd_reg_init(struct dnssd_reg *reg, const struct dnssd_reg_parts *parts);
++
++/* Its names as wire names in out (DNSSD_REG_NAME_MAX bytes); their
++ * length, or 0 if it would pass 255 bytes. */
++size_t dnssd_reg_service_name(const struct dnssd_reg *reg, uint8_t *out);
++size_t dnssd_reg_type_name(const struct dnssd_reg *reg, uint8_t *out);
++size_t dnssd_reg_subtype_name(const struct dnssd_reg *reg, unsigned subtype, uint8_t *out);
++size_t dnssd_reg_host_name(const struct dnssd_reg *reg, uint8_t *out);
++
++/* The next name after a conflict: "Name" becomes "Name (2)", "Name (2)"
++ * "Name (3)"; what does not fit 63 bytes is cut before the suffix, at a
++ * character's start (UTF-8). */
++void dnssd_reg_rename(struct dnssd_reg *reg);
++
++/* The same service: instance, type and domain, ASCII letters in either case. */
++int dnssd_reg_same_service(const struct dnssd_reg *a, const struct dnssd_reg *b);
++
++/* Wire names, equal but for ASCII case. */
++int dnssd_wire_equal(const uint8_t *a, size_t a_len, const uint8_t *b, size_t b_len);
++/* The length of a wire name that ends where size says, or 0. */
++size_t dnssd_wire_length(const uint8_t *name, size_t size);
++
++#endif /* MDNSD_DNSSD_REG_H */
+diff --git a/workbench/network/mdns/dnssd_server.c b/workbench/network/mdns/dnssd_server.c
+index 1c0e0b0b8f6e1912bb7937d679817c154a77f574..cc33a39ebd4e8bb2cea9c849c6c89c6bba835374 100644
+--- a/workbench/network/mdns/dnssd_server.c
++++ b/workbench/network/mdns/dnssd_server.c
+@@ -42,6 +42,8 @@
+ 
+ #include <stddef.h>
+ 
++#include <dnssd/dnssd.h>
++
+ #include "mdnsd.h"
+ #include "dnssd_model.h"
+ 
+@@ -620,117 +622,77 @@ register_notify(APTR data, const struct MDNSRegisteredService *rs, LONG result)
+ {
+     struct ServerOperation *op = data;
+     struct dnssd_model_service m;
+-    UBYTE wire[256], type[256];
+-    LONG used, at, typeAt, domainAt;
++    UBYTE type[256];
++    LONG typeAt = 1 + rs->rs_Reg.instance_len;
+ 
+-    if (result != MDNS_OK) {
++    if (result != MDNSD_OK) {
+         end_with(op->so_Daemon->md_DNSSD, op, DNSSD_ERR_CONFLICT);
+         return;
+     }
+-    /* the name as wire labels: the instance's label as it is */
+-    at = (LONG)strlen(rs->rs_Instance);
+-    if (at > 63) {
+-        return;
+-    }
+-    wire[0] = (UBYTE)at;
+-    memcpy(wire + 1, rs->rs_Instance, at);
+-    typeAt = 1 + at;
+-    if (mdnsNameToWire(rs->rs_Type, wire + typeAt, 256 - typeAt, &used) != 0) {
+-        return;
+-    }
+-    domainAt = typeAt + used - 1;
+-    if (mdnsNameToWire(rs->rs_Domain, wire + domainAt, 256 - domainAt,
+-            &used) != 0) {
+-        return;
+-    }
+     memset(&m, 0, sizeof(m));
+     m.kind = DNSSD_EVENT_REGISTERED;
+-    m.port = rs->rs_Port;
++    m.port = rs->rs_Reg.port;
+     m.rrtype = DNS_TYPE_SRV;
+-    instance_parts(&m, wire, typeAt, domainAt, type);
++    instance_parts(&m, rs->rs_Name, typeAt, typeAt + rs->rs_Reg.type_len - 1, type);
+     push_event(op->so_Daemon->md_DNSSD, op, &m);
+ }
+ 
+-/*
+- * Wire labels from at to the end (or to stop, an offset) as text, for the
+- * responder's registration, which still keeps text: dots between labels,
+- * a dot or backslash in a label escaped (RFC 1035 section 5.1). Its length.
+- */
+-static ULONG
+-name_text(const UBYTE *wire, LONG at, LONG stop, char *text, ULONG max)
+-{
+-    ULONG n = 0;
++/* A request's address is a registration's (dnssd_model.h): the same layout. */
++typedef char dnssd_address_is_the_wire_address[
++    sizeof(struct DNSSDAddress) == sizeof(struct dnssd_model_wire_address) &&
++    offsetof(struct DNSSDAddress, da_Bytes) ==
++        offsetof(struct dnssd_model_wire_address, bytes) ? 1 : -1];
+ 
+-    while (wire[at] != 0 && (stop < 0 || at < stop)) {
+-        UBYTE len = wire[at++], i;
+-
+-        if (n != 0 && n < max) {
+-            text[n++] = '.';
+-        }
+-        for (i = 0; i < len; i++, at++) {
+-            if ((wire[at] == '.' || wire[at] == '\\') && n + 1 < max) {
+-                text[n++] = '\\';
+-            }
+-            if (n < max) {
+-                text[n++] = (char)wire[at];
+-            }
+-        }
+-    }
+-    return n;
+-}
+-
+-/* Register: the request's names, TXT, subtypes and host, as the
+- * responder's registration takes them; the service. */
++/* Register: the request's names, subtypes, host and addresses as they are
++ * (dnssd_ipc_validate() has checked their form), made a registration. */
+ static LONG
+ start_register(struct MDNSDaemon *md, struct ServerOperation *op,
+     const struct dnssd_ipc_request *r)
+ {
+-    char instance[64], type[MDNS_MAX_TYPE + 1], domain[MDNS_MAX_DOMAIN + 1];
+-    char subtypes[MDNS_MAX_SUBTYPES][MDNS_MAX_SUBTYPE + 1], host[64];
+-    struct DNSSDAddress addresses[DNSSD_IPC_MAX_ADDRESSES];
++    struct dnssd_model_wire_address addresses[DNSSD_IPC_MAX_ADDRESSES];
++    struct dnssd_reg reg;
++    struct dnssd_reg_parts p;
++    UBYTE type[256];
+     const UBYTE *name = op->so_Name;
+-    const UBYTE *sub = dnssd_ipc_data(r, &r->subtypes);
+-    UWORD count = 0, naddr = 0;
+-    ULONG at;
++    LONG typeLength = op->so_DomainOffset - op->so_TypeOffset;
+     LONG rc;
+ 
+-    if (r->txt.size > MDNS_TXT_DATA_MAX) {
++    if (r->txt.size > MDNS_TXT_DATA_MAX ||
++        r->addresses.size > sizeof(addresses)) {
+         return DNSSD_ERR_BADPARAM;
+     }
+-    memcpy(instance, name + 1, name[0]);
+-    instance[name[0]] = '\0';
+-    if (name_text(name, op->so_TypeOffset, op->so_DomainOffset, type,
+-            sizeof(type) - 1) >= sizeof(type) - 1 ||
+-        name_text(name, op->so_DomainOffset, -1, domain,
+-            sizeof(domain) - 1) >= sizeof(domain) - 1) {
+-        return DNSSD_ERR_BADNAME;
+-    }
+-    type[name_text(name, op->so_TypeOffset, op->so_DomainOffset, type,
+-        sizeof(type) - 1)] = '\0';
+-    domain[name_text(name, op->so_DomainOffset, -1, domain,
+-        sizeof(domain) - 1)] = '\0';
+-    for (at = 0; at < r->subtypes.size; at += 1 + sub[at]) {
+-        UBYTE len = sub[at];
+-
+-        if (count == MDNS_MAX_SUBTYPES || len > MDNS_MAX_SUBTYPE) {
+-            return DNSSD_ERR_BADPARAM;
+-        }
+-        memcpy(subtypes[count], sub + at + 1, len);
+-        subtypes[count++][len] = '\0';
+-    }
+-    host[0] = '\0';
++    /* the type's labels, then the root */
++    memcpy(type, name + op->so_TypeOffset, (size_t)typeLength);
++    type[typeLength] = 0;
++    memset(&p, 0, sizeof(p));
++    p.instance = name + 1;
++    p.instance_len = name[0];
++    p.type = type;
++    p.type_len = (ULONG)typeLength + 1;
++    p.domain = name + op->so_DomainOffset;
++    p.domain_len = (ULONG)mdnsWireNameLength(name + op->so_DomainOffset);
++    p.subtypes = dnssd_ipc_data(r, &r->subtypes);
++    p.subtypes_len = r->subtypes.size;
+     if (r->host.size != 0) {
+-        memcpy(host, dnssd_ipc_data(r, &r->host), r->host.size);
+-        host[r->host.size] = '\0';
+-        naddr = (UWORD)(r->addresses.size / sizeof(addresses[0]));
+         memcpy(addresses, dnssd_ipc_data(r, &r->addresses), r->addresses.size);
++        p.host = dnssd_ipc_data(r, &r->host);
++        p.host_len = r->host.size;
++        p.addresses = addresses;
++        p.address_count = r->addresses.size / sizeof(addresses[0]);
++    }
++    p.port = r->port;
++    switch (dnssd_reg_init(&reg, &p)) {
++    case DNSSD_REG_OK:
++        break;
++    case DNSSD_REG_BAD_ARGUMENT:
++        return DNSSD_ERR_BADPARAM;
++    default:
++        return DNSSD_ERR_BADNAME;
+     }
+-    rc = mdnsRegAddNative(md, instance, type, domain, subtypes, count,
+-        r->port, dnssd_ipc_data(r, &r->txt), (UWORD)r->txt.size,
+-        host[0] != '\0' ? host : NULL, addresses, naddr,
+-        register_notify, op, &op->so_Service);
+-    return rc == MDNS_OK ? DNSSD_OK : rc == MDNSERR_DUPLICATE ? DNSSD_ERR_EXISTS :
+-        rc == MDNSERR_NOMEM ? DNSSD_ERR_NOMEM : DNSSD_ERR_BADPARAM;
++    rc = mdnsRegAddCanonical(md, &reg, dnssd_ipc_data(r, &r->txt),
++        (UWORD)r->txt.size, 0, 0, register_notify, op, &op->so_Service);
++    return rc == MDNSD_OK ? DNSSD_OK : rc == MDNSD_ERR_DUPLICATE ? DNSSD_ERR_EXISTS :
++        rc == MDNSD_ERR_NOMEM ? DNSSD_ERR_NOMEM : DNSSD_ERR_BADPARAM;
+ }
+ 
+ /* Does a label of name (size bytes) start at offset? */
+@@ -1111,7 +1073,7 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+         r->result = DNSSD_ERR_STALE;
+         if (op != NULL && op->so_Session == slot && op->so_Kind == OP_REGISTER &&
+             op->so_Generation == (r->operation >> 16)) {
+-            struct DNSSDAddress addresses[DNSSD_IPC_MAX_ADDRESSES];
++            struct dnssd_model_wire_address addresses[DNSSD_IPC_MAX_ADDRESSES];
+             LONG naddr = -1;
+ 
+             if (r->addresses.size != 0) {
+@@ -1121,7 +1083,7 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+             r->result = DNSSD_ERR_BADPARAM;
+             if (r->txt.size <= MDNS_TXT_DATA_MAX &&
+                 mdnsRegUpdateRef(md, op->so_Service, dnssd_ipc_data(r, &r->txt),
+-                    (UWORD)r->txt.size, r->port, addresses, naddr) == MDNS_OK) {
++                    (UWORD)r->txt.size, r->port, addresses, naddr, 0) == MDNSD_OK) {
+                 r->result = DNSSD_OK;
+             }
+         }
+diff --git a/workbench/network/mdns/mdns_bonami.h b/workbench/network/mdns/mdns_bonami.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..e16200040e1b024741712f1845b6b448dfa81522
+--- /dev/null
++++ b/workbench/network/mdns/mdns_bonami.h
+@@ -0,0 +1,45 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
++ * mdns_bonami.h - bonami.library's port into mdnsd, until it goes
++ *
++ * bonami.library's clients send struct MDNSIPCMsg (mdns_ipc.h) to the
++ * daemon's MDNS_IPC_PORT. mdns_client.c takes them: a registration is made
++ * a canonical one (dnssd_reg.h) for mdns_reg.c, which knows nothing of
++ * Bonami; browsing and record questions keep their own queues
++ * (mdns_discovery.c, mdns_query.c). Only the files of this port and the
++ * daemon's loop (mdnsd.c) include this header.
++ */
++#ifndef MDNSD_MDNS_BONAMI_H
++#define MDNSD_MDNS_BONAMI_H
++
++#include <bonami/mdns.h>
++
++#include "mdnsd.h"
++#include "mdns_ipc.h"
++
++/* mdns_client.c */
++void mdnsClientMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
++void mdnsClientReap(struct MDNSDaemon *md);
++
++/* mdns_discovery.c: browsing and resolving, with their event queues. */
++LONG mdnsDiscoveryMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
++void mdnsDiscoveryReap(struct MDNSDaemon *md);
++void mdnsDiscoveryTick(struct MDNSDaemon *md);
++void mdnsDiscoveryReset(struct MDNSDaemon *md);
++void mdnsDiscoveryRelease(struct MDNSDaemon *md, ULONG taskID);
++void mdnsDiscoveryCancel(struct MDNSDaemon *md);
++void mdnsDiscoveryFree(struct MDNSDaemon *md);
++
++/* mdns_query.c: generic record questions and their event queues. */
++LONG mdnsQueryMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
++void mdnsQueryTick(struct MDNSDaemon *md);
++void mdnsQueryReset(struct MDNSDaemon *md);
++void mdnsQueryRelease(struct MDNSDaemon *md, ULONG owner);
++void mdnsQueryReap(struct MDNSDaemon *md);
++void mdnsQueryCancel(struct MDNSDaemon *md);
++void mdnsQueryFree(struct MDNSDaemon *md);
++
++#endif /* MDNSD_MDNS_BONAMI_H */
+diff --git a/workbench/network/mdns/mdns_cache.c b/workbench/network/mdns/mdns_cache.c
+index 666cd6883b01bc8d3d7bf76fd5a8b8b0907d2061..a1a4c58c88cdff339eaf8ad3b0550c85f28dd64c 100644
+--- a/workbench/network/mdns/mdns_cache.c
++++ b/workbench/network/mdns/mdns_cache.c
+@@ -73,108 +73,6 @@ random_ticks(struct MDNSCache *c, ULONG low, ULONG high)
+     return low + (c->mc_Seed >> 16) % (high - low + 1);
+ }
+ 
+-LONG
+-mdnsWireNameLength(const UBYTE *name)
+-{
+-    LONG at = 0;
+-
+-    while (at < 255 && name[at] != 0) {
+-        at += name[at] + 1;
+-    }
+-    return at < 255 ? at + 1 : -1;
+-}
+-
+-static UBYTE
+-lower(UBYTE c)
+-{
+-    return c >= 'A' && c <= 'Z' ? (UBYTE)(c + 32) : c;
+-}
+-
+-BOOL
+-mdnsWireNameEqual(const UBYTE *a, const UBYTE *b)
+-{
+-    LONG la = mdnsWireNameLength(a), lb = mdnsWireNameLength(b), i;
+-
+-    if (la < 0 || la != lb) {
+-        return FALSE;
+-    }
+-    for (i = 0; i < la; i++) {
+-        if (lower(a[i]) != lower(b[i])) {
+-            return FALSE;
+-        }
+-    }
+-    return TRUE;
+-}
+-
+-/* A name at offset of pkt, compressed or not, into name as wire labels;
+- * the bytes it takes at offset, or -1. */
+-LONG
+-mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name)
+-{
+-    LONG at = 0, consumed = 0, jumps = 0;
+-    BOOL jumped = FALSE;
+-
+-    while (offset >= 0 && offset < length && jumps++ < 128) {
+-        UBYTE n = pkt[offset++];
+-
+-        if (!jumped) {
+-            consumed++;
+-        }
+-        if ((n & 0xc0) == 0xc0) {
+-            if (offset >= length) {
+-                return -1;
+-            }
+-            if (!jumped) {
+-                consumed++;
+-            }
+-            offset = ((n & 0x3f) << 8) | pkt[offset];
+-            jumped = TRUE;
+-        } else {
+-            if (n > 63 || at + n + 1 > 255 || offset + n > length) {
+-                return -1;
+-            }
+-            name[at++] = n;
+-            if (n == 0) {
+-                return consumed;
+-            }
+-            memcpy(name + at, pkt + offset, n);
+-            at += n;
+-            offset += n;
+-            if (!jumped) {
+-                consumed += n;
+-            }
+-        }
+-    }
+-    return -1;
+-}
+-
+-/* A text name ("host.local", dots separate labels, no escapes) as wire
+- * labels; FALSE if it does not make a name. */
+-BOOL
+-mdnsWireNameFromText(const char *text, UBYTE *name)
+-{
+-    LONG at = 0, start;
+-
+-    while (*text != '\0') {
+-        start = at++;
+-        while (*text != '\0' && *text != '.') {
+-            if (at >= 254 || at - start > 63) {
+-                return FALSE;
+-            }
+-            name[at++] = (UBYTE)*text++;
+-        }
+-        if (at - start - 1 == 0) {
+-            return FALSE;
+-        }
+-        name[start] = (UBYTE)(at - start - 1);
+-        if (*text == '.') {
+-            text++;
+-        }
+-    }
+-    name[at] = 0;
+-    return at > 0;
+-}
+-
+ /*
+  * The RDATA of a record at rdoffset (rdlength bytes) with the names in it
+  * expanded, into data (MDNS_MAX_PACKET bytes); its length, or -1.
+diff --git a/workbench/network/mdns/mdns_client.c b/workbench/network/mdns/mdns_client.c
+index b5ef7788fc891cc40690daf33088ef957cdb260f..bf5ef22217c5d626635a733bd2b1dcb9a2243118 100644
+--- a/workbench/network/mdns/mdns_client.c
++++ b/workbench/network/mdns/mdns_client.c
+@@ -4,6 +4,12 @@
+  * Copyright 2026 Jaime Dias
+  *
+  * mdns_client.c - the programs that use mdnsd through bonami.library
++ *
++ * Their registrations are text: an instance name, a type "_http._tcp", a
++ * domain, TXT items "key=value" with spaces between them, a host and one
++ * IPv4 address. Each becomes a canonical registration (dnssd_reg.h) here,
++ * which mdns_reg.c keeps as it keeps dnssd.library's; whose it is is the
++ * client task's ID.
+  */
+ 
+ #include <exec/types.h>
+@@ -11,12 +17,192 @@
+ #include <exec/lists.h>
+ #include <exec/tasks.h>
+ 
++#include <string.h>
++
+ #include <proto/exec.h>
++#include <proto/utility.h>
+ 
+-#include "mdnsd.h"
++#include "mdns_bonami.h"
+ 
+ #define MDNS_REAP_MAX   16
+ 
++/* A DNS-SD subtype is one underscored DNS label. Keep the same conservative
++ * LDH alphabet used for service labels; comparison on the wire is
++ * case-insensitive. */
++static BOOL
++valid_subtype(const char *subtype)
++{
++    LONG i;
++    LONG length = mdnsTextLength(subtype, MDNS_MAX_SUBTYPE + 1);
++
++    if (length < 2 || length > MDNS_MAX_SUBTYPE || subtype[0] != '_') {
++        return FALSE;
++    }
++    for (i = 1; i < length; i++) {
++        UBYTE c = (UBYTE)subtype[i];
++
++        if (c >= 'A' && c <= 'Z') {
++            c += 'a' - 'A';
++        }
++        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') &&
++            c != '-') {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/*
++ * TXT data from a client's text: "key=value" items with a space between
++ * them, each a string of its own (RFC 6763 section 6). Its length.
++ */
++static UWORD
++txt_from_text(const char *text, UBYTE *data, LONG size)
++{
++    LONG length = 0;
++    LONG pos = 0;
++
++    for (;;) {
++        UBYTE item[255];
++        LONG len = mdnsTxtNext(text, &pos, item, (LONG)sizeof(item));
++
++        if (len < 0) {
++            break;
++        }
++        if (len > 0 && length + 1 + len <= size) {
++            data[length++] = (UBYTE)len;
++            memcpy(data + length, item, (size_t)len);
++            length += len;
++        }
++    }
++    return (UWORD)length;
++}
++
++/*
++ * A client registers a service. Its texts as a registration: the name the
++ * instance's label as it is, the type and domain ("local" when it gave
++ * none) as wire names. A host it stands in for is "name" or
++ * "name.local", with its IPv4 address.
++ */
++static LONG
++reg_add(struct MDNSDaemon *md, struct MDNSIPCMsg *msg)
++{
++    struct dnssd_reg reg;
++    struct dnssd_reg_parts p;
++    struct dnssd_model_wire_address address;
++    UBYTE type[256], domain[256], subtypes[MDNS_MAX_SUBTYPES * 64];
++    UBYTE txt[MDNS_MAX_TXT + 1];
++    LONG used, at = 0, i, j;
++    ULONG sublen = 0;
++    UWORD txtLength;
++    APTR ref;
++
++    if (msg->mi_Name[0] == '\0' || msg->mi_ServiceType[0] == '\0' ||
++        msg->mi_Port == 0 || msg->mi_TTL > MDNS_MAX_TTL ||
++        mdnsTextLength(msg->mi_ServiceType, MDNS_MAX_BROWSE_TYPE + 1) >
++            MDNS_MAX_TYPE ||
++        ((msg->mi_HostName[0] != '\0') != (msg->mi_HostAddr != 0)) ||
++        mdnsNameToWire(msg->mi_ServiceType, type, (LONG)sizeof(type), &used) != 0) {
++        return MDNSERR_BADPARAM;
++    }
++    memset(&p, 0, sizeof(p));
++    p.instance = (const UBYTE *)msg->mi_Name;
++    p.instance_len = (ULONG)strlen(msg->mi_Name);
++    p.type = type;
++    p.type_len = (ULONG)used;
++    if (mdnsNameToWire(msg->mi_Domain[0] != '\0' ? msg->mi_Domain :
++            MDNS_DOMAIN_LOCAL, domain, (LONG)sizeof(domain), &used) != 0) {
++        return MDNSERR_BADPARAM;
++    }
++    p.domain = domain;
++    p.domain_len = (ULONG)used;
++    for (i = 0; i < msg->mi_SubtypeCount; i++) {
++        LONG length = mdnsTextLength(msg->mi_Subtypes[i], MDNS_MAX_SUBTYPE);
++
++        if (!valid_subtype(msg->mi_Subtypes[i])) {
++            return MDNSERR_BADPARAM;
++        }
++        for (j = 0; j < i; j++) {
++            if (Stricmp(msg->mi_Subtypes[i], msg->mi_Subtypes[j]) == 0) {
++                return MDNSERR_BADPARAM;
++            }
++        }
++        subtypes[sublen++] = (UBYTE)length;
++        memcpy(subtypes + sublen, msg->mi_Subtypes[i], (size_t)length);
++        sublen += (ULONG)length;
++    }
++    p.subtypes = subtypes;
++    p.subtypes_len = sublen;
++    if (msg->mi_HostName[0] != '\0') {
++        /* announced on behalf of a host that does not speak mDNS itself:
++         * its first label, in the mDNS domain */
++        while (at < MDNS_MAX_HOST && msg->mi_HostName[at] != '\0' &&
++               msg->mi_HostName[at] != '.') {
++            at++;
++        }
++        if (msg->mi_HostName[at] != '\0' &&
++            Stricmp(msg->mi_HostName + at, ".local") != 0 &&
++            Stricmp(msg->mi_HostName + at, ".local.") != 0) {
++            return MDNSERR_BADPARAM;
++        }
++        memset(&address, 0, sizeof(address));
++        address.family = DNSSD_MODEL_ADDR_IPV4;
++        address.length = 4;
++        mdnsAddrData(msg->mi_HostAddr, address.bytes);
++        p.host = (const UBYTE *)msg->mi_HostName;
++        p.host_len = (ULONG)at;
++        p.addresses = &address;
++        p.address_count = 1;
++    }
++    p.port = msg->mi_Port;
++    if (dnssd_reg_init(&reg, &p) != DNSSD_REG_OK) {
++        return MDNSERR_BADPARAM;
++    }
++    txtLength = txt_from_text(msg->mi_TXT, txt, (LONG)sizeof(txt));
++    i = mdnsRegAddCanonical(md, &reg, txt, txtLength, msg->mi_TTL,
++        msg->mi_TaskID, NULL, NULL, &ref);
++    if (i == MDNSD_OK) {
++        msg->mi_Handle = ref;
++    }
++    return i;
++}
++
++/* Changes a registered service's text, port or time to live, for the
++ * client that registered it. An update that changes nothing is not
++ * announced, and a client may use one to learn that the daemon still
++ * knows its handle. */
++static LONG
++reg_update(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg)
++{
++    const struct MDNSRegisteredService *rs = mdnsRegFind(md, msg->mi_Handle);
++    UBYTE txt[MDNS_MAX_TXT + 1];
++    UWORD length = 0;
++
++    if (rs == NULL) {
++        return MDNSERR_NOTFOUND;
++    }
++    if (rs->rs_Owner != msg->mi_TaskID || msg->mi_TTL > MDNS_MAX_TTL) {
++        return MDNSERR_BADPARAM;
++    }
++    if (msg->mi_Flags & MDNS_IPC_UPDF_TXT) {
++        length = txt_from_text(msg->mi_TXT, txt, (LONG)sizeof(txt));
++    }
++    return mdnsRegUpdateRef(md, msg->mi_Handle,
++        (msg->mi_Flags & MDNS_IPC_UPDF_TXT) ? txt : NULL, length,
++        msg->mi_Port, NULL, -1, msg->mi_TTL);
++}
++
++/* Withdraws a service, for the client that registered it. */
++static void
++reg_remove(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg)
++{
++    const struct MDNSRegisteredService *rs = mdnsRegFind(md, msg->mi_Handle);
++
++    if (rs != NULL && rs->rs_Owner == msg->mi_TaskID) {
++        mdnsRegRemoveRef(md, msg->mi_Handle);
++    }
++}
++
+ /* One call of the library. The caller replies to the message. */
+ void
+ mdnsClientMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg)
+@@ -69,18 +255,18 @@ mdnsClientMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg)
+         msg->mi_Result = MDNS_OK;
+         break;
+     case MDNS_IPC_REGISTER:
+-        msg->mi_Result = mdnsRegAdd(md, msg);
++        msg->mi_Result = reg_add(md, msg);
+         break;
+     case MDNS_IPC_UPDATE:
+-        msg->mi_Result = mdnsRegUpdate(md, msg);
++        msg->mi_Result = reg_update(md, msg);
+         break;
+     case MDNS_IPC_UNREGISTER:
+-        mdnsRegRemove(md, msg);
++        reg_remove(md, msg);
+         msg->mi_Result = MDNS_OK;
+         break;
+     case MDNS_IPC_RELEASE:
+         /* A client is gone: nothing of its may be announced any more. */
+-        mdnsRegRelease(md, msg->mi_TaskID);
++        mdnsRegRemoveOwner(md, msg->mi_TaskID);
+         mdnsDiscoveryRelease(md, msg->mi_TaskID);
+         mdnsQueryRelease(md, msg->mi_TaskID);
+         msg->mi_Result = MDNS_OK;
+@@ -106,7 +292,7 @@ mdnsClientReap(struct MDNSDaemon *md)
+     LONG count = 0, i;
+ 
+     for (n = md->md_Services.lh_Head; n->ln_Succ != NULL; n = n->ln_Succ) {
+-        ULONG taskID = ((const struct MDNSRegisteredService *)n)->rs_TaskID;
++        ULONG taskID = ((const struct MDNSRegisteredService *)n)->rs_Owner;
+ 
+         for (i = 0; i < count && dead[i] != taskID; i++) {
+         }
+@@ -116,7 +302,7 @@ mdnsClientReap(struct MDNSDaemon *md)
+         }
+     }
+     for (i = 0; i < count; i++) {
+-        mdnsRegRelease(md, dead[i]);
++        mdnsRegRemoveOwner(md, dead[i]);
+     }
+     mdnsQueryReap(md);
+ }
+diff --git a/workbench/network/mdns/mdns_discovery.c b/workbench/network/mdns/mdns_discovery.c
+index e94699228e35742b811f9bc8a33061f7161c0e13..ee73ba2fb98167e76e686efb298e8c027ad06eb1 100644
+--- a/workbench/network/mdns/mdns_discovery.c
++++ b/workbench/network/mdns/mdns_discovery.c
+@@ -14,7 +14,7 @@
+ #include <proto/utility.h>
+ #include <string.h>
+ #include <netinet/in.h>
+-#include "mdnsd.h"
++#include "mdns_bonami.h"
+ 
+ #define DISC_RECORDS 128
+ #define DISC_VIEWS 32
+diff --git a/workbench/network/mdns/mdns_dns.c b/workbench/network/mdns/mdns_dns.c
+index 7a6fb4dd7c7a9cf229c6be6363d7ba469b86ed94..f1188225479592028845739f1ee35718dafa46cb 100644
+--- a/workbench/network/mdns/mdns_dns.c
++++ b/workbench/network/mdns/mdns_dns.c
+@@ -207,6 +207,113 @@ mdnsBuildQuery(UBYTE *pkt, LONG pktmax, UWORD id, const char *qname,
+     return 0;
+ }
+ 
++/* ------------------------------------------------------------------
++ * Wire names: labels as they are on the wire, uncompressed, ended by the
++ * root label. What mdnsd keeps and compares (dnssd_reg.h); text is for
++ * presentation.
++ * ------------------------------------------------------------------ */
++LONG
++mdnsWireNameLength(const UBYTE *name)
++{
++    LONG at = 0;
++
++    while (at < 255 && name[at] != 0) {
++        at += name[at] + 1;
++    }
++    return at < 255 ? at + 1 : -1;
++}
++
++static UBYTE
++wire_lower(UBYTE c)
++{
++    return c >= 'A' && c <= 'Z' ? (UBYTE)(c + 32) : c;
++}
++
++BOOL
++mdnsWireNameEqual(const UBYTE *a, const UBYTE *b)
++{
++    LONG la = mdnsWireNameLength(a), lb = mdnsWireNameLength(b), i;
++
++    if (la < 0 || la != lb) {
++        return FALSE;
++    }
++    for (i = 0; i < la; i++) {
++        if (wire_lower(a[i]) != wire_lower(b[i])) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* A name at offset of pkt, compressed or not, into name as wire labels;
++ * the bytes it takes at offset, or -1. */
++LONG
++mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name)
++{
++    LONG at = 0, consumed = 0, jumps = 0;
++    BOOL jumped = FALSE;
++
++    while (offset >= 0 && offset < length && jumps++ < 128) {
++        UBYTE n = pkt[offset++];
++
++        if (!jumped) {
++            consumed++;
++        }
++        if ((n & 0xc0) == 0xc0) {
++            if (offset >= length) {
++                return -1;
++            }
++            if (!jumped) {
++                consumed++;
++            }
++            offset = ((n & 0x3f) << 8) | pkt[offset];
++            jumped = TRUE;
++        } else {
++            if (n > 63 || at + n + 1 > 255 || offset + n > length) {
++                return -1;
++            }
++            name[at++] = n;
++            if (n == 0) {
++                return consumed;
++            }
++            memcpy(name + at, pkt + offset, n);
++            at += n;
++            offset += n;
++            if (!jumped) {
++                consumed += n;
++            }
++        }
++    }
++    return -1;
++}
++
++/* A text name ("host.local", dots separate labels, no escapes) as wire
++ * labels; FALSE if it does not make a name. */
++BOOL
++mdnsWireNameFromText(const char *text, UBYTE *name)
++{
++    LONG at = 0, start;
++
++    while (*text != '\0') {
++        start = at++;
++        while (*text != '\0' && *text != '.') {
++            if (at >= 254 || at - start > 63) {
++                return FALSE;
++            }
++            name[at++] = (UBYTE)*text++;
++        }
++        if (at - start - 1 == 0) {
++            return FALSE;
++        }
++        name[start] = (UBYTE)(at - start - 1);
++        if (*text == '.') {
++            text++;
++        }
++    }
++    name[at] = 0;
++    return at > 0;
++}
++
+ LONG
+ mdnsParseQuestion(const UBYTE *pkt, LONG pktlen, LONG offset,
+     struct MDNSQuestion *q, LONG *consumed)
+@@ -219,7 +326,8 @@ mdnsParseQuestion(const UBYTE *pkt, LONG pktlen, LONG offset,
+ 
+     end = mdnsWireToName(pkt, pktlen, offset, pkt, pktlen, q->qname,
+         (LONG)sizeof(q->qname));
+-    if (end < 0 || end + 4 > pktlen) {
++    if (end < 0 || end + 4 > pktlen ||
++        mdnsWireNameRead(pkt, pktlen, offset, q->qwire) < 0) {
+         return -1;
+     }
+ 
+@@ -242,7 +350,8 @@ mdnsParseRecord(const UBYTE *pkt, LONG pktlen, LONG offset,
+ 
+     end = mdnsWireToName(pkt, pktlen, offset, pkt, pktlen, r->name,
+         (LONG)sizeof(r->name));
+-    if (end < 0 || end + 10 > pktlen) {
++    if (end < 0 || end + 10 > pktlen ||
++        mdnsWireNameRead(pkt, pktlen, offset, r->wire) < 0) {
+         return -1;
+     }
+ 
+@@ -269,50 +378,83 @@ mdnsParseRecord(const UBYTE *pkt, LONG pktlen, LONG offset,
+     return 0;
+ }
+ 
++/* A record whose owner is a wire name (name, mdnsWireNameLength() bytes),
++ * at *pos of pkt (pktmax bytes); -1 if it does not fit. */
+ LONG
+-mdnsAppendRecord(UBYTE *pkt, LONG pktmax, LONG *pos, UWORD *ancount,
+-    const char *name, UWORD type, UWORD rclass, ULONG ttl,
++mdnsAppendRecordWire(UBYTE *pkt, LONG pktmax, LONG *pos, UWORD *ancount,
++    const UBYTE *name, UWORD type, UWORD rclass, ULONG ttl,
+     const UBYTE *rdata, UWORD rdlength)
+ {
+-    LONG nused;
+-    LONG p;
+-    ULONG nttl;
++    LONG nlen, p;
+ 
+-    if (pkt == NULL || pos == NULL || ancount == NULL || name == NULL) {
++    if (pkt == NULL || pos == NULL || ancount == NULL || name == NULL ||
++        (nlen = mdnsWireNameLength(name)) < 0) {
+         return -1;
+     }
+-
+     p = *pos;
+-    if (mdnsNameToWire(name, pkt + p, pktmax - p, &nused) != 0) {
++    if (p + nlen + 10 + rdlength > pktmax) {
+         return -1;
+     }
+-    p += nused;
+-
+-    if (p + 10 + rdlength > pktmax) {
+-        return -1;
+-    }
+-
++    memcpy(pkt + p, name, (size_t)nlen);
++    p += nlen;
+     pkt[p++] = (UBYTE)((type >> 8) & 0xFF);
+     pkt[p++] = (UBYTE)(type & 0xFF);
+     pkt[p++] = (UBYTE)((rclass >> 8) & 0xFF);
+     pkt[p++] = (UBYTE)(rclass & 0xFF);
+-    nttl = ttl;
+-    pkt[p++] = (UBYTE)((nttl >> 24) & 0xFF);
+-    pkt[p++] = (UBYTE)((nttl >> 16) & 0xFF);
+-    pkt[p++] = (UBYTE)((nttl >> 8) & 0xFF);
+-    pkt[p++] = (UBYTE)(nttl & 0xFF);
++    pkt[p++] = (UBYTE)((ttl >> 24) & 0xFF);
++    pkt[p++] = (UBYTE)((ttl >> 16) & 0xFF);
++    pkt[p++] = (UBYTE)((ttl >> 8) & 0xFF);
++    pkt[p++] = (UBYTE)(ttl & 0xFF);
+     pkt[p++] = (UBYTE)((rdlength >> 8) & 0xFF);
+     pkt[p++] = (UBYTE)(rdlength & 0xFF);
+     if (rdlength > 0 && rdata != NULL) {
+         memcpy(pkt + p, rdata, (size_t)rdlength);
+     }
+     p += rdlength;
+-
+     *pos = p;
+     (*ancount)++;
+     return 0;
+ }
+ 
++/* The same, with the owner as text (the host's name, mdns_host.c). */
++LONG
++mdnsAppendRecord(UBYTE *pkt, LONG pktmax, LONG *pos, UWORD *ancount,
++    const char *name, UWORD type, UWORD rclass, ULONG ttl,
++    const UBYTE *rdata, UWORD rdlength)
++{
++    UBYTE wire[256];
++    LONG nused;
++
++    if (name == NULL || mdnsNameToWire(name, wire, (LONG)sizeof(wire), &nused) != 0) {
++        return -1;
++    }
++    return mdnsAppendRecordWire(pkt, pktmax, pos, ancount, wire, type, rclass,
++        ttl, rdata, rdlength);
++}
++
++/* A query with one question, its name a wire name; its length at *pktlen. */
++LONG
++mdnsBuildQueryWire(UBYTE *pkt, LONG pktmax, UWORD id, const UBYTE *qname,
++    UWORD qtype, UWORD qclass, LONG *pktlen)
++{
++    LONG pos = (LONG)sizeof(struct MDNSHeader), nlen;
++
++    if (pkt == NULL || qname == NULL || pktlen == NULL ||
++        (nlen = mdnsWireNameLength(qname)) < 0 || pos + nlen + 4 > pktmax) {
++        return -1;
++    }
++    mdnsInitHeader((struct MDNSHeader *)pkt, 0, 1);
++    ((struct MDNSHeader *)pkt)->id = htons(id);
++    memcpy(pkt + pos, qname, (size_t)nlen);
++    pos += nlen;
++    pkt[pos++] = (UBYTE)(qtype >> 8);
++    pkt[pos++] = (UBYTE)qtype;
++    pkt[pos++] = (UBYTE)(qclass >> 8);
++    pkt[pos++] = (UBYTE)qclass;
++    *pktlen = pos;
++    return 0;
++}
++
+ LONG
+ mdnsTxtNext(const char *text, LONG *pos, UBYTE *item, LONG max)
+ {
+diff --git a/workbench/network/mdns/mdns_dns.h b/workbench/network/mdns/mdns_dns.h
+index 503e8dfd6c49b263a4c9d5bcb49ef4fcdc60b712..f75f079015493b636f0b6eb7ec3f5d2a24e4c35d 100644
+--- a/workbench/network/mdns/mdns_dns.h
++++ b/workbench/network/mdns/mdns_dns.h
+@@ -42,14 +42,16 @@ struct MDNSHeader
+ 
+ struct MDNSQuestion
+ {
+-    char  qname[256];
++    char  qname[256];   /* as text, for presentation */
++    UBYTE qwire[256];   /* as wire labels, uncompressed: what is compared */
+     UWORD qtype;
+     UWORD qclass;
+ };
+ 
+ struct MDNSRecord
+ {
+-    char  name[256];
++    char  name[256];    /* as text, for presentation */
++    UBYTE wire[256];    /* as wire labels, uncompressed: what is compared */
+     UWORD type;
+     UWORD rclass;
+     ULONG ttl;
+@@ -63,6 +65,11 @@ struct MDNSRecord
+ };
+ 
+ LONG mdnsNameToWire(const char *name, UBYTE *buf, LONG buflen, LONG *used);
++/* wire names (mdns_dns.c) */
++LONG mdnsWireNameLength(const UBYTE *name);
++BOOL mdnsWireNameEqual(const UBYTE *a, const UBYTE *b);
++LONG mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name);
++BOOL mdnsWireNameFromText(const char *text, UBYTE *name);
+ LONG mdnsWireToName(const UBYTE *wire, LONG wirelen, LONG offset,
+     const UBYTE *pkt, LONG pktlen, char *name, LONG namelen);
+ LONG mdnsSkipName(const UBYTE *pkt, LONG pktlen, LONG offset);
+@@ -72,6 +79,11 @@ LONG mdnsParseQuestion(const UBYTE *pkt, LONG pktlen, LONG offset,
+     struct MDNSQuestion *q, LONG *consumed);
+ LONG mdnsParseRecord(const UBYTE *pkt, LONG pktlen, LONG offset,
+     struct MDNSRecord *r, LONG *consumed);
++LONG mdnsAppendRecordWire(UBYTE *pkt, LONG pktmax, LONG *pos, UWORD *ancount,
++    const UBYTE *name, UWORD type, UWORD rclass, ULONG ttl,
++    const UBYTE *rdata, UWORD rdlength);
++LONG mdnsBuildQueryWire(UBYTE *pkt, LONG pktmax, UWORD id, const UBYTE *qname,
++    UWORD qtype, UWORD qclass, LONG *pktlen);
+ LONG mdnsAppendRecord(UBYTE *pkt, LONG pktmax, LONG *pos, UWORD *ancount,
+     const char *name, UWORD type, UWORD rclass, ULONG ttl,
+     const UBYTE *rdata, UWORD rdlength);
+diff --git a/workbench/network/mdns/mdns_host.c b/workbench/network/mdns/mdns_host.c
+index a644b687c98345358b5f7cbdbb9a79000f2c7013..fe4acf0ce7e240f2b3527074b985dd3285476047 100644
+--- a/workbench/network/mdns/mdns_host.c
++++ b/workbench/network/mdns/mdns_host.c
+@@ -35,7 +35,7 @@ mdnsHostFqdn(const struct MDNSDaemon *md, char *buf, LONG buflen)
+         buf[n] = md->md_HostName[n];
+         n++;
+     }
+-    mdnsTextCopy(buf + n, buflen - n, "." MDNS_DOMAIN_LOCAL);
++    mdnsTextCopy(buf + n, buflen - n, ".local");
+ }
+ 
+ void
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index 254998e23f17ff0d57c7833a641ce5b3257bdef1..dd009fd0b06782f4f060e60f6c1e268fd567dd40 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -261,14 +261,14 @@ set_primary(struct Library *SocketBase, struct MDNSDaemon *md)
+     }
+ 
+     {
+-        char base[MDNS_MAX_HOST + 1];
++        char base[MDNSD_HOST_MAX + 1];
+         char *dot;
+ 
+         base[0] = '\0';
+-        if (gethostname(base, MDNS_MAX_HOST) != 0 || base[0] == '\0') {
++        if (gethostname(base, MDNSD_HOST_MAX) != 0 || base[0] == '\0') {
+             mdnsTextCopy(base, (LONG)sizeof(base), "aros");
+         }
+-        base[MDNS_MAX_HOST] = '\0';
++        base[MDNSD_HOST_MAX] = '\0';
+         /* over mDNS a host is its first label, in the mDNS domain */
+         if ((dot = strchr(base, '.')) != NULL) {
+             *dot = '\0';
+@@ -302,7 +302,7 @@ mdnsNetNameHost(struct MDNSDaemon *md)
+         number /= 10;
+     } while (number != 0);
+     /* a label has at most 63 characters */
+-    len = mdnsTextLength(md->md_HostName, MDNS_MAX_HOST);
++    len = mdnsTextLength(md->md_HostName, MDNSD_HOST_MAX);
+     if (len > 63 - 1 - n) {
+         len = 63 - 1 - n;
+     }
+diff --git a/workbench/network/mdns/mdns_packet.c b/workbench/network/mdns/mdns_packet.c
+index d1ddd148a88de1ed03221dc5143cb4feae4246be..7fc48f5f758b5fbef3183ed1f264d6886d28c4c8 100644
+--- a/workbench/network/mdns/mdns_packet.c
++++ b/workbench/network/mdns/mdns_packet.c
+@@ -80,11 +80,10 @@ handle_packet(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+             if (record.type == DNS_TYPE_PTR &&
+                 (record.rclass & 0x7fff) == DNS_CLASS_IN &&
+                 nknown < MDNS_KNOWN_MAX &&
+-                mdnsWireToName(pkt, pktlen, record.rdoffset, pkt, pktlen,
+-                    known[nknown].target,
+-                    (LONG)sizeof(known[nknown].target)) >= 0) {
+-                mdnsTextCopy(known[nknown].owner,
+-                    (LONG)sizeof(known[nknown].owner), record.name);
++                mdnsWireNameRead(pkt, pktlen, record.rdoffset,
++                    known[nknown].target) >= 0) {
++                memcpy(known[nknown].owner, record.wire,
++                    (size_t)mdnsWireNameLength(record.wire));
+                 known[nknown].ttl = record.ttl;
+                 nknown++;
+             }
+diff --git a/workbench/network/mdns/mdns_query.c b/workbench/network/mdns/mdns_query.c
+index 35e100c162e225efb582dbd2d972f4280615b5bd..3b012f90777316dff43ffa7a584964af584e0dd6 100644
+--- a/workbench/network/mdns/mdns_query.c
++++ b/workbench/network/mdns/mdns_query.c
+@@ -12,7 +12,7 @@
+ #include <string.h>
+ #include <netinet/in.h>
+ 
+-#include "mdnsd.h"
++#include "mdns_bonami.h"
+ #define QUERY_SESSIONS 8
+ #define QUERY_QUEUE 8
+ 
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index 8a0a3135fac7832d515df59754fc8702cf88cf5e..d1a2d1328b6ef253de06540ae6bf820aabc4d224 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -10,6 +10,14 @@
+  * instance's SRV with the host and port and its TXT, and the address of
+  * the host. The instance's name is probed and announced as the host's is,
+  * and changed to "Name (2)", "Name (3)" when another host has it.
++ *
++ * What a service is is its registration (dnssd_reg.h): counted labels and
++ * wire names, its TXT data as it goes on the wire, the addresses of a host
++ * it stands in for. Its names are kept built, as wire names, and compared
++ * with the wire names of what comes in (struct MDNSQuestion's qwire,
++ * struct MDNSRecord's wire): no name goes through text here. The front ends
++ * (dnssd_server.c, and the bonami.library port in mdns_client.c until it
++ * goes) make the registration and call mdnsRegAddCanonical().
+  */
+ 
+ #include <exec/types.h>
+@@ -26,166 +34,107 @@
+ /* a response stays within one Ethernet frame */
+ #define MDNS_RESPONSE_MAX   1400L
+ 
+-#define MDNS_TYPE_SERVICES  "_services._dns-sd._udp." MDNS_DOMAIN_LOCAL
++/* "_services._dns-sd._udp.local" (RFC 6763 section 9) */
++static const UBYTE services_name[] = {
++    9, '_', 's', 'e', 'r', 'v', 'i', 'c', 'e', 's',
++    7, '_', 'd', 'n', 's', '-', 's', 'd', 4, '_', 'u', 'd', 'p',
++    5, 'l', 'o', 'c', 'a', 'l', 0
++};
+ 
+ #define FOR_SERVICES(md, n) \
+     for ((n) = (md)->md_Services.lh_Head; (n)->ln_Succ != NULL; \
+         (n) = (n)->ln_Succ)
+ 
+-/* Adds text to what buf holds from position at; returns where it ends. */
+-static LONG
+-text_add(char *buf, LONG size, LONG at, const char *text)
++/* Its names, built again from its registration (after a rename). */
++static void
++names_build(struct MDNSRegisteredService *rs)
+ {
+-    mdnsTextCopy(buf + at, size - at, text);
+-    return at + mdnsTextLength(buf + at, size - at);
++    dnssd_reg_service_name(&rs->rs_Reg, rs->rs_Name);
++    dnssd_reg_type_name(&rs->rs_Reg, rs->rs_TypeName);
++    if (rs->rs_Reg.host_len != 0) {
++        dnssd_reg_host_name(&rs->rs_Reg, rs->rs_HostName);
++    }
+ }
+ 
+-/* A DNS-SD subtype is one underscored DNS label. Keep the same conservative
+- * LDH alphabet used for service labels; comparison on the wire is
+- * case-insensitive. */
++#define PROXY(rs)   ((rs)->rs_Reg.host_len != 0)
++
++/* Wire names, equal but for ASCII case. */
+ static BOOL
+-valid_subtype(const char *subtype)
++names_equal(const UBYTE *a, const UBYTE *b)
+ {
+-    LONG i;
+-    LONG length = mdnsTextLength(subtype, MDNS_MAX_SUBTYPE + 1);
+-
+-    if (length < 2 || length > MDNS_MAX_SUBTYPE || subtype[0] != '_') {
+-        return FALSE;
+-    }
+-    for (i = 1; i < length; i++) {
+-        UBYTE c = (UBYTE)subtype[i];
+-
+-        if (c >= 'A' && c <= 'Z') {
+-            c += 'a' - 'A';
+-        }
+-        if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') &&
+-            c != '-') {
+-            return FALSE;
+-        }
+-    }
+-    return TRUE;
++    return mdnsWireNameEqual(a, b);
+ }
+ 
+-/* "My\\.Printer._ipp._tcp.local": the instance's own label may hold dots
+- * and backslashes, escaped in the name as text (mdnsNameToWire()). */
+-static void
+-instance_fqdn(const struct MDNSRegisteredService *rs, char *buf, LONG size)
++/* This host's name as it is now, "<host>.local", as a wire name; its
++ * length, or -1. */
++static LONG
++own_host_name(const struct MDNSDaemon *md, UBYTE *out)
+ {
+-    LONG at = 0, i;
++    LONG n = 0;
+ 
+-    for (i = 0; rs->rs_Instance[i] != '\0' && at + 3 < size; i++) {
+-        if (rs->rs_Instance[i] == '.' || rs->rs_Instance[i] == '\\') {
+-            buf[at++] = '\\';
+-        }
+-        buf[at++] = rs->rs_Instance[i];
++    while (n < 63 && md->md_HostName[n] != '\0' && md->md_HostName[n] != '.') {
++        out[1 + n] = (UBYTE)md->md_HostName[n];
++        n++;
+     }
+-    buf[at] = '\0';
+-
+-    at = text_add(buf, size, at, ".");
+-    at = text_add(buf, size, at, rs->rs_Type);
+-    at = text_add(buf, size, at, ".");
+-    text_add(buf, size, at, rs->rs_Domain);
+-}
+-
+-/* "_ipp._tcp.local" */
+-static void
+-type_fqdn(const struct MDNSRegisteredService *rs, char *buf, LONG size)
+-{
+-    LONG at = text_add(buf, size, 0, rs->rs_Type);
+-
+-    at = text_add(buf, size, at, ".");
+-    text_add(buf, size, at, rs->rs_Domain);
++    if (n == 0) {
++        return -1;
++    }
++    out[0] = (UBYTE)n;
++    memcpy(out + 1 + n, "\5local", 7);  /* with the root label */
++    return 1 + n + 7;
+ }
+ 
+-/* "_printer._sub._ipp._tcp.local" */
+-static void
+-subtype_fqdn(const struct MDNSRegisteredService *rs, LONG subtype,
+-    char *buf, LONG size)
++/* The host an instance is on: this one, under the name it has now, or the
++ * one its client named. */
++static LONG
++target_name(const struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
++    UBYTE *out)
+ {
+-    LONG at = text_add(buf, size, 0, rs->rs_Subtypes[subtype]);
++    if (PROXY(rs)) {
++        LONG n = mdnsWireNameLength(rs->rs_HostName);
+ 
+-    at = text_add(buf, size, at, "._sub.");
+-    at = text_add(buf, size, at, rs->rs_Type);
+-    at = text_add(buf, size, at, ".");
+-    text_add(buf, size, at, rs->rs_Domain);
++        memcpy(out, rs->rs_HostName, (size_t)n);
++        return n;
++    }
++    return own_host_name(md, out);
+ }
+ 
++/* The index of the subtype whose name is name, or -1. */
+ static LONG
+-subtype_index(const struct MDNSRegisteredService *rs, const char *name)
++subtype_index(const struct MDNSRegisteredService *rs, const UBYTE *name)
+ {
++    UBYTE sub[DNSSD_REG_NAME_MAX];
+     LONG i;
+-    char fqdn[256];
+ 
+-    for (i = 0; i < rs->rs_SubtypeCount; i++) {
+-        subtype_fqdn(rs, i, fqdn, (LONG)sizeof(fqdn));
+-        if (Stricmp(name, fqdn) == 0) {
++    for (i = 0; i < rs->rs_Reg.subtype_count; i++) {
++        if (dnssd_reg_subtype_name(&rs->rs_Reg, (unsigned)i, sub) != 0 &&
++            names_equal(name, sub)) {
+             return i;
+         }
+     }
+     return -1;
+ }
+ 
+-/* The host an instance is on: this one, under the name it has now, or the
+- * one its client named. */
+-static void
+-target_fqdn(const struct MDNSDaemon *md,
+-    const struct MDNSRegisteredService *rs, char *buf, LONG size)
+-{
+-    if (rs->rs_Proxy) {
+-        mdnsTextCopy(buf, size, rs->rs_HostTarget);
+-    } else {
+-        mdnsHostFqdn(md, buf, size);
+-    }
+-}
+-
+ /* The data of an SRV record: priority and weight, which are 0, the port,
+  * and the host's name. Returns its length, or -1. */
+ static LONG
+ srv_data(const struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+     UBYTE *data, LONG size)
+ {
+-    char target[256];
+-    LONG wirelen;
++    UBYTE target[256];
++    LONG n = target_name(md, rs, target);
+ 
+-    target_fqdn(md, rs, target, (LONG)sizeof(target));
+-    if (size < 6 ||
+-        mdnsNameToWire(target, data + 6, size - 6, &wirelen) != 0) {
++    if (n < 0 || 6 + n > size) {
+         return -1;
+     }
+     data[0] = 0;
+     data[1] = 0;
+     data[2] = 0;
+     data[3] = 0;
+-    data[4] = (UBYTE)((rs->rs_Port >> 8) & 0xFF);
+-    data[5] = (UBYTE)(rs->rs_Port & 0xFF);
+-    return 6 + wirelen;
+-}
+-
+-/*
+- * TXT data from a bonami.library client's text: "key=value" items with a
+- * space between them, each a string of its own (RFC 6763 section 6). Its
+- * length.
+- */
+-static UWORD
+-txt_from_text(const char *text, UBYTE *data, LONG size)
+-{
+-    LONG length = 0;
+-    LONG pos = 0;
+-
+-    for (;;) {
+-        UBYTE item[255];
+-        LONG len = mdnsTxtNext(text, &pos, item, (LONG)sizeof(item));
+-
+-        if (len < 0) {
+-            break;
+-        }
+-        if (len > 0 && length + 1 + len <= size) {
+-            data[length++] = (UBYTE)len;
+-            memcpy(data + length, item, (size_t)len);
+-            length += len;
+-        }
+-    }
+-    return (UWORD)length;
++    data[4] = (UBYTE)((rs->rs_Reg.port >> 8) & 0xFF);
++    data[5] = (UBYTE)(rs->rs_Reg.port & 0xFF);
++    memcpy(data + 6, target, (size_t)n);
++    return 6 + n;
+ }
+ 
+ /* The data of the TXT record, where it is. An instance always has one:
+@@ -227,19 +176,19 @@ txt_set(struct MDNSRegisteredService *rs, const UBYTE *data, UWORD length)
+ 
+ /* A proxied host's address record type, A or AAAA. */
+ static UWORD
+-address_type(const struct DNSSDAddress *a)
++address_type(const struct dnssd_model_wire_address *a)
+ {
+-    return a->da_Family == DNSSD_FAMILY_IPV6 ? DNS_TYPE_AAAA : DNS_TYPE_A;
++    return a->family == DNSSD_MODEL_ADDR_IPV6 ? DNS_TYPE_AAAA : DNS_TYPE_A;
+ }
+ 
+ /* Is a proxied host's address published on the link of slot ifindex? One
+  * with a zone (an IPv6 link-local one) only on that link. */
+ static BOOL
+-address_on_link(const struct MDNSDaemon *md, const struct DNSSDAddress *a,
+-    LONG ifindex)
++address_on_link(const struct MDNSDaemon *md,
++    const struct dnssd_model_wire_address *a, LONG ifindex)
+ {
+-    return a->da_Interface == 0 || ifindex < 0 || ifindex >= md->md_IfCount ||
+-        md->md_Ifs[ifindex].mi_Index == a->da_Interface;
++    return a->interface_index == 0 || ifindex < 0 || ifindex >= md->md_IfCount ||
++        md->md_Ifs[ifindex].mi_Index == a->interface_index;
+ }
+ 
+ /* A resolver that speaks plain DNS keeps no mDNS cache: ten seconds at
+@@ -305,25 +254,20 @@ service_append(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+      * fit one - a large TXT - goes in a packet of its own, up to the
+      * largest an mDNS packet may be (RFC 6762 section 17) */
+     LONG max = ancount == 0 ? (LONG)MDNS_MAX_PACKET : MDNS_RESPONSE_MAX;
+-    char instance[256];
+-    char type[256];
+-    UBYTE data[512];
++    UBYTE data[6 + 256], target[256];
+     LONG length;
+ 
+-    instance_fqdn(rs, instance, (LONG)sizeof(instance));
+-    type_fqdn(rs, type, (LONG)sizeof(type));
+-
+     /* A PTR record is shared by every instance of the type, so it does not
+      * carry the cache-flush bit (RFC 6762 section 10.2). */
+-    if (mdnsNameToWire(instance, data, (LONG)sizeof(data), &length) != 0 ||
+-        mdnsAppendRecord(pkt, max, &pos, &ancount, type,
+-            DNS_TYPE_PTR, DNS_CLASS_IN, ttl, data, (UWORD)length) != 0) {
++    if (mdnsAppendRecordWire(pkt, max, &pos, &ancount, rs->rs_TypeName,
++            DNS_TYPE_PTR, DNS_CLASS_IN, ttl, rs->rs_Name,
++            (UWORD)mdnsWireNameLength(rs->rs_Name)) != 0) {
+         return FALSE;
+     }
+ 
+     length = srv_data(md, rs, data, (LONG)sizeof(data));
+     if (length < 0 ||
+-        mdnsAppendRecord(pkt, max, &pos, &ancount, instance,
++        mdnsAppendRecordWire(pkt, max, &pos, &ancount, rs->rs_Name,
+             DNS_TYPE_SRV, unique, srvttl, data, (UWORD)length) != 0) {
+         return FALSE;
+     }
+@@ -332,7 +276,7 @@ service_append(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+         const UBYTE *txt;
+ 
+         length = txt_ref(rs, &txt);
+-        if (mdnsAppendRecord(pkt, max, &pos, &ancount, instance,
++        if (mdnsAppendRecordWire(pkt, max, &pos, &ancount, rs->rs_Name,
+                 DNS_TYPE_TXT, unique, ttl, txt, (UWORD)length) != 0) {
+             return FALSE;
+         }
+@@ -340,34 +284,30 @@ service_append(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+ 
+     /* The address of the SRV record's host, so that whoever receives this
+      * need not ask for it. */
+-    if (rs->rs_Proxy && withAddr) {
+-        char target[256];
++    if (PROXY(rs) && withAddr) {
+         UWORD i;
+ 
+-        target_fqdn(md, rs, target, (LONG)sizeof(target));
+-        for (i = 0; i < rs->rs_HostAddrCount; i++) {
+-            const struct DNSSDAddress *a = &rs->rs_HostAddrs[i];
++        for (i = 0; i < rs->rs_Reg.address_count; i++) {
++            const struct dnssd_model_wire_address *a = &rs->rs_Reg.addresses[i];
+ 
+             if (!address_on_link(md, a, ifindex)) {
+                 continue;
+             }
+-            if (mdnsAppendRecord(pkt, max, &pos, &ancount,
+-                    target, address_type(a), unique,
+-                    reply_ttl(md, goodbye ? 0 : MDNS_TTL_HOST), a->da_Bytes,
+-                    a->da_Length) != 0) {
++            if (mdnsAppendRecordWire(pkt, max, &pos, &ancount,
++                    rs->rs_HostName, address_type(a), unique,
++                    reply_ttl(md, goodbye ? 0 : MDNS_TTL_HOST), a->bytes,
++                    a->length) != 0) {
+                 return FALSE;
+             }
+         }
+     }
+-    if (!rs->rs_Proxy && withAddr && !goodbye) {
++    if (!PROXY(rs) && withAddr && !goodbye && own_host_name(md, target) > 0) {
+         static const UWORD families[2] = {
+             DNSSD_ADDRESS_IPV4, DNSSD_ADDRESS_IPV6
+         };
+         static const UWORD types[2] = { DNS_TYPE_A, DNS_TYPE_AAAA };
+-        char target[256];
+         size_t family;
+ 
+-        target_fqdn(md, rs, target, (LONG)sizeof(target));
+         for (family = 0u; family < 2u; ++family) {
+             size_t ordinal;
+ 
+@@ -377,7 +317,7 @@ service_append(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+ 
+                 if (address == NULL)
+                     break;
+-                if (mdnsAppendRecord(pkt, max, &pos, &ancount,
++                if (mdnsAppendRecordWire(pkt, max, &pos, &ancount,
+                         target, types[family], unique,
+                         reply_ttl(md, MDNS_TTL_HOST), address->value.bytes,
+                         address->value.length) != 0)
+@@ -394,8 +334,8 @@ service_append(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+ static UWORD
+ all_subtypes(const struct MDNSRegisteredService *rs)
+ {
+-    return rs->rs_SubtypeCount == 0 ? 0 :
+-        (UWORD)((1UL << rs->rs_SubtypeCount) - 1);
++    return rs->rs_Reg.subtype_count == 0 ? 0 :
++        (UWORD)((1UL << rs->rs_Reg.subtype_count) - 1);
+ }
+ 
+ /* Append one subtype's shared PTR. Its target is the ordinary instance
+@@ -405,19 +345,16 @@ subtype_append(const struct MDNSDaemon *md,
+     const struct MDNSRegisteredService *rs, LONG subtype, BOOL goodbye,
+     UBYTE *pkt, LONG *posp, UWORD *ancountp)
+ {
+-    char instance[256];
+-    char owner[256];
+-    UBYTE data[256];
+-    LONG length, pos = *posp;
++    UBYTE owner[DNSSD_REG_NAME_MAX];
++    LONG pos = *posp;
+     UWORD ancount = *ancountp;
+     ULONG ttl = reply_ttl(md, goodbye ? 0 :
+         (rs->rs_TTL != 0 ? rs->rs_TTL : MDNS_TTL_OTHER));
+ 
+-    instance_fqdn(rs, instance, (LONG)sizeof(instance));
+-    subtype_fqdn(rs, subtype, owner, (LONG)sizeof(owner));
+-    if (mdnsNameToWire(instance, data, (LONG)sizeof(data), &length) != 0 ||
+-        mdnsAppendRecord(pkt, MDNS_RESPONSE_MAX, &pos, &ancount, owner,
+-            DNS_TYPE_PTR, DNS_CLASS_IN, ttl, data, (UWORD)length) != 0) {
++    if (dnssd_reg_subtype_name(&rs->rs_Reg, (unsigned)subtype, owner) == 0 ||
++        mdnsAppendRecordWire(pkt, MDNS_RESPONSE_MAX, &pos, &ancount, owner,
++            DNS_TYPE_PTR, DNS_CLASS_IN, ttl, rs->rs_Name,
++            (UWORD)mdnsWireNameLength(rs->rs_Name)) != 0) {
+         return FALSE;
+     }
+     *posp = pos;
+@@ -446,7 +383,7 @@ subtypes_send(struct MDNSDaemon *md, struct MDNSRegisteredService *rs,
+         if (md->md_SendIf >= 0 && i != md->md_SendIf) {
+             continue;
+         }
+-        for (subtype = 0; subtype < rs->rs_SubtypeCount; subtype++) {
++        for (subtype = 0; subtype < rs->rs_Reg.subtype_count; subtype++) {
+             if ((mask & (1U << subtype)) == 0) {
+                 continue;
+             }
+@@ -490,7 +427,7 @@ subtypes_reflect(struct MDNSDaemon *md,
+     LONG subtype, pos = mdnsResponseBegin(md, pkt);
+     UWORD ancount = 0;
+ 
+-    for (subtype = 0; subtype < rs->rs_SubtypeCount; subtype++) {
++    for (subtype = 0; subtype < rs->rs_Reg.subtype_count; subtype++) {
+         if (!subtype_append(md, rs, subtype, goodbye, pkt, &pos, &ancount)) {
+             if (ancount != 0) {
+                 hdr->ancount = htons(ancount);
+@@ -519,9 +456,7 @@ type_reflect(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+ {
+     UBYTE *pkt = md->md_TxBuf;
+     struct MDNSHeader *hdr = (struct MDNSHeader *)pkt;
+-    char type[256];
+-    UBYTE target[256];
+-    LONG pos, targetlen;
++    LONG pos;
+     UWORD ancount = 0;
+ 
+     if (goodbye) {
+@@ -532,20 +467,16 @@ type_reflect(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+                 (const struct MDNSRegisteredService *)n;
+ 
+             if (other != rs && other->rs_State == MDNS_NAME_ANNOUNCED &&
+-                Stricmp(other->rs_Type, rs->rs_Type) == 0) {
++                names_equal(other->rs_TypeName, rs->rs_TypeName)) {
+                 return;
+             }
+         }
+     }
+-    type_fqdn(rs, type, (LONG)sizeof(type));
+-    if (mdnsNameToWire(type, target, (LONG)sizeof(target), &targetlen) != 0) {
+-        return;
+-    }
+     pos = mdnsResponseBegin(md, pkt);
+-    if (mdnsAppendRecord(pkt, MDNS_RESPONSE_MAX, &pos, &ancount,
+-            MDNS_TYPE_SERVICES, DNS_TYPE_PTR, DNS_CLASS_IN,
+-            reply_ttl(md, goodbye ? 0 : MDNS_TTL_OTHER), target,
+-            (UWORD)targetlen) != 0) {
++    if (mdnsAppendRecordWire(pkt, MDNS_RESPONSE_MAX, &pos, &ancount,
++            services_name, DNS_TYPE_PTR, DNS_CLASS_IN,
++            reply_ttl(md, goodbye ? 0 : MDNS_TTL_OTHER), rs->rs_TypeName,
++            (UWORD)mdnsWireNameLength(rs->rs_TypeName)) != 0) {
+         return;
+     }
+     hdr->ancount = htons(ancount);
+@@ -558,7 +489,7 @@ service_reflect(struct MDNSDaemon *md, struct MDNSRegisteredService *rs,
+ {
+     UBYTE *pkt = md->md_TxBuf;
+     struct MDNSHeader *hdr = (struct MDNSHeader *)pkt;
+-    LONG pos = mdnsResponseBegin(md, pkt);
++    LONG pos;
+     UWORD ancount = 0;
+ 
+     subtypes_reflect(md, rs, goodbye, ifindex, consumers, queryHandle);
+@@ -734,7 +665,7 @@ answers_flush(struct MDNSDaemon *md, ULONG now)
+             families |= rs->rs_AnswerFamilies;
+             /* the host's address once; a stand-in's host has its own */
+             if (!service_append(md, rs, FALSE, i, pkt, &pos, &ancount,
+-                    rs->rs_Proxy || !addrDone)) {
++                    PROXY(rs) || !addrDone)) {
+                 /* full: send what there is and start another */
+                 if (ancount != 0) {
+                     hdr->ancount = htons(ancount);
+@@ -750,7 +681,7 @@ answers_flush(struct MDNSDaemon *md, ULONG now)
+                     continue;
+                 }
+             }
+-            if (!rs->rs_Proxy) {
++            if (!PROXY(rs)) {
+                 addrDone = TRUE;
+             }
+             rs->rs_Multicast = mdnsNow();
+@@ -861,6 +792,7 @@ mdnsRegRestartAll(struct MDNSDaemon *md)
+         struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+ 
+         rs->rs_State = MDNS_NAME_PROBING;
++        rs->rs_Reg.state = DNSSD_REG_PENDING;
+         rs->rs_Step = 0;
+         rs->rs_NextTick = mdnsTicks();
+         rs->rs_AnswerTick = 0;
+@@ -884,15 +816,12 @@ service_probe(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
+ {
+     UBYTE *pkt = md->md_TxBuf;
+     struct MDNSHeader *hdr = (struct MDNSHeader *)pkt;
+-    char instance[256], target[256];
+     UBYTE data[6 + 256];
+     const UBYTE *txt;
+     LONG pos, slot;
+     UWORD qclass = (UWORD)(DNS_CLASS_IN | (rs->rs_Step == 0 ? DNS_QU_BIT : 0));
+     UWORD saved = md->md_SendFamily;
+ 
+-    instance_fqdn(rs, instance, (LONG)sizeof(instance));
+-    target_fqdn(md, rs, target, (LONG)sizeof(target));
+     /* every record that is to be unique is probed for (RFC 6762 section
+      * 8.1): the instance's SRV and TXT, and the addresses of a host it
+      * stands in for - those of a link only on that link */
+@@ -901,17 +830,17 @@ service_probe(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
+         LONG length = srv_data(md, rs, data, (LONG)sizeof(data));
+ 
+         if (length < 0 ||
+-            mdnsBuildQuery(pkt, (LONG)MDNS_MAX_PACKET, 0, instance, DNS_TYPE_ANY,
+-                qclass, &pos) != 0) {
++            mdnsBuildQueryWire(pkt, (LONG)MDNS_MAX_PACKET, 0, rs->rs_Name,
++                DNS_TYPE_ANY, qclass, &pos) != 0) {
+             return;
+         }
+-        if (rs->rs_Proxy && rs->rs_HostAddrCount != 0) {
+-            LONG used;
++        if (PROXY(rs)) {
++            LONG used = mdnsWireNameLength(rs->rs_HostName);
+ 
+-            if (mdnsNameToWire(target, pkt + pos, (LONG)MDNS_MAX_PACKET - pos - 4,
+-                    &used) != 0) {
++            if (pos + used + 4 > (LONG)MDNS_MAX_PACKET) {
+                 return;
+             }
++            memcpy(pkt + pos, rs->rs_HostName, (size_t)used);
+             pos += used;
+             pkt[pos++] = 0;
+             pkt[pos++] = DNS_TYPE_ANY;
+@@ -919,25 +848,25 @@ service_probe(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
+             pkt[pos++] = (UBYTE)qclass;
+             hdr->qdcount = htons(2);
+         }
+-        if (mdnsAppendRecord(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
+-                instance, DNS_TYPE_SRV, DNS_CLASS_IN, MDNS_TTL_HOST, data,
++        if (mdnsAppendRecordWire(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
++                rs->rs_Name, DNS_TYPE_SRV, DNS_CLASS_IN, MDNS_TTL_HOST, data,
+                 (UWORD)length) != 0) {
+             return;
+         }
+         length = txt_ref(rs, &txt);
+-        if (mdnsAppendRecord(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
+-                instance, DNS_TYPE_TXT, DNS_CLASS_IN,
++        if (mdnsAppendRecordWire(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
++                rs->rs_Name, DNS_TYPE_TXT, DNS_CLASS_IN,
+                 rs->rs_TTL != 0 ? rs->rs_TTL : MDNS_TTL_OTHER, txt,
+                 (UWORD)length) != 0) {
+             return;
+         }
+-        for (i = 0; rs->rs_Proxy && i < rs->rs_HostAddrCount; i++) {
+-            const struct DNSSDAddress *a = &rs->rs_HostAddrs[i];
++        for (i = 0; PROXY(rs) && i < rs->rs_Reg.address_count; i++) {
++            const struct dnssd_model_wire_address *a = &rs->rs_Reg.addresses[i];
+ 
+             if (address_on_link(md, a, slot) &&
+-                mdnsAppendRecord(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
+-                    target, address_type(a), DNS_CLASS_IN, MDNS_TTL_HOST,
+-                    a->da_Bytes, a->da_Length) != 0) {
++                mdnsAppendRecordWire(pkt, (LONG)MDNS_MAX_PACKET, &pos, &nscount,
++                    rs->rs_HostName, address_type(a), DNS_CLASS_IN, MDNS_TTL_HOST,
++                    a->bytes, a->length) != 0) {
+                 return;
+             }
+         }
+@@ -948,52 +877,8 @@ service_probe(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
+     }
+ }
+ 
+-/* "Name" becomes "Name (2)", "Name (2)" becomes "Name (3)". */
+-static void
+-service_rename_next(struct MDNSRegisteredService *rs)
+-{
+-    char *name = rs->rs_Instance;
+-    LONG len = mdnsTextLength(name, MDNS_MAX_NAME);
+-    LONG open = len;
+-    ULONG number = 1;
+-    char digits[12];
+-    LONG n = 0;
+-
+-    if (len >= 4 && name[len - 1] == ')') {
+-        LONG i = len - 2;
+-
+-        while (i > 0 && name[i] >= '0' && name[i] <= '9') {
+-            i--;
+-        }
+-        if (i < len - 2 && i > 0 && name[i] == '(' && name[i - 1] == ' ') {
+-            LONG d;
+-
+-            number = 0;
+-            for (d = i + 1; d < len - 1; d++) {
+-                number = number * 10 + (ULONG)(name[d] - '0');
+-            }
+-            open = i - 1;
+-        }
+-    }
+-    number++;
+-    /* room for " (4294967295)" */
+-    if (open > 63 - 13) {
+-        open = 63 - 13;
+-    }
+-    do {
+-        digits[n++] = (char)('0' + number % 10);
+-        number /= 10;
+-    } while (number != 0);
+-    name[open++] = ' ';
+-    name[open++] = '(';
+-    while (n > 0) {
+-        name[open++] = digits[--n];
+-    }
+-    name[open++] = ')';
+-    name[open] = '\0';
+-}
+-
+-/* Do not rename into a name another local service already owns. */
++/* The next name after a conflict ("Name (2)", dnssd_reg_rename()), not
++ * one another local service of the type already owns. */
+ static void
+ service_rename(const struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+ {
+@@ -1002,20 +887,19 @@ service_rename(const struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+     do {
+         struct Node *n;
+ 
+-        service_rename_next(rs);
++        dnssd_reg_rename(&rs->rs_Reg);
+         used = FALSE;
+         FOR_SERVICES(md, n) {
+             const struct MDNSRegisteredService *other =
+                 (const struct MDNSRegisteredService *)n;
+ 
+-            if (other != rs && Stricmp(other->rs_Instance, rs->rs_Instance) == 0 &&
+-                Stricmp(other->rs_Type, rs->rs_Type) == 0 &&
+-                Stricmp(other->rs_Domain, rs->rs_Domain) == 0) {
++            if (other != rs && dnssd_reg_same_service(&other->rs_Reg, &rs->rs_Reg)) {
+                 used = TRUE;
+                 break;
+             }
+         }
+     } while (used);
++    names_build(rs);
+ }
+ 
+ /*
+@@ -1041,21 +925,22 @@ mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r,
+             struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+             UWORD i;
+ 
+-            if (!rs->rs_Proxy || rs->rs_Notify == NULL ||
++            if (!PROXY(rs) || rs->rs_Notify == NULL ||
+                 rs->rs_State == MDNS_NAME_CONFLICT ||
+-                Stricmp(rs->rs_HostTarget, r->name) != 0) {
++                !names_equal(rs->rs_HostName, r->wire)) {
+                 continue;
+             }
+-            for (i = 0; i < rs->rs_HostAddrCount; i++) {
+-                const struct DNSSDAddress *a = &rs->rs_HostAddrs[i];
++            for (i = 0; i < rs->rs_Reg.address_count; i++) {
++                const struct dnssd_model_wire_address *a = &rs->rs_Reg.addresses[i];
+ 
+-                if (address_type(a) == r->type && a->da_Length == r->rdlength &&
+-                    memcmp(a->da_Bytes, r->rdata, a->da_Length) == 0) {
++                if (address_type(a) == r->type && a->length == r->rdlength &&
++                    memcmp(a->bytes, r->rdata, a->length) == 0) {
+                     break;
+                 }
+             }
+-            if (i == rs->rs_HostAddrCount) {
++            if (i == rs->rs_Reg.address_count) {
+                 rs->rs_State = MDNS_NAME_CONFLICT;
++                rs->rs_Reg.state = DNSSD_REG_CONFLICT;
+                 rs->rs_NextTick = mdnsTicks();
+             }
+         }
+@@ -1067,27 +952,25 @@ mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r,
+     }
+     FOR_SERVICES(md, n) {
+         struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+-        char instance[256];
+-        instance_fqdn(rs, instance, (LONG)sizeof(instance));
+-        if (Stricmp(instance, r->name) != 0) {
++
++        if (!names_equal(rs->rs_Name, r->wire)) {
+             continue;
+         }
+         if (r->type == DNS_TYPE_SRV) {
+-            char target[256], theirs[256];
++            UBYTE target[256], theirs[256];
+ 
+             if (r->rdlength < 7 ||
+                 mdnsSkipName(pkt, pktlen, r->rdoffset + 6) !=
+                     r->rdoffset + r->rdlength ||
+-                mdnsWireToName(pkt, pktlen, r->rdoffset + 6, pkt, pktlen,
+-                    theirs, (LONG)sizeof(theirs)) < 0) {
++                mdnsWireNameRead(pkt, pktlen, r->rdoffset + 6, theirs) < 0) {
+                 continue;
+             }
+-            target_fqdn(md, rs, target, (LONG)sizeof(target));
+-            if (r->rdata[0] == 0 && r->rdata[1] == 0 &&
++            if (target_name(md, rs, target) > 0 &&
++                r->rdata[0] == 0 && r->rdata[1] == 0 &&
+                 r->rdata[2] == 0 && r->rdata[3] == 0 &&
+-                r->rdata[4] == (UBYTE)(rs->rs_Port >> 8) &&
+-                r->rdata[5] == (UBYTE)rs->rs_Port &&
+-                Stricmp(target, theirs) == 0) {
++                r->rdata[4] == (UBYTE)(rs->rs_Reg.port >> 8) &&
++                r->rdata[5] == (UBYTE)rs->rs_Reg.port &&
++                names_equal(target, theirs)) {
+                 continue;
+             }
+         } else {
+@@ -1104,11 +987,26 @@ mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r,
+         }
+         service_rename(md, rs);
+         rs->rs_State = MDNS_NAME_PROBING;
++        rs->rs_Reg.state = DNSSD_REG_PENDING;
+         rs->rs_Step = 0;
+         rs->rs_NextTick = mdnsTicks() + MDNS_PROBE_TICKS;
+     }
+ }
+ 
++/* ASCII letters of a wire name in lower case (its length bytes, below 64,
++ * are no letters). */
++static void
++name_lower(UBYTE *name, LONG length)
++{
++    LONG i;
++
++    for (i = 0; i < length; i++) {
++        if (name[i] >= 'A' && name[i] <= 'Z') {
++            name[i] = (UBYTE)(name[i] + ('a' - 'A'));
++        }
++    }
++}
++
+ /*
+  * A record as it is compared when two hosts probe for one name: the data
+  * with no name compressed (RFC 6762 section 8.2). Returns its length, or
+@@ -1118,8 +1016,8 @@ static LONG
+ probe_rdata(const struct MDNSRecord *r, const UBYTE *pkt, LONG pktlen,
+     UBYTE *out, LONG outmax)
+ {
+-    char target[256];
+-    LONG wirelen, i;
++    UBYTE target[256];
++    LONG wirelen;
+ 
+     if (r->type != DNS_TYPE_SRV) {
+         if ((LONG)r->rdlength > outmax) {
+@@ -1131,19 +1029,13 @@ probe_rdata(const struct MDNSRecord *r, const UBYTE *pkt, LONG pktlen,
+     /* priority, weight and port, then a name that may be compressed */
+     if (r->rdlength < 7 || outmax < 6 ||
+         mdnsSkipName(pkt, pktlen, r->rdoffset + 6) != r->rdoffset + r->rdlength ||
+-        mdnsWireToName(pkt, pktlen, r->rdoffset + 6, pkt, pktlen, target,
+-            (LONG)sizeof(target)) < 0) {
+-        return -1;
+-    }
+-    for (i = 0; target[i] != '\0'; i++) {
+-        if (target[i] >= 'A' && target[i] <= 'Z') {
+-            target[i] = (char)(target[i] + ('a' - 'A'));
+-        }
+-    }
+-    if (mdnsNameToWire(target, out + 6, outmax - 6, &wirelen) != 0) {
++        mdnsWireNameRead(pkt, pktlen, r->rdoffset + 6, target) < 0 ||
++        (wirelen = mdnsWireNameLength(target)) < 0 || 6 + wirelen > outmax) {
+         return -1;
+     }
++    name_lower(target, wirelen);
+     memcpy(out, r->rdata, 6);
++    memcpy(out + 6, target, (size_t)wirelen);
+     return 6 + wirelen;
+ }
+ 
+@@ -1177,7 +1069,7 @@ probe_compare(UWORD classA, UWORD typeA, const UBYTE *a, LONG lenA,
+  * longer one is later. <0 when this host's set (n records) is the
+  * earlier - it gives way - 0 when they are the same, >0 when it is later.
+  */
+-#define PROBE_SET_MAX   (MDNS_PROXY_ADDRESSES + 2)
++#define PROBE_SET_MAX   (DNSSD_REG_ADDRESSES + 2)
+ 
+ struct ProbeRecord
+ {
+@@ -1204,7 +1096,7 @@ probe_sort(struct ProbeRecord *set, LONG n)
+ }
+ 
+ static LONG
+-probe_tiebreak(struct ProbeRecord *mine, LONG n, const char *name,
++probe_tiebreak(struct ProbeRecord *mine, LONG n, const UBYTE *name,
+     const struct MDNSRecord *theirs, LONG count, const UBYTE *pkt, LONG pktlen)
+ {
+     /* their data, uncompressed, in storage of its own: mdnsd has one task */
+@@ -1215,7 +1107,7 @@ probe_tiebreak(struct ProbeRecord *mine, LONG n, const char *name,
+     for (i = 0; i < count && m < MDNS_PROPOSED_MAX; i++) {
+         LONG length;
+ 
+-        if (Stricmp(theirs[i].name, name) != 0 ||
++        if (!names_equal(theirs[i].wire, name) ||
+             (length = probe_rdata(&theirs[i], pkt, pktlen, data[m],
+                 (LONG)sizeof(data[m]))) < 0) {
+             continue;
+@@ -1270,45 +1162,38 @@ mdnsRegHandleProbe(const struct MDNSDaemon *md,
+     FOR_SERVICES(md, n) {
+         struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+         struct ProbeRecord mine[PROBE_SET_MAX];
+-        char name[256];
+-        LONG k, i;
++        LONG k;
+ 
+         if (rs->rs_State != MDNS_NAME_PROBING || rs->rs_Step == 0) {
+             continue;
+         }
+         /* the instance: its TXT and SRV, the SRV's name in lower case */
+-        instance_fqdn(rs, name, (LONG)sizeof(name));
+         mine[1].pr_Length = srv_data(md, rs, srv, (LONG)sizeof(srv));
+         if (mine[1].pr_Length < 0) {
+             continue;
+         }
+-        for (i = 6; i < mine[1].pr_Length; i++) {
+-            if (srv[i] >= 'A' && srv[i] <= 'Z') {
+-                srv[i] += 'a' - 'A';
+-            }
+-        }
++        name_lower(srv + 6, mine[1].pr_Length - 6);
+         mine[0].pr_Class = mine[1].pr_Class = DNS_CLASS_IN;
+         mine[0].pr_Type = DNS_TYPE_TXT;
+         mine[0].pr_Length = txt_ref(rs, &mine[0].pr_Data);
+         mine[1].pr_Type = DNS_TYPE_SRV;
+         mine[1].pr_Data = srv;
+-        if (probe_tiebreak(mine, 2, name, theirs, count, pkt, pktlen) < 0) {
++        if (probe_tiebreak(mine, 2, rs->rs_Name, theirs, count, pkt, pktlen) < 0) {
+             rs->rs_Step = 0;
+             rs->rs_NextTick = mdnsTicks() + 50;
+             continue;
+         }
+         /* the host it stands in for: its addresses */
+-        if (!rs->rs_Proxy || rs->rs_HostAddrCount == 0) {
++        if (!PROXY(rs)) {
+             continue;
+         }
+-        for (k = 0; k < rs->rs_HostAddrCount; k++) {
++        for (k = 0; k < rs->rs_Reg.address_count; k++) {
+             mine[k].pr_Class = DNS_CLASS_IN;
+-            mine[k].pr_Type = address_type(&rs->rs_HostAddrs[k]);
+-            mine[k].pr_Length = rs->rs_HostAddrs[k].da_Length;
+-            mine[k].pr_Data = rs->rs_HostAddrs[k].da_Bytes;
++            mine[k].pr_Type = address_type(&rs->rs_Reg.addresses[k]);
++            mine[k].pr_Length = rs->rs_Reg.addresses[k].length;
++            mine[k].pr_Data = rs->rs_Reg.addresses[k].bytes;
+         }
+-        target_fqdn(md, rs, name, (LONG)sizeof(name));
+-        if (probe_tiebreak(mine, k, name, theirs, count, pkt, pktlen) < 0) {
++        if (probe_tiebreak(mine, k, rs->rs_HostName, theirs, count, pkt, pktlen) < 0) {
+             rs->rs_Step = 0;
+             rs->rs_NextTick = mdnsTicks() + 50;
+         }
+@@ -1347,7 +1232,7 @@ mdnsRegTick(struct MDNSDaemon *md)
+ 
+             if (notify != NULL) {
+                 rs->rs_Notify = NULL;           /* told once */
+-                notify(rs->rs_NotifyData, rs, MDNSERR_DUPLICATE);
++                notify(rs->rs_NotifyData, rs, MDNSD_ERR_DUPLICATE);
+             }
+             continue;
+         }
+@@ -1364,15 +1249,16 @@ mdnsRegTick(struct MDNSDaemon *md)
+             }
+             /* Nobody objected: the name is this host's. */
+             rs->rs_State = MDNS_NAME_ANNOUNCED;
++            rs->rs_Reg.state = DNSSD_REG_ESTABLISHED;
+             rs->rs_Step = 1;
+             rs->rs_NextTick = now + 50;
+             service_send(md, rs, FALSE, all_subtypes(rs));
+             if (rs->rs_Notify != NULL) {
+-                rs->rs_Notify(rs->rs_NotifyData, rs, MDNS_OK);
++                rs->rs_Notify(rs->rs_NotifyData, rs, MDNSD_OK);
+             }
+         } else if (rs->rs_Step < MDNS_ANNOUNCE_COUNT &&
+                    (LONG)(now - rs->rs_NextTick) >= 0 &&
+-                   (hostReady || rs->rs_Proxy)) {
++                   (hostReady || PROXY(rs))) {
+             rs->rs_Step++;
+             service_send(md, rs, FALSE, all_subtypes(rs));
+         }
+@@ -1383,14 +1269,14 @@ mdnsRegTick(struct MDNSDaemon *md)
+ /* Marks every registration of one type. If its first registration goes away,
+  * another one must still remember when their shared type PTR last went out. */
+ static void
+-type_sent(struct MDNSDaemon *md, const char *type, LONG ifindex, ULONG now)
++type_sent(const struct MDNSDaemon *md, const UBYTE *typeName, LONG ifindex, ULONG now)
+ {
+     struct Node *n;
+ 
+     FOR_SERVICES(md, n) {
+         struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+ 
+-        if (Stricmp(rs->rs_Type, type) == 0) {
++        if (names_equal(rs->rs_TypeName, typeName)) {
+             rs->rs_TypeTick[ifindex] = now;
+         }
+     }
+@@ -1413,9 +1299,6 @@ types_send(struct MDNSDaemon *md, LONG ifindex, BOOL multicast)
+         const struct MDNSRegisteredService *rs =
+             (const struct MDNSRegisteredService *)n;
+         const struct Node *m;
+-        char type[256];
+-        UBYTE target[256];
+-        LONG targetlen;
+ 
+         if (rs->rs_State != MDNS_NAME_ANNOUNCED) {
+             continue;
+@@ -1429,21 +1312,18 @@ types_send(struct MDNSDaemon *md, LONG ifindex, BOOL multicast)
+                 (const struct MDNSRegisteredService *)m;
+ 
+             if (earlier->rs_State == MDNS_NAME_ANNOUNCED &&
+-                Stricmp(earlier->rs_Type, rs->rs_Type) == 0) {
++                names_equal(earlier->rs_TypeName, rs->rs_TypeName)) {
+                 break;
+             }
+         }
+         if (m != n) {
+             continue;
+         }
+-        type_fqdn(rs, type, (LONG)sizeof(type));
+-        if (mdnsNameToWire(type, target, (LONG)sizeof(target),
+-                &targetlen) == 0 &&
+-            mdnsAppendRecord(pkt, (LONG)MDNS_MAX_PACKET, &pos, &ancount,
+-                MDNS_TYPE_SERVICES, DNS_TYPE_PTR, DNS_CLASS_IN,
+-                reply_ttl(md, MDNS_TTL_OTHER), target,
+-                (UWORD)targetlen) == 0 && multicast) {
+-            type_sent(md, rs->rs_Type, ifindex, now);
++        if (mdnsAppendRecordWire(pkt, (LONG)MDNS_MAX_PACKET, &pos, &ancount,
++                services_name, DNS_TYPE_PTR, DNS_CLASS_IN,
++                reply_ttl(md, MDNS_TTL_OTHER), rs->rs_TypeName,
++                (UWORD)mdnsWireNameLength(rs->rs_TypeName)) == 0 && multicast) {
++            type_sent(md, rs->rs_TypeName, ifindex, now);
+         }
+     }
+     if (ancount != 0) {
+@@ -1498,8 +1378,7 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+     UWORD legacyAnswers = 0;
+     ULONG now = mdnsNow();
+ 
+-    if ((any || q->qtype == DNS_TYPE_PTR) &&
+-        Stricmp(q->qname, MDNS_TYPE_SERVICES) == 0) {
++    if ((any || q->qtype == DNS_TYPE_PTR) && names_equal(q->qwire, services_name)) {
+         if (legacy) {
+             reply_to_asker(md, q, TRUE);
+             types_send(md, md->md_SendIf, FALSE);
+@@ -1517,7 +1396,6 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+ 
+     FOR_SERVICES(md, n) {
+         struct MDNSRegisteredService *rs = (struct MDNSRegisteredService *)n;
+-        char fqdn[256];
+         BOOL answer = FALSE, shared = FALSE;
+         UWORD subtypeMask = 0;
+ 
+@@ -1526,32 +1404,27 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+             continue;
+         }
+         /* a service of this host waits while the host's name is in doubt */
+-        if (!rs->rs_Proxy && md->md_HostState != MDNS_NAME_ANNOUNCED) {
++        if (!PROXY(rs) && md->md_HostState != MDNS_NAME_ANNOUNCED) {
+             continue;
+         }
+ 
+-        instance_fqdn(rs, fqdn, (LONG)sizeof(fqdn));
+-        if (Stricmp(q->qname, fqdn) == 0) {
++        if (names_equal(q->qwire, rs->rs_Name)) {
+             answer = any || q->qtype == DNS_TYPE_SRV ||
+                 q->qtype == DNS_TYPE_TXT;
+-        } else if (rs->rs_Proxy &&
+-                   Stricmp(q->qname, rs->rs_HostTarget) == 0) {
++        } else if (PROXY(rs) && names_equal(q->qwire, rs->rs_HostName)) {
+             /* the host a service stands in for; this host's own name is
+              * answered in mdns_host.c */
+             answer = any || q->qtype == DNS_TYPE_A || q->qtype == DNS_TYPE_AAAA;
+         } else if (any || q->qtype == DNS_TYPE_PTR) {
+-            char type[256];
+-            LONG subtype;
++            LONG subtype = subtype_index(rs, q->qwire);
+ 
+-            type_fqdn(rs, type, (LONG)sizeof(type));
+-            subtype = subtype_index(rs, q->qname);
+-            if (Stricmp(q->qname, type) == 0 || subtype >= 0) {
++            if (names_equal(q->qwire, rs->rs_TypeName) || subtype >= 0) {
+                 LONG k;
+-                const char *owner = type;
++                const UBYTE *owner = rs->rs_TypeName;
+ 
+                 if (subtype >= 0) {
+                     subtypeMask = (UWORD)(1U << subtype);
+-                    owner = q->qname;
++                    owner = q->qwire;
+                 }
+ 
+                 answer = TRUE;
+@@ -1559,8 +1432,8 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+                 for (k = 0; k < knownCount; k++) {
+                     ULONG ttl = rs->rs_TTL != 0 ? rs->rs_TTL : MDNS_TTL_OTHER;
+ 
+-                    if (Stricmp(known[k].owner, owner) == 0 &&
+-                        Stricmp(known[k].target, fqdn) == 0 &&
++                    if (names_equal(known[k].owner, owner) &&
++                        names_equal(known[k].target, rs->rs_Name) &&
+                         known[k].ttl >= (ttl + 1) / 2) {
+                         answer = FALSE;
+                         break;
+@@ -1587,7 +1460,7 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+             }
+ 
+             if (!service_append(md, rs, FALSE, ifindex, pkt, &legacyPos,
+-                    &legacyAnswers, rs->rs_Proxy || !legacyAddrDone)) {
++                    &legacyAnswers, PROXY(rs) || !legacyAddrDone)) {
+                 if (legacyAnswers != 0) {
+                     hdr->ancount = htons(legacyAnswers);
+                     mdnsNetSendOn(md, ifindex, pkt, legacyPos);
+@@ -1600,7 +1473,7 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+                     continue;
+                 }
+             }
+-            if (!rs->rs_Proxy) {
++            if (!PROXY(rs)) {
+                 legacyAddrDone = TRUE;
+             }
+         } else if (direct && rs->rs_Multicast != 0 &&
+@@ -1639,8 +1512,9 @@ mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+     }
+ }
+ 
+-static struct MDNSRegisteredService *
+-service_find(const struct MDNSDaemon *md, CONST_APTR ref)
++/* The service whose reference a client has, or NULL. */
++struct MDNSRegisteredService *
++mdnsRegFind(const struct MDNSDaemon *md, CONST_APTR ref)
+ {
+     struct Node *n;
+ 
+@@ -1653,334 +1527,85 @@ service_find(const struct MDNSDaemon *md, CONST_APTR ref)
+ }
+ 
+ /*
+- * A client registers a service. The name is probed first; mdnsRegTick()
+- * announces it about a second from now. If another host has the name, the
+- * service is announced under the next free one.
++ * A service from its registration (dnssd_reg_init() has checked it): its
++ * TXT data as it goes on the wire (txtLength bytes, 0 for one empty
++ * string), the time to live of its own records (0 for the defaults), and
++ * whose it is (owner: what the front end names its clients by). The name
++ * is probed first; mdnsRegTick() announces it about a second from now, and
++ * tells notify each time it is announced - under the next free name if
++ * another host had it - or that the host it stands in for is another's.
++ * *ref names it to mdnsRegUpdateRef()/mdnsRegRemoveRef().
+  */
+ LONG
+-mdnsRegAdd(struct MDNSDaemon *md, struct MDNSIPCMsg *msg)
++mdnsRegAddCanonical(struct MDNSDaemon *md, const struct dnssd_reg *reg,
++    const UBYTE *txt, UWORD txtLength, ULONG ttl, ULONG owner,
++    MDNSRegNotify notify, APTR data, APTR *ref)
+ {
+     struct MDNSRegisteredService *rs;
+     struct Node *n;
+-    LONG i, j;
+ 
+-    if (msg->mi_Name[0] == '\0' || msg->mi_ServiceType[0] == '\0' ||
+-        msg->mi_Port == 0 || msg->mi_TTL > MDNS_MAX_TTL ||
+-        msg->mi_SubtypeCount > MDNS_MAX_SUBTYPES ||
+-        mdnsTextLength(msg->mi_ServiceType, MDNS_MAX_BROWSE_TYPE + 1) >
+-            MDNS_MAX_TYPE ||
+-        mdnsTextLength(msg->mi_Name, MDNS_MAX_NAME) > 63 ||
+-        ((msg->mi_HostName[0] != '\0') != (msg->mi_HostAddr != 0))) {
+-        return MDNSERR_BADPARAM;
+-    }
+-    for (i = 0; i < msg->mi_SubtypeCount; i++) {
+-        if (!valid_subtype(msg->mi_Subtypes[i])) {
+-            return MDNSERR_BADPARAM;
+-        }
+-        for (j = 0; j < i; j++) {
+-            if (Stricmp(msg->mi_Subtypes[i], msg->mi_Subtypes[j]) == 0) {
+-                return MDNSERR_BADPARAM;
+-            }
+-        }
++    if (reg == NULL || ref == NULL || txtLength > MDNS_TXT_DATA_MAX ||
++        ttl > MDNSD_TTL_MAX || (txt == NULL && txtLength != 0)) {
++        return MDNSD_ERR_BADPARAM;
+     }
+-    /* One instance name per type on this host. */
++    /* one instance name per type on this host */
+     FOR_SERVICES(md, n) {
+-        rs = (struct MDNSRegisteredService *)n;
+-        if (Stricmp(rs->rs_Instance, msg->mi_Name) == 0 &&
+-            Stricmp(rs->rs_Type, msg->mi_ServiceType) == 0) {
+-            return MDNSERR_DUPLICATE;
+-        }
+-    }
+-
+-    rs = (struct MDNSRegisteredService *)AllocMem(sizeof(*rs), MEMF_CLEAR);
+-    if (rs == NULL) {
+-        return MDNSERR_NOMEM;
+-    }
+-    mdnsTextCopy(rs->rs_Instance, (LONG)sizeof(rs->rs_Instance),
+-        msg->mi_Name);
+-    mdnsTextCopy(rs->rs_Type, (LONG)sizeof(rs->rs_Type),
+-        msg->mi_ServiceType);
+-    rs->rs_SubtypeCount = msg->mi_SubtypeCount;
+-    for (i = 0; i < rs->rs_SubtypeCount; i++) {
+-        mdnsTextCopy(rs->rs_Subtypes[i],
+-            (LONG)sizeof(rs->rs_Subtypes[i]), msg->mi_Subtypes[i]);
+-    }
+-    mdnsTextCopy(rs->rs_Domain, (LONG)sizeof(rs->rs_Domain),
+-        msg->mi_Domain[0] != '\0' ? msg->mi_Domain : MDNS_DOMAIN_LOCAL);
+-    {
+-        UBYTE txt[MDNS_MAX_TXT + 1];
+-        UWORD length = txt_from_text(msg->mi_TXT, txt, (LONG)sizeof(txt));
+-
+-        if (!txt_set(rs, txt, length)) {
+-            FreeMem(rs, sizeof(*rs));
+-            return MDNSERR_NOMEM;
+-        }
+-    }
+-    rs->rs_Port = msg->mi_Port;
+-    rs->rs_TTL = msg->mi_TTL;
+-    rs->rs_TaskID = msg->mi_TaskID;
+-    if (msg->mi_HostName[0] != '\0' && msg->mi_HostAddr != 0) {
+-        LONG at = 0;
+-        char own[256];
+-
+-        /* Announced on behalf of a host that does not speak mDNS itself:
+-         * its first label, in the mDNS domain. */
+-        rs->rs_Proxy = TRUE;
+-        rs->rs_HostAddrCount = 1;
+-        rs->rs_HostAddrs[0].da_Family = DNSSD_FAMILY_IPV4;
+-        rs->rs_HostAddrs[0].da_Length = 4;
+-        mdnsAddrData(msg->mi_HostAddr, rs->rs_HostAddrs[0].da_Bytes);
+-        while (at < MDNS_MAX_HOST && msg->mi_HostName[at] != '\0' &&
+-               msg->mi_HostName[at] != '.') {
+-            rs->rs_HostTarget[at] = msg->mi_HostName[at];
+-            at++;
+-        }
+-        if (at == 0 || at > 63 ||
+-            (msg->mi_HostName[at] != '\0' &&
+-             Stricmp(msg->mi_HostName + at, ".local") != 0 &&
+-             Stricmp(msg->mi_HostName + at, ".local.") != 0)) {
+-            txt_set(rs, NULL, 0);
+-            FreeMem(rs, sizeof(*rs));
+-            return MDNSERR_BADPARAM;
+-        }
+-        mdnsTextCopy(rs->rs_HostTarget + at,
+-            (LONG)sizeof(rs->rs_HostTarget) - at, "." MDNS_DOMAIN_LOCAL);
+-        mdnsHostFqdn(md, own, (LONG)sizeof(own));
+-        if (Stricmp(rs->rs_HostTarget, own) == 0 ||
+-            (md->md_HostBase[0] != '\0' &&
+-             Strnicmp(rs->rs_HostTarget, md->md_HostBase, at) == 0 &&
+-             mdnsTextLength(md->md_HostBase, MDNS_MAX_HOST) == at)) {
+-            txt_set(rs, NULL, 0);
+-            FreeMem(rs, sizeof(*rs));
+-            return MDNSERR_BADPARAM;
+-        }
+-    }
+-    rs->rs_ClientRef = (APTR)(IPTR)md->md_NextHandle++;
+-    rs->rs_State = MDNS_NAME_PROBING;
+-    rs->rs_Step = 0;
+-    rs->rs_NextTick = mdnsTicks();
+-    AddTail(&md->md_Services, &rs->rs_Node);
+-    msg->mi_Handle = rs->rs_ClientRef;
+-    return MDNS_OK;
+-}
+-
+-/* Changes a registered service's text or port and tells the link. Only
+- * the client that registered it may. An update that changes nothing is
+- * not announced: the link is told of changed data only (RFC 6762 sections
+- * 8.3 and 8.4), and a client may use such an update to learn that the
+- * daemon still knows its handle. */
+-LONG
+-mdnsRegUpdate(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg)
+-{
+-    struct MDNSRegisteredService *rs = service_find(md, msg->mi_Handle);
+-    BOOL changed = FALSE;
+-
+-    if (rs == NULL) {
+-        return MDNSERR_NOTFOUND;
+-    }
+-    if (rs->rs_TaskID != msg->mi_TaskID) {
+-        return MDNSERR_BADPARAM;
+-    }
+-    if (msg->mi_TTL > MDNS_MAX_TTL) {
+-        return MDNSERR_BADPARAM;
+-    }
+-    if (msg->mi_Flags & MDNS_IPC_UPDF_TXT) {
+-        UBYTE txt[MDNS_MAX_TXT + 1];
+-        UWORD length = txt_from_text(msg->mi_TXT, txt, (LONG)sizeof(txt));
+-
+-        if ((length != rs->rs_TXTLength ||
+-             (length != 0 && memcmp(txt, rs->rs_TXT, length) != 0)) &&
+-            txt_set(rs, txt, length)) {
+-            changed = TRUE;
+-        }
+-    }
+-    if (msg->mi_Port != 0 && msg->mi_Port != rs->rs_Port) {
+-        rs->rs_Port = msg->mi_Port;
+-        changed = TRUE;
+-    }
+-    if (msg->mi_TTL != 0 && msg->mi_TTL != rs->rs_TTL) {
+-        rs->rs_TTL = msg->mi_TTL;
+-        changed = TRUE;
+-    }
+-    if (changed && rs->rs_State == MDNS_NAME_ANNOUNCED) {
+-        service_send(md, rs, FALSE, all_subtypes(rs));
+-        rs->rs_Step = 1;
+-        rs->rs_NextTick = mdnsTicks() + 50;
+-    }
+-    return MDNS_OK;
+-}
+-
+-static void
+-service_remove(struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+-{
+-    Remove(&rs->rs_Node);
+-    if (rs->rs_State == MDNS_NAME_ANNOUNCED) {
+-        service_send(md, rs, TRUE, all_subtypes(rs));
+-    }
+-    txt_set(rs, NULL, 0);
+-    FreeMem(rs, sizeof(*rs));
+-}
+-
+-/* Withdraws a service, for the client that registered it. */
+-void
+-mdnsRegRemove(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg)
+-{
+-    struct MDNSRegisteredService *rs = service_find(md, msg->mi_Handle);
+-
+-    if (rs != NULL && rs->rs_TaskID == msg->mi_TaskID) {
+-        service_remove(md, rs);
+-    }
+-}
+-
+-/* Withdraws every service a client registered. */
+-void
+-mdnsRegRelease(struct MDNSDaemon *md, ULONG taskID)
+-{
+-    struct Node *n, *next;
+-
+-    for (n = md->md_Services.lh_Head; n->ln_Succ != NULL; n = next) {
+-        next = n->ln_Succ;
+-        if (((struct MDNSRegisteredService *)n)->rs_TaskID == taskID) {
+-            service_remove(md, (struct MDNSRegisteredService *)n);
+-        }
+-    }
+-}
+-
+-/* Checks a proxied host's addresses: IPv4 or IPv6, an IPv6 link-local
+- * one with its zone (the interface it is on). */
+-static BOOL
+-valid_addresses(const struct DNSSDAddress *addrs, UWORD count)
+-{
+-    UWORD i;
+-
+-    if (count > MDNS_PROXY_ADDRESSES) {
+-        return FALSE;
+-    }
+-    for (i = 0; i < count; i++) {
+-        const struct DNSSDAddress *a = &addrs[i];
+-
+-        if (!((a->da_Family == DNSSD_FAMILY_IPV4 && a->da_Length == 4) ||
+-              (a->da_Family == DNSSD_FAMILY_IPV6 && a->da_Length == 16)) ||
+-            (a->da_Family == DNSSD_FAMILY_IPV6 && a->da_Bytes[0] == 0xfe &&
+-             (a->da_Bytes[1] & 0xc0) == 0x80 && a->da_Interface == 0)) {
+-            return FALSE;
++        if (dnssd_reg_same_service(&((struct MDNSRegisteredService *)n)->rs_Reg, reg)) {
++            return MDNSD_ERR_DUPLICATE;
+         }
+     }
+-    return TRUE;
+-}
++    /* a host it stands in for is not this host, by its name now or its first */
++    if (reg->host_len != 0) {
++        UBYTE own[256];
++        LONG base = mdnsTextLength(md->md_HostBase, MDNSD_HOST_MAX);
+ 
+-/*
+- * A service for a dnssd.library client: its instance's own label (dots
+- * allowed), type ("_ipp._tcp"), domain, subtypes (labels), port and TXT
+- * data as they go on the wire. For another host (host not NULL) its name's
+- * label and its addresses, IPv4 and IPv6: their A and AAAA records are
+- * probed, announced, answered and defended with the service's. notify is
+- * told each time its name is announced, or that the proxied host's name
+- * is another host's. *ref names it to mdnsRegRemoveRef()/UpdateRef().
+- */
+-LONG
+-mdnsRegAddNative(struct MDNSDaemon *md, const char *instance,
+-    const char *type, const char *domain, const char subtypes[][MDNS_MAX_SUBTYPE + 1],
+-    UWORD subtypeCount, UWORD port, const UBYTE *txt, UWORD txtLength,
+-    const char *host, const struct DNSSDAddress *addrs, UWORD addrCount,
+-    MDNSRegNotify notify, APTR data, APTR *ref)
+-{
+-    struct MDNSRegisteredService *rs;
+-    struct Node *n;
+-    LONG i, j;
+-
+-    if (instance[0] == '\0' || mdnsTextLength(instance, 64) > 63 ||
+-        type[0] == '\0' || mdnsTextLength(type, MDNS_MAX_TYPE + 1) > MDNS_MAX_TYPE ||
+-        mdnsTextLength(domain, MDNS_MAX_DOMAIN + 1) > MDNS_MAX_DOMAIN ||
+-        subtypeCount > MDNS_MAX_SUBTYPES || port == 0 ||
+-        txtLength > MDNS_TXT_DATA_MAX ||
+-        (host != NULL && (addrCount == 0 || !valid_addresses(addrs, addrCount)))) {
+-        return MDNSERR_BADPARAM;
+-    }
+-    for (i = 0; i < subtypeCount; i++) {
+-        if (!valid_subtype(subtypes[i])) {
+-            return MDNSERR_BADPARAM;
+-        }
+-        for (j = 0; j < i; j++) {
+-            if (Stricmp(subtypes[i], subtypes[j]) == 0) {
+-                return MDNSERR_BADPARAM;
+-            }
+-        }
+-    }
+-    FOR_SERVICES(md, n) {
+-        rs = (struct MDNSRegisteredService *)n;
+-        if (Stricmp(rs->rs_Instance, instance) == 0 &&
+-            Stricmp(rs->rs_Type, type) == 0 &&
+-            Stricmp(rs->rs_Domain, domain[0] != '\0' ? domain : MDNS_DOMAIN_LOCAL) == 0) {
+-            return MDNSERR_DUPLICATE;
++        if ((own_host_name(md, own) > 0 && own[0] == reg->host_len &&
++             Strnicmp((STRPTR)own + 1, (STRPTR)reg->host, reg->host_len) == 0) ||
++            (base == reg->host_len &&
++             Strnicmp((STRPTR)md->md_HostBase, (STRPTR)reg->host, reg->host_len) == 0)) {
++            return MDNSD_ERR_BADPARAM;
+         }
+     }
+     rs = (struct MDNSRegisteredService *)AllocMem(sizeof(*rs), MEMF_CLEAR);
+     if (rs == NULL) {
+-        return MDNSERR_NOMEM;
++        return MDNSD_ERR_NOMEM;
+     }
+     if (!txt_set(rs, txt, txtLength)) {
+         FreeMem(rs, sizeof(*rs));
+-        return MDNSERR_NOMEM;
+-    }
+-    mdnsTextCopy(rs->rs_Instance, (LONG)sizeof(rs->rs_Instance), instance);
+-    mdnsTextCopy(rs->rs_Type, (LONG)sizeof(rs->rs_Type), type);
+-    mdnsTextCopy(rs->rs_Domain, (LONG)sizeof(rs->rs_Domain),
+-        domain[0] != '\0' ? domain : MDNS_DOMAIN_LOCAL);
+-    rs->rs_SubtypeCount = subtypeCount;
+-    for (i = 0; i < subtypeCount; i++) {
+-        mdnsTextCopy(rs->rs_Subtypes[i], (LONG)sizeof(rs->rs_Subtypes[i]),
+-            subtypes[i]);
+-    }
+-    rs->rs_Port = port;
+-    if (host != NULL) {
+-        LONG at = mdnsTextLength(host, 64);
+-        char own[256];
+-
+-        /* announced for a host that does not speak mDNS itself: its
+-         * label, in the mDNS domain - not this host's own name */
+-        mdnsHostFqdn(md, own, (LONG)sizeof(own));
+-        if (at == 0 || at > 63 || strchr(host, '.') != NULL ||
+-            (Strnicmp(own, host, at) == 0 && own[at] == '.')) {
+-            txt_set(rs, NULL, 0);
+-            FreeMem(rs, sizeof(*rs));
+-            return MDNSERR_BADPARAM;
+-        }
+-        rs->rs_Proxy = TRUE;
+-        memcpy(rs->rs_HostAddrs, addrs, addrCount * sizeof(*addrs));
+-        rs->rs_HostAddrCount = addrCount;
+-        mdnsTextCopy(rs->rs_HostTarget, (LONG)sizeof(rs->rs_HostTarget), host);
+-        mdnsTextCopy(rs->rs_HostTarget + at,
+-            (LONG)sizeof(rs->rs_HostTarget) - at, "." MDNS_DOMAIN_LOCAL);
++        return MDNSD_ERR_NOMEM;
+     }
++    rs->rs_Reg = *reg;
++    rs->rs_Reg.state = DNSSD_REG_PENDING;
++    names_build(rs);
++    rs->rs_TTL = ttl;
++    rs->rs_Owner = owner;
+     rs->rs_Notify = notify;
+     rs->rs_NotifyData = data;
+     rs->rs_ClientRef = (APTR)(IPTR)md->md_NextHandle++;
+     rs->rs_State = MDNS_NAME_PROBING;
++    rs->rs_Step = 0;
+     rs->rs_NextTick = mdnsTicks();
+     AddTail(&md->md_Services, &rs->rs_Node);
+     *ref = rs->rs_ClientRef;
+-    return MDNS_OK;
++    return MDNSD_OK;
+ }
+ 
+ /* The goodbyes of a proxied host's addresses that go (those of old not in
+  * the new set), on each link they were on (RFC 6762 section 10.1). */
+ static void
+ addresses_goodbye(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+-    const struct DNSSDAddress *addrs, UWORD count)
++    const struct dnssd_model_wire_address *addrs, UWORD count)
+ {
+     UBYTE *pkt = md->md_TxBuf;
+-    char target[256];
+     LONG slot;
+ 
+-    target_fqdn(md, rs, target, (LONG)sizeof(target));
+     for (slot = 0; slot < md->md_IfCount; slot++) {
+         LONG pos = (LONG)sizeof(struct MDNSHeader);
+         UWORD ancount = 0, i, j;
+ 
+         mdnsInitHeader((struct MDNSHeader *)pkt, DNS_FLAG_QR | DNS_FLAG_AA, 0);
+-        for (i = 0; i < rs->rs_HostAddrCount; i++) {
+-            const struct DNSSDAddress *a = &rs->rs_HostAddrs[i];
++        for (i = 0; i < rs->rs_Reg.address_count; i++) {
++            const struct dnssd_model_wire_address *a = &rs->rs_Reg.addresses[i];
+ 
+             for (j = 0; j < count; j++) {
+                 if (memcmp(&addrs[j], a, sizeof(*a)) == 0) {
+@@ -1990,8 +1615,9 @@ addresses_goodbye(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+             if (j < count || !address_on_link(md, a, slot)) {
+                 continue;
+             }
+-            mdnsAppendRecord(pkt, MDNS_RESPONSE_MAX, &pos, &ancount, target,
+-                address_type(a), DNS_CLASS_IN_FLUSH, 0, a->da_Bytes, a->da_Length);
++            mdnsAppendRecordWire(pkt, MDNS_RESPONSE_MAX, &pos, &ancount,
++                rs->rs_HostName, address_type(a), DNS_CLASS_IN_FLUSH, 0,
++                a->bytes, a->length);
+         }
+         if (ancount != 0) {
+             ((struct MDNSHeader *)pkt)->ancount = htons(ancount);
+@@ -2002,44 +1628,70 @@ addresses_goodbye(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs,
+     }
+ }
+ 
+-/* A dnssd.library client's service changes its TXT data (txt not NULL),
+- * its port (not 0), or the addresses of the host it stands in for
+- * (addrCount not -1): what changed is announced, an address that goes
+- * with its goodbye. */
++/*
++ * A service changes its TXT data (txt not NULL), its port (not 0), the
++ * addresses of the host it stands in for (addrCount not -1) or its time
++ * to live (not 0): what changed is announced, an address that goes with
++ * its goodbye. An update that changes nothing is not announced: the link
++ * is told of changed data only (RFC 6762 sections 8.3 and 8.4).
++ */
+ LONG
+ mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
+-    UWORD txtLength, UWORD port, const struct DNSSDAddress *addrs,
+-    LONG addrCount)
++    UWORD txtLength, UWORD port, const struct dnssd_model_wire_address *addrs,
++    LONG addrCount, ULONG ttl)
+ {
+-    struct MDNSRegisteredService *rs = service_find(md, ref);
++    struct MDNSRegisteredService *rs = mdnsRegFind(md, ref);
+     BOOL changed = FALSE;
+ 
+-    if (rs == NULL || rs->rs_Notify == NULL) {
+-        return MDNSERR_NOTFOUND;
+-    }
+-    if (txtLength > MDNS_TXT_DATA_MAX ||
+-        (addrCount >= 0 && (!rs->rs_Proxy || addrCount == 0 ||
+-            !valid_addresses(addrs, (UWORD)addrCount)))) {
+-        return MDNSERR_BADPARAM;
++    /* one whose host turned out to be another's has ended */
++    if (rs == NULL || rs->rs_State == MDNS_NAME_CONFLICT) {
++        return MDNSD_ERR_NOTFOUND;
++    }
++    if (txtLength > MDNS_TXT_DATA_MAX || ttl > MDNSD_TTL_MAX ||
++        (addrCount >= 0 && (!PROXY(rs) || addrCount == 0 ||
++            addrCount > DNSSD_REG_ADDRESSES))) {
++        return MDNSD_ERR_BADPARAM;
++    }
++    if (addrCount > 0) {
++        /* checked as a registration's are (the parts are the
++         * registration's own; check is where they are copied to) */
++        const struct dnssd_reg *r = &rs->rs_Reg;
++        struct dnssd_reg check;
++        struct dnssd_reg_parts p;
++
++        memset(&p, 0, sizeof(p));
++        p.instance = r->instance;       p.instance_len = r->instance_len;
++        p.type = r->type;               p.type_len = r->type_len;
++        p.domain = r->domain;           p.domain_len = r->domain_len;
++        p.host = r->host;               p.host_len = r->host_len;
++        p.addresses = addrs;            p.address_count = (uint32_t)addrCount;
++        p.port = r->port;
++        if (dnssd_reg_init(&check, &p) != DNSSD_REG_OK) {
++            return MDNSD_ERR_BADPARAM;
++        }
+     }
+     if (txt != NULL && (txtLength != rs->rs_TXTLength ||
+             (txtLength != 0 && memcmp(txt, rs->rs_TXT, txtLength) != 0))) {
+         if (!txt_set(rs, txt, txtLength)) {
+-            return MDNSERR_NOMEM;
++            return MDNSD_ERR_NOMEM;
+         }
+         changed = TRUE;
+     }
+-    if (port != 0 && port != rs->rs_Port) {
+-        rs->rs_Port = port;
++    if (port != 0 && port != rs->rs_Reg.port) {
++        rs->rs_Reg.port = port;
++        changed = TRUE;
++    }
++    if (ttl != 0 && ttl != rs->rs_TTL) {
++        rs->rs_TTL = ttl;
+         changed = TRUE;
+     }
+-    if (addrCount >= 0 && (addrCount != rs->rs_HostAddrCount ||
+-            memcmp(addrs, rs->rs_HostAddrs, addrCount * sizeof(*addrs)) != 0)) {
++    if (addrCount >= 0 && (addrCount != rs->rs_Reg.address_count ||
++            memcmp(addrs, rs->rs_Reg.addresses, addrCount * sizeof(*addrs)) != 0)) {
+         if (rs->rs_State == MDNS_NAME_ANNOUNCED) {
+             addresses_goodbye(md, rs, addrs, (UWORD)addrCount);
+         }
+-        memcpy(rs->rs_HostAddrs, addrs, addrCount * sizeof(*addrs));
+-        rs->rs_HostAddrCount = (UWORD)addrCount;
++        memcpy(rs->rs_Reg.addresses, addrs, addrCount * sizeof(*addrs));
++        rs->rs_Reg.address_count = (UBYTE)addrCount;
+         changed = TRUE;
+     }
+     if (changed && rs->rs_State == MDNS_NAME_ANNOUNCED) {
+@@ -2047,20 +1699,46 @@ mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
+         rs->rs_Step = 1;
+         rs->rs_NextTick = mdnsTicks() + 50;
+     }
+-    return MDNS_OK;
++    return MDNSD_OK;
++}
++
++static void
++service_remove(struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
++{
++    Remove(&rs->rs_Node);
++    if (rs->rs_State == MDNS_NAME_ANNOUNCED) {
++        service_send(md, rs, TRUE, all_subtypes(rs));
++    }
++    rs->rs_Reg.state = DNSSD_REG_REMOVED;
++    txt_set(rs, NULL, 0);
++    FreeMem(rs, sizeof(*rs));
+ }
+ 
+-/* A dnssd.library client's service goes, with its goodbyes. */
++/* A service goes, with its goodbyes. */
+ void
+ mdnsRegRemoveRef(struct MDNSDaemon *md, APTR ref)
+ {
+-    struct MDNSRegisteredService *rs = service_find(md, ref);
++    struct MDNSRegisteredService *rs = mdnsRegFind(md, ref);
+ 
+     if (rs != NULL) {
+         service_remove(md, rs);
+     }
+ }
+ 
++/* Every service of one owner goes (a client that is gone). */
++void
++mdnsRegRemoveOwner(struct MDNSDaemon *md, ULONG owner)
++{
++    struct Node *n, *next;
++
++    for (n = md->md_Services.lh_Head; n->ln_Succ != NULL; n = next) {
++        next = n->ln_Succ;
++        if (((struct MDNSRegisteredService *)n)->rs_Owner == owner) {
++            service_remove(md, (struct MDNSRegisteredService *)n);
++        }
++    }
++}
++
+ /* At the end: nothing is told to the link, which has had its goodbyes. */
+ void
+ mdnsRegFree(struct MDNSDaemon *md)
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 65f7ab8334f29c65d7e69a675db786fa4812f26b..0aa8ff5d5ecd946bec21b1f5af092d7ef1ad6f1a 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -29,7 +29,9 @@
+ #include <libraries/bsdsocket.h>
+ #include <netinet/in.h>
+ 
+-#include "mdnsd.h"
++#include <dnssd/dnssd.h>
++
++#include "mdns_bonami.h"
+ 
+ /* Seconds between looks at the stack's interfaces. */
+ #define MDNSD_RESCAN_SECONDS 3
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 1de3e44033e4ab2c5e6a74c79b0a6c84de506efa..af090adaac281c5a72e7cff25a32def29013b4dd 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -17,13 +17,26 @@
+ #include <sys/socket.h>
+ #include <netinet/in.h>
+ 
+-#include <bonami/mdns.h>
+-
+ #include "mdns_dns.h"
+-#include "mdns_ipc.h"
+-#include <dnssd/dnssd.h>
+ #include "dnssd_ipc_port.h"
+ #include "dnssd_link.h"
++#include "dnssd_reg.h"
++
++/* What the responder answers its front ends (dnssd_server.c, and the
++ * bonami.library port in mdns_client.c, whose codes these are). */
++#define MDNSD_OK                0
++#define MDNSD_ERR_BADPARAM      (-1)
++#define MDNSD_ERR_NOMEM         (-2)
++#define MDNSD_ERR_DUPLICATE     (-4)
++#define MDNSD_ERR_NOTFOUND      (-5)
++
++/* The longest time to live a client may give its records (RFC 6762
++ * section 10: 75 minutes, the longest the defaults are). */
++#define MDNSD_TTL_MAX           4500
++
++/* This host's own label (RFC 1035: 63 bytes) and what the system calls
++ * itself, as text. */
++#define MDNSD_HOST_MAX          64
+ 
+ /* Bounded daemon policy; overflow is explicit and never publishes a partial
+  * canonical snapshot. The socket array is derived from md_LinkInventory. */
+@@ -55,47 +68,41 @@ struct MDNSInterface
+  * bytes, and may be up to 8900 when it has to. */
+ #define MDNS_TXT_DATA_MAX       8900
+ 
+-/* The addresses of a host a service is registered for (a proxy). */
+-#define MDNS_PROXY_ADDRESSES    8
+-
+ /* Its name is unique: three probes, then announced (RFC 6762 section 8);
+  * a conflict over a proxied host's name, which is not this host's to
+  * rename, ends the registration. */
+ #define MDNS_NAME_CONFLICT      2
+ 
+ struct MDNSRegisteredService;
+-/* Told when a registered service's name is announced (MDNS_OK; again,
++/* Told when a registered service's name is announced (MDNSD_OK; again,
+  * after a conflict renamed it), or that another host has the name of the
+- * host it stands in for (MDNSERR_DUPLICATE): it is then withdrawn. */
++ * host it stands in for (MDNSD_ERR_DUPLICATE): it is then withdrawn. */
+ typedef void (*MDNSRegNotify)(APTR data, const struct MDNSRegisteredService *rs,
+     LONG result);
+ 
+-/* A service a client registered (dnssd.library, or bonami.library). */
++/*
++ * A service a client registered (dnssd.library, or bonami.library): its
++ * registration (dnssd_reg.h) and the names built from it, as wire names;
++ * its TXT data as it goes on the wire; where it is in probing and
++ * announcing.
++ */
+ struct MDNSRegisteredService
+ {
+     struct Node     rs_Node;
+-    char            rs_Instance[MDNS_MAX_NAME + 1];
+-    char            rs_Type[MDNS_MAX_TYPE + 1];
+-    UWORD           rs_SubtypeCount;
+-    char            rs_Subtypes[MDNS_MAX_SUBTYPES][MDNS_MAX_SUBTYPE + 1];
+-    char            rs_Domain[MDNS_MAX_DOMAIN + 1];
++    struct dnssd_reg rs_Reg;
++    UBYTE           rs_Name[DNSSD_REG_NAME_MAX];     /* <instance>.<type>.<domain> */
++    UBYTE           rs_TypeName[DNSSD_REG_NAME_MAX]; /* <type>.<domain> */
++    UBYTE           rs_HostName[DNSSD_REG_NAME_MAX]; /* a host it stands in for */
+     UWORD           rs_TXTLength;
+     UBYTE          *rs_TXT;         /* AllocVec()'d, rs_TXTLength bytes, or NULL */
+     MDNSRegNotify   rs_Notify;      /* or NULL */
+     APTR            rs_NotifyData;
+-    UWORD           rs_Port;
+     UWORD           rs_State;       /* MDNS_NAME_* */
+     UWORD           rs_Step;        /* probes or announcements sent */
+-    BOOL            rs_Proxy;       /* for another host: its name and
+-                                     * address were given by the client */
+-    char            rs_HostTarget[MDNS_MAX_HOST + 8];
+-                                    /* that host, "name.local" */
+-    UWORD           rs_HostAddrCount;   /* and its addresses, IPv4 and IPv6; */
+-    struct DNSSDAddress rs_HostAddrs[MDNS_PROXY_ADDRESSES];
+-                                    /* da_Interface: only on that link */
+     ULONG           rs_TTL;         /* of its records, 0 for the defaults */
+     APTR            rs_ClientRef;   /* the handle the client has */
+-    ULONG           rs_TaskID;      /* stable ID of the registering task */
++    ULONG           rs_Owner;       /* whose: the front end's name for a
++                                     * client (a bonami.library task), or 0 */
+     ULONG           rs_NextTick;    /* mdnsTicks() of the next step */
+     ULONG           rs_Answered;    /* md_PacketSerial it last answered */
+     ULONG           rs_Multicast;   /* mdnsNow() when its records last went
+@@ -114,8 +121,8 @@ struct MDNSRegisteredService
+ /* Known PTR answers retain their owner and remaining lifetime. */
+ struct MDNSKnownAnswer
+ {
+-    char owner[256];
+-    char target[256];
++    UBYTE owner[256];   /* wire names */
++    UBYTE target[256];
+     ULONG ttl;
+ };
+ 
+@@ -153,11 +160,11 @@ struct MDNSDaemon
+     ULONG                   md_DiscoveryPTR;
+     ULONG                   md_DiscoveryNotify;
+ 
+-    char                    md_HostName[MDNS_MAX_HOST + 1];
++    char                    md_HostName[MDNSD_HOST_MAX + 1];
+                                             /* the name in use: the system's
+                                              * first label, with "-2", "-3"
+                                              * after it lost the name */
+-    char                    md_HostBase[MDNS_MAX_HOST + 1];
++    char                    md_HostBase[MDNSD_HOST_MAX + 1];
+                                             /* what the system calls itself */
+     ULONG                   md_HostSuffix;  /* 0, or the number after it */
+     UWORD                   md_HostState;   /* MDNS_NAME_* */
+@@ -194,7 +201,7 @@ struct MDNSDaemon
+     struct DNSSDServer     *md_DNSSD;   /* dnssd.library's sessions */
+     struct MsgPort         *md_DNSSDPort;
+     ULONG                   md_DaemonID;
+-    struct MsgPort         *md_Port;        /* MDNS_IPC_PORT, the clients' */
++    struct MsgPort         *md_Port;        /* bonami.library's clients' */
+     struct List             md_Services;    /* MDNSRegisteredService */
+     ULONG                   md_NextHandle;
+     ULONG                   md_PacketSerial; /* counts received queries */
+@@ -232,17 +239,6 @@ mdnsTextCopy(char *to, LONG size, const char *from)
+     to[n] = '\0';
+ }
+ 
+-/* mdns_discovery.c: daemon-owned cache and bounded event queues. */
+-LONG mdnsDiscoveryMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
+-void mdnsDiscoveryReap(struct MDNSDaemon *md);
+-void mdnsDiscoveryRecord(struct MDNSDaemon *md, const struct MDNSRecord *r,
+-    const UBYTE *pkt, LONG length, LONG ownerOffset);
+-void mdnsDiscoveryTick(struct MDNSDaemon *md);
+-void mdnsDiscoveryReset(struct MDNSDaemon *md);
+-void mdnsDiscoveryRelease(struct MDNSDaemon *md, ULONG taskID);
+-void mdnsDiscoveryCancel(struct MDNSDaemon *md);
+-void mdnsDiscoveryFree(struct MDNSDaemon *md);
+-
+ /* mdns_cache.c: the records heard on the links and the questions that
+  * keep them. */
+ #ifndef MDNS_CACHE_BYTES
+@@ -285,34 +281,15 @@ void mdnsCacheLinksChanged(const struct MDNSDaemon *md);
+ APTR mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     ULONG link, MDNSCacheNotify notify, APTR data);
+ void mdnsCacheUnwatch(struct MDNSDaemon *md, APTR watch);
+-LONG mdnsWireNameLength(const UBYTE *name);
+-BOOL mdnsWireNameEqual(const UBYTE *a, const UBYTE *b);
+-LONG mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name);
+-BOOL mdnsWireNameFromText(const char *text, UBYTE *name);
+ 
+-/* mdns_query.c: generic record questions and their event queues. */
+-LONG mdnsQueryMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
++/* mdns_query.c, mdns_discovery.c: their parts the core calls. */
+ void mdnsQueryRecord(struct MDNSDaemon *md, const struct MDNSRecord *record,
+     const UBYTE *packet, LONG length);
+ void mdnsQueryLocalRecord(struct MDNSDaemon *md,
+     const struct MDNSRecord *record, const UBYTE *packet, LONG length,
+     APTR handle);
+-void mdnsQueryTick(struct MDNSDaemon *md);
+-void mdnsQueryReset(struct MDNSDaemon *md);
+-void mdnsQueryRelease(struct MDNSDaemon *md, ULONG owner);
+-void mdnsQueryReap(struct MDNSDaemon *md);
+-void mdnsQueryCancel(struct MDNSDaemon *md);
+-void mdnsQueryFree(struct MDNSDaemon *md);
+-
+-LONG mdnsRegAddNative(struct MDNSDaemon *md, const char *instance,
+-    const char *type, const char *domain, const char subtypes[][MDNS_MAX_SUBTYPE + 1],
+-    UWORD subtypeCount, UWORD port, const UBYTE *txt, UWORD txtLength,
+-    const char *host, const struct DNSSDAddress *addrs, UWORD addrCount,
+-    MDNSRegNotify notify, APTR data, APTR *ref);
+-LONG mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
+-    UWORD txtLength, UWORD port, const struct DNSSDAddress *addrs,
+-    LONG addrCount);
+-void mdnsRegRemoveRef(struct MDNSDaemon *md, APTR ref);
++void mdnsDiscoveryRecord(struct MDNSDaemon *md, const struct MDNSRecord *r,
++    const UBYTE *pkt, LONG length, LONG ownerOffset);
+ 
+ /* dnssd_server.c: dnssd.library's sessions and operations. */
+ BOOL dnssdServerInit(struct MDNSDaemon *md, ULONG gone);
+@@ -369,12 +346,18 @@ LONG mdnsResponseBegin(struct MDNSDaemon *md, UBYTE *pkt);
+ BOOL mdnsReplyIsUnicast(const struct MDNSDaemon *md);
+ 
+ /* mdns_reg.c */
+-LONG mdnsRegAdd(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
+-LONG mdnsRegUpdate(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg);
++LONG mdnsRegAddCanonical(struct MDNSDaemon *md, const struct dnssd_reg *reg,
++    const UBYTE *txt, UWORD txtLength, ULONG ttl, ULONG owner,
++    MDNSRegNotify notify, APTR data, APTR *ref);
++LONG mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
++    UWORD txtLength, UWORD port, const struct dnssd_model_wire_address *addrs,
++    LONG addrCount, ULONG ttl);
++void mdnsRegRemoveRef(struct MDNSDaemon *md, APTR ref);
++void mdnsRegRemoveOwner(struct MDNSDaemon *md, ULONG owner);
++struct MDNSRegisteredService *mdnsRegFind(const struct MDNSDaemon *md,
++    CONST_APTR ref);
+ void mdnsRegAnswerLocal(struct MDNSDaemon *md, UWORD consumers,
+     APTR queryHandle);
+-void mdnsRegRemove(struct MDNSDaemon *md, const struct MDNSIPCMsg *msg);
+-void mdnsRegRelease(struct MDNSDaemon *md, ULONG taskID);
+ void mdnsRegFree(struct MDNSDaemon *md);
+ BOOL mdnsRegTick(struct MDNSDaemon *md);
+ void mdnsRegAnnounceAll(struct MDNSDaemon *md);
+@@ -388,10 +371,6 @@ void mdnsRegHandleProbe(const struct MDNSDaemon *md,
+ void mdnsRegHandleRecord(const struct MDNSDaemon *md,
+     const struct MDNSRecord *r, const UBYTE *pkt, LONG pktlen);
+ 
+-/* mdns_client.c */
+-void mdnsClientMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
+-void mdnsClientReap(struct MDNSDaemon *md);
+-
+ /* mdns_packet.c */
+ void mdnsHandlePacket(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+     ULONG srcaddr, UWORD srcport);
+diff --git a/workbench/network/mdns/mmakefile.src b/workbench/network/mdns/mmakefile.src
+index 03937a322ed91d2c15d708cd5b99b405445218ea..f42210b5638e31c7ada1c4f31db5551136eae08c 100644
+--- a/workbench/network/mdns/mmakefile.src
++++ b/workbench/network/mdns/mmakefile.src
+@@ -18,6 +18,6 @@ USER_CFLAGS := $(CFLAGS_GNU99)
+     progname=mdnsd targetdir=$(AROS_SYSTEM)/Network/Services \
+     files="mdnsd mdnsd_service mdns_net mdns_dns mdns_host mdns_packet \
+            mdns_reg mdns_client mdns_discovery mdns_query dnssd_link \
+-           dnssd_link_aros dnssd_server mdns_cache dnssd_model dnssd_ipc"
++           dnssd_link_aros dnssd_server mdns_cache dnssd_model dnssd_ipc dnssd_reg"
+ 
+ %common

@@ -1,0 +1,56 @@
+From a5dc8d046de8e040d2bbc74c7d7ab73bf4f88ff8 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 30 Nov 2026 17:21:50 -0300
+Subject: wip-reopen2
+
+---
+ .../test/net/socket/cunit-net-tcpreopen.c      | 18 ++++++++++++------
+ 1 file changed, 12 insertions(+), 6 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpreopen.c b/developer/debug/test/net/socket/cunit-net-tcpreopen.c
+index 0b38affed35c73c369138750430bbe3de0d5ab90..9744b3674552b1bd2154ac43eedfbef2b0c6154f 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpreopen.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpreopen.c
+@@ -22,8 +22,9 @@ static int once(int family, int l, unsigned short lport, unsigned short *cport,
+     struct sockaddr_storage ss;
+     struct DateStamp t0, t1;
+     socklen_t len;
++    struct timeval tv = { 5, 0 };
+     long one = 1, zero = 0;
+-    int c, s, tries, ticks = -1, n;
++    int c, s, ticks = -1, n, got;
+ 
+     c = socket(family, SOCK_STREAM, 0);
+     if (c < 0)
+@@ -45,14 +46,17 @@ static int once(int family, int l, unsigned short lport, unsigned short *cport,
+         DateStamp(&t1);
+         ticks = (t1.ds_Minute - t0.ds_Minute) * 3000 + t1.ds_Tick - t0.ds_Tick;
+         IoctlSocket(c, FIONBIO, (char *)&zero);
+-        for (n = 0; n < data; n++) {
++        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++        for (n = 0; n < data && ticks >= 0; n++) {
+             send(s, b, sizeof(b), 0);
+-            for (tries = 0; tries < (int)sizeof(b); ) {
+-                int got = recv(c, b, sizeof(b) - tries, 0);
++            for (got = 0; got < (int)sizeof(b); ) {
++                int r = recv(c, b, sizeof(b) - got, 0);
+ 
+-                if (got <= 0)
++                if (r <= 0) {
++                    ticks = -1;
+                     break;
+-                tries += got;
++                }
++                got += r;
+             }
+         }
+         shutdown(s, 1);                     /* the server's FIN is first */
+@@ -90,6 +94,8 @@ static void reopen(int family, int data)
+         again = once(family, l, lport, &cport, data);
+         CU_ASSERT(first >= 0);
+         CU_ASSERT(again >= 0 && again < 25);
++        if (first < 0 || again < 0)
++            break;                          /* the listener may have it yet */
+         Delay(3 + i);
+     }
+     CloseSocket(l);

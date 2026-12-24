@@ -1,0 +1,85 @@
+From 8948059fc514052174e22e442313d8e1429803d0 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 08:47:22 -0300
+Subject: AROSTCP: protocol timeouts on UNIT_MICROHZ
+
+The stack's timeouts were opened on UNIT_VBLANK, which rounds a request
+up to the vertical blank: the 50 ms fast timeout (PR_FASTHZ) ran every
+60 ms on a 50 Hz display, 50 to 70 ms under load, and with it the
+delayed ACKs and the check of the retransmission deadline. They now
+use UNIT_MICROHZ, as the socket waits (tsleep(), WaitSelect()) already
+do.
+
+Measured on hosted (a diagnostic build timing tcp_fasttimo() and
+tcp_slowtimo() with tcp_ms(), not committed), idle and while sending:
+  UNIT_VBLANK   fast 60.0 ms mean, 50-70 under load; slow 500-510 ms
+  UNIT_MICROHZ  fast 50.0 ms, slow 500.0 ms, no spread
+with the same throughput (391-399 MB in 30 s either way). rto_probe
+(aros-matter): RTO at the 200 ms floor 0.214-0.225 s (0.22-0.24 s);
+an unanswered SYN resent after 1.0, 2.0, 4.0 s (1.0, 2.04, 4.02).
+---
+ workbench/network/common/include/netinet/tcp_timer.h     | 5 ++---
+ workbench/network/stacks/AROSTCP/bsdsocket/Readme.md     | 6 +++---
+ .../network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c   | 9 ++++++++-
+ 3 files changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/workbench/network/common/include/netinet/tcp_timer.h b/workbench/network/common/include/netinet/tcp_timer.h
+index 8ebd028b667f6154c589ffb177d4957a8694bc54..ed25618eee5374d29d30ada3768430e61da8e8e2 100644
+--- a/workbench/network/common/include/netinet/tcp_timer.h
++++ b/workbench/network/common/include/netinet/tcp_timer.h
+@@ -102,9 +102,8 @@
+ 
+ /*
+  * The retransmission timer is a deadline in milliseconds (t_rexmt_at, on
+- * tcp_ms()), checked on every fast timeout (PR_FASTHZ, nominally 50 ms;
+- * timer.device's UNIT_VBLANK makes it a little longer): it fires within a
+- * fast tick after the RTO, never before. t_timer[TCPT_REXMT] only says it
++ * tcp_ms()), checked on every fast timeout (PR_FASTHZ, 50 ms): it fires
++ * within a fast tick after the RTO, never before. t_timer[TCPT_REXMT] only says it
+  * is set; the other timers count slow ticks.
+  */
+ #define	TCP_FASTHZ_MS	(1000 / PR_FASTHZ)	/* 50 ms */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 44e66056f920b4a11c46e9f92026b90703d18011..269bfc019003b633944d42a248e4e2c3022506b7 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -306,8 +306,8 @@ computed without the key; Linux uses SipHash for the same values.
+ 
+ ### 5.3 Timers
+ 
+-`tcp_timer.c` runs the fast (`PR_FASTHZ`, nominally 50 ms; timer.device's `UNIT_VBLANK` makes it
+-about 60) and slow (500 ms) timers driven from the daemon: retransmit (with exponential backoff),
++`tcp_timer.c` runs the fast (`PR_FASTHZ`, 50 ms) and slow (500 ms) timers driven from the daemon,
++on timer.device's `UNIT_MICROHZ` (`UNIT_VBLANK` rounded the fast one to 60 ms on a 50 Hz display): retransmit (with exponential backoff),
+ persist, keepalive, 2MSL/TIME-WAIT, and delayed-ACK. An ACK waits for a second in-order full-sized segment, never a
+ third (`TCP_DELAY_ACK()`, RFC 1122 section 4.2.3.2, RFC 5681 section 4.2, as FreeBSD's
+ `DELAY_ACK()`); 4.4BSD delayed every segment, and on the tap a bulk transfer got one ACK every
+@@ -333,7 +333,7 @@ each timeout. Before the first sample it is `net.inet.tcp.rttdflt`, 1 s (section
+ 6 s), and 3 s once a connection is established with no sample after its SYN or SYN-ACK was
+ retransmitted (section 5.7); the SYN cache resends a SYN-ACK after 1, 2, 4 and 8 s. The
+ retransmission timer is a deadline (`t_rexmt_at`) checked on every fast tick, so it fires within
+-one after the RTO, never before. On the bench (`tests/tcp/rto_probe.py` in aros-matter) the RTO
++50 ms after the RTO, never before. On the bench (`tests/tcp/rto_probe.py` in aros-matter) the RTO
+ after a lost tail is 0.20-0.24 s at an RTT of 0.4 ms, 0.26 s at 200 ms and 0.56 s at 500 ms, where
+ the 500 ms clock gave 1.2-2.4 s.
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c b/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
+index 1efadc4e3ac4da3a7d97535c4489f8c426a08d57..f0aff326e6f9694faf49486623bb4d60ea1b8b04 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
+@@ -110,7 +110,14 @@ timer_init(void)
+         timerIORequest = (struct timerequest *)
+                          CreateIORequest(timerport, sizeof(struct timerequest));
+         if(timerIORequest != NULL) {
+-            error = OpenDevice(TIMERNAME, UNIT_VBLANK,
++            /*
++             * UNIT_MICROHZ: the protocol timeouts run at their periods.
++             * UNIT_VBLANK rounded them to the vertical blank, so the 50 ms
++             * fast timeout (PR_FASTHZ) was 60 ms on a 50 Hz display, 55 to
++             * 70 under load, and the delayed ACKs and the retransmission
++             * deadlines with it.
++             */
++            error = OpenDevice(TIMERNAME, UNIT_MICROHZ,
+                                (struct IORequest *)timerIORequest, 0);
+             if(error == 0) {
+                 /*

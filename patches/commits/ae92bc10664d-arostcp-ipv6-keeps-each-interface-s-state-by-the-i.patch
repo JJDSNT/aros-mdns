@@ -1,0 +1,614 @@
+From ae92bc10664d40c52d9169f1c21add0a424c35fd Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 20:15:11 -0300
+Subject: AROSTCP: IPv6 keeps each interface's state by the interface, not its
+ number
+
+Neighbour Discovery kept what a router announces for a link (retransmission
+and reachable time, hop limit, MTU) and the count of its neighbours in a
+table of 16, by interface number. Numbers are not used again since
+f93780cc5a, so an interface added after some 15 others - a configuration
+reloaded that often - had no place in it: what its router announced was
+ignored, and the limit of its neighbours was shared with all such others.
+
+The state is now allocated when the interface comes up and freed when it is
+removed, and found by the interface. It is made before IPv6 looks for a
+link-local address, so an interface with one set by hand has it as before.
+Without memory the defaults hold, as for a number past 16 until now, and it
+is tried again the next time the interface comes up.
+
+cunit-net-ndstate6 recreates an interface after 17 others: without the
+change a neighbour that is not there is given up after 3 s although 3 s
+between tries are announced, with it after 9.
+---
+ .../test/net/socket/cunit-net-ndstate6.c      | 303 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/netinet6/in6.c   |   8 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   | 105 +++---
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.h   |   5 +-
+ 5 files changed, 361 insertions(+), 61 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-ndstate6.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ndstate6.c b/developer/debug/test/net/socket/cunit-net-ndstate6.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d9f6ab81ccf372088d3c05027fed496f95a4e00e
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-ndstate6.c
+@@ -0,0 +1,303 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for what IPv6 keeps of a link for its interface (RFC 4861
++    section 6.3.2): an interface has it whatever its number, which grows
++    with every interface added.
++
++    The tests take an Ethernet interface out of the configuration and put it
++    back (NCMD_RELOAD), after MANY others (6in4 tunnels, no peer needed) were
++    added and removed. It is read with the retransmission time: a router's
++    3 s, sent to the interface's own link-local address, make a neighbour
++    that is not there be given up after three times that.
++
++    Usage:  cunit-net-ndstate6 [IFNAME]  (default eth1). IFNAME needs a line
++    of its own in the "interfaces" file, which is put back at the end, and
++    nothing else should be using it.
++*/
++
++#define __CONFIG_ROADSHOW__     /* inet_pton() */
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <dos/var.h>
++#include <bsdsocket/netcontrol.h>
++#include <sys/time.h>
++#include <net/if.h>
++#include <netinet/in_var.h>
++#include <netinet/icmp6.h>
++
++struct Library *SocketBase = NULL;
++
++#define MANY    17
++
++static const char *ifname = "eth1";
++static char config[256];
++static char *saved, *line, *rest;       /* the file; IFNAME's line; what follows it */
++static LONG savedLength;
++static struct in6_addr linklocal;
++static unsigned ifindex;
++static int ready;
++
++#define NEED_IF() do { if (!ready) { CU_PASS("no interface with a line in the configuration - skipping"); return; } } while (0)
++
++static LONG reload(void)
++{
++    struct MsgPort *reply = CreateMsgPort(), *ctrl;
++    struct NetControlMsg msg;
++    LONG result = -1;
++
++    if (reply == NULL)
++        return -1;
++    bzero(&msg, sizeof(msg));
++    msg.ncm_Msg.mn_Node.ln_Type = NT_MESSAGE;
++    msg.ncm_Msg.mn_ReplyPort = reply;
++    msg.ncm_Msg.mn_Length = sizeof(msg);
++    msg.ncm_Command = NCMD_RELOAD;
++    Forbid();
++    ctrl = FindPort(AROSTCP_CTRLPORT_NAME);
++    if (ctrl != NULL)
++        PutMsg(ctrl, &msg.ncm_Msg);
++    Permit();
++    if (ctrl != NULL) {
++        WaitPort(reply);
++        GetMsg(reply);
++        result = msg.ncm_Result;
++    }
++    DeleteMsgPort(reply);
++    return result;
++}
++
++/* The saved file, with IFNAME's line or not, and one more; then a reload. */
++static LONG configure(int with, const char *more)
++{
++    BPTR fh = Open(config, MODE_NEWFILE);
++    LONG ok, n = with ? 0 : rest - line;
++
++    if (fh == BNULL)
++        return -1;
++    ok = Write(fh, saved, line - saved) == line - saved &&
++         Write(fh, line + n, savedLength - (line + n - saved)) == savedLength - (line + n - saved);
++    if (more != NULL)
++        ok = ok && FPuts(fh, more) == 0;
++    ok = Close(fh) && ok;
++    return ok ? reload() : -1;
++}
++
++static int load_config(void)
++{
++    LONG n = strlen(ifname);
++    BPTR fh;
++    char *p;
++
++    if (GetVar("AROSTCP/Config", config, sizeof(config) - 16, GVF_GLOBAL_ONLY) < 0)
++        strcpy(config, "SYS:System/Network/AROSTCP/db");
++    AddPart(config, "interfaces", sizeof(config));
++    if ((fh = Open(config, MODE_OLDFILE)) == BNULL)
++        return -1;
++    if ((saved = AllocVec(65536, MEMF_CLEAR)) != NULL)
++        savedLength = Read(fh, saved, 65535);
++    Close(fh);
++    if (saved == NULL || savedLength <= 0 || savedLength >= 65535)
++        return -1;
++    for (p = saved; p != NULL && *p != '\0'; p = rest) {
++        rest = strchr(p, '\n');
++        rest = rest != NULL ? rest + 1 : p + strlen(p);
++        if (strncmp(p, ifname, n) == 0 && (p[n] == ' ' || p[n] == '\t')) {
++            line = p;
++            return 0;
++        }
++    }
++    return -1;
++}
++
++static unsigned index_of(const char *name)
++{
++    struct ifreq ifr;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), r;
++
++    if (s < 0)
++        return 0;
++    bzero(&ifr, sizeof(ifr));
++    strncpy(ifr.ifr_name, name, sizeof(ifr.ifr_name) - 1);
++    r = IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr);
++    CloseSocket(s);
++    return r == 0 ? (unsigned short)ifr.ifr_index : 0;
++}
++
++/* Waits for IFNAME's link-local address to be there and tested. */
++static int find_if(void)
++{
++    struct in6_ifreq req[16], f;
++    struct in6_ifconf ifc;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), i, t, found = 0;
++
++    ifindex = index_of(ifname);
++    for (t = 0; s >= 0 && ifindex != 0 && t < 100 && !found; t++) {
++        bzero(req, sizeof(req));
++        bzero(&ifc, sizeof(ifc));
++        ifc.ifc6_len = sizeof(req);
++        ifc.ifc6_req = req;
++        if (IoctlSocket(s, SIOCGLIFADDR, (char *)&ifc) != 0)
++            break;
++        for (i = 0; i < (int)(ifc.ifc6_len / sizeof(req[0])); i++) {
++            f = req[i];
++            if (strcmp(f.ifr_name, ifname) == 0 &&
++                    IN6_IS_ADDR_LINKLOCAL(&req[i].ifr_ifru.ifru_addr.sin6_addr) &&
++                    IoctlSocket(s, SIOCGIFAFLAG_IN6, (char *)&f) == 0 &&
++                    !(f.ifr_ifru.ifru_flags6 & IN6_IFF_TENTATIVE)) {
++                linklocal = req[i].ifr_ifru.ifru_addr.sin6_addr;
++                found = 1;
++            }
++        }
++        if (!found)
++            Delay(10);
++    }
++    if (s >= 0)
++        CloseSocket(s);
++    return found;
++}
++
++/* IFNAME taken out and put back: the same name, another interface. */
++static int recreate(void)
++{
++    return configure(0, NULL) == 0 && index_of(ifname) == 0 && configure(1, NULL) == 0 && find_if();
++}
++
++/* A Router Advertisement, router lifetime 0, with this retransmission time. */
++static int send_ra(u_int32_t retrans)
++{
++    struct nd_router_advert ra;
++    struct sockaddr_in6 a;
++    int s = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6), hops = 255, n = -1;
++
++    bzero(&ra, sizeof(ra));
++    ra.nd_ra_type = ND_ROUTER_ADVERT;
++    ra.nd_ra_retransmit = htonl(retrans);
++    bzero(&a, sizeof(a));
++    a.sin6_len = sizeof(a);
++    a.sin6_family = AF_INET6;
++    a.sin6_addr = linklocal;
++    a.sin6_scope_id = ifindex;
++    if (s >= 0 && bind(s, (struct sockaddr *)&a, sizeof(a)) == 0 &&
++            setsockopt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &hops, sizeof(hops)) == 0)
++        n = sendto(s, (char *)&ra, sizeof(ra), 0, (struct sockaddr *)&a, sizeof(a));
++    if (s >= 0)
++        CloseSocket(s);
++    Delay(25);
++    return n == (int)sizeof(ra) ? 0 : -1;
++}
++
++/* Tenths of a second until a neighbour that is not there is given up; -1 if
++ * it is not within 20 s. */
++static int given_up(int last)
++{
++    struct sockaddr_in6 a;
++    struct timeval t0, t;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), r = -1;
++    char c;
++
++    if (s < 0)
++        return -1;
++    bzero(&a, sizeof(a));
++    a.sin6_len = sizeof(a);
++    a.sin6_family = AF_INET6;
++    a.sin6_port = htons(9);
++    a.sin6_scope_id = ifindex;
++    inet_pton(AF_INET6, "fe80::4d54:de00", &a.sin6_addr);
++    a.sin6_addr.s6_addr[15] = last;
++    gettimeofday(&t0, NULL);
++    if (connect(s, (struct sockaddr *)&a, sizeof(a)) == 0 && send(s, "x", 1, 0) == 1 &&
++            sock_wait(s, 0, 20) > 0 && recv(s, &c, 1, 0) < 0) {
++        gettimeofday(&t, NULL);
++        r = (t.tv_sec - t0.tv_sec) * 10 + (t.tv_usec - t0.tv_usec) / 100000;
++    }
++    CloseSocket(s);
++    return r;
++}
++
++int init_suite(void) { return SocketBase != NULL ? 0 : -1; }
++int clean_suite(void) { return 0; }
++
++/* What a router announced goes with the interface: another one of the same
++ * name begins with the defaults. */
++void testNDSTATE6_DEFAULTS(void)
++{
++    int t;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL(send_ra(3000), 0);
++    CU_ASSERT_FATAL(recreate());
++    t = given_up(1);
++    printf("\n    %s, index %u: given up after %d.%d s\n", ifname, ifindex, t / 10, t % 10);
++    CU_ASSERT(t >= 20 && t < 60);
++}
++
++/* An interface with a high number keeps what its router announces. */
++void testNDSTATE6_HIGH_INDEX(void)
++{
++    int i, t;
++
++    NEED_IF();
++    for (i = 0; i < MANY; i++) {
++        CU_ASSERT_EQUAL_FATAL(configure(1, "\nsit8 TUNNEL TDST=192.0.2.1 IP6=2001:db8:98::2 PREFIXLEN=64 UP\n"), 0);
++        CU_ASSERT_NOT_EQUAL(index_of("sit8"), 0);
++        CU_ASSERT_EQUAL_FATAL(configure(1, NULL), 0);
++    }
++    CU_ASSERT_FATAL(recreate());
++    CU_ASSERT(ifindex > MANY);
++    CU_ASSERT_EQUAL(send_ra(3000), 0);
++    t = given_up(2);
++    printf("\n    %s, index %u, 3 s announced: given up after %d.%d s\n", ifname, ifindex, t / 10, t % 10);
++    CU_ASSERT(t >= 80 && t < 150);
++    CU_ASSERT_EQUAL(send_ra(1000), 0);
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++    BPTR fh;
++
++    if (argc > 1)
++        ifname = argv[1];
++    SocketBase = OpenLibrary("bsdsocket.library", 3);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping NDSTATE6 tests\n");
++        return 0;
++    }
++    if (st_skip_program("cunit-net-ndstate6", ST_V6)) {
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    ready = load_config() == 0 && find_if();
++
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("NDSTATE6_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "an interface put back begins with the defaults", testNDSTATE6_DEFAULTS) ||
++        !CU_add_test(p, "an interface with a high number keeps what its router announces", testNDSTATE6_HIGH_INDEX))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-NDSTATE6");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    if (ready && (fh = Open(config, MODE_NEWFILE)) != BNULL) {
++        Write(fh, saved, savedLength);
++        Close(fh);
++        reload();
++    }
++    FreeVec(saved);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index e4ccc5f6fc92cc357044574b084a70f06828b1cb..50163ce8e7e37f5d96bd3e85ee564cae7b7dfe21 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -49,6 +49,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-nd6cache \
+     cunit-net-nd6limits \
+     cunit-net-ndqueue6 \
++    cunit-net-ndstate6 \
+     cunit-net-netconfig \
+     cunit-net-netdb \
+     cunit-net-nud6 \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+index 50a729617bad5459186876982ad97a8abeb513b3..b68ffa75b3d4da0d968b77abc66ec9c99daa4145 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+@@ -723,6 +723,10 @@ in6_if_up(struct ifnet *ifp)
+     D(bug("[AROSTCP:IN6] %s: ifp=%s%d flags=0x%x addrlen=%d\n",
+           __func__, ifp->if_name, ifp->if_unit, ifp->if_flags, ifp->if_addrlen));
+ 
++    /* first: also an interface with a link-local address set by hand, or
++     * with none, hears a router */
++    nd6_ifattach(ifp);
++
+     /* skip loopback - it already has ::1 */
+     if(ifp->if_flags & IFF_LOOPBACK) {
+         D(bug("[AROSTCP:IN6] %s: skip loopback\n", __func__));
+@@ -840,11 +844,9 @@ in6_if_up(struct ifnet *ifp)
+     in6_join_allnodes(ifp);
+ 
+     /*
+-     * Initialize ND state for this interface and start DAD.
++     * Start DAD.
+      * After DAD completes, nd6_dad_timer() will send the first RS.
+      */
+-    D(bug("[AROSTCP:IN6] %s: calling nd6_ifattach\n", __func__));
+-    nd6_ifattach(ifp);
+     D(bug("[AROSTCP:IN6] %s: calling nd6_dad_start\n", __func__));
+     nd6_dad_start(ia);
+     D(bug("[AROSTCP:IN6] %s: done for %s%d\n", __func__, ifp->if_name, ifp->if_unit));
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index a34d3361f78cdb01d58335e70b912f9624ed4de9..c771d0e22b874b5a7ed25defd3db2394d2da1ea0 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -215,11 +215,11 @@ nd6_sysctl_dad_count(const struct netvar *nv, void *oldp, size_t *oldlenp,
+ 
+ #define ND6_NBRHASH 64			/* a power of two */
+ static struct llinfo_nd6 *nd6_nbrhash[ND6_NBRHASH];	/* (ifp, address), chained */
+-static int nd6_nbrs_noinfo;		/* entries on interfaces past ND6_MAXIFS */
++static int nd6_nbrs_noinfo;		/* entries on interfaces without a nd_ifinfo */
+ 
+-/* per-interface ND info array, indexed by ifp->if_index */
+-#define ND6_MAXIFS 16
+-static struct nd_ifinfo nd6_ndi[ND6_MAXIFS];
++/* The interfaces' ND state, found by the interface, not by its number: the
++ * numbers grow with every interface added (net/if.c). */
++static struct nd_ifinfo *nd6_ifinfos;
+ 
+ /* ------------------------------------------------------------------
+  * nd6_init - initialise ND6 subsystem.
+@@ -227,8 +227,6 @@ static struct nd_ifinfo nd6_ndi[ND6_MAXIFS];
+ void
+ nd6_init(void)
+ {
+-    int i;
+-
+     /* initialise neighbor cache sentinel */
+     llinfo_nd6.ln_next = &llinfo_nd6;
+     llinfo_nd6.ln_prev = &llinfo_nd6;
+@@ -246,17 +244,8 @@ nd6_init(void)
+         nd6_held = 0;
+     }
+ 
+-    /* initialise per-interface ND info */
+-    for(i = 0; i < ND6_MAXIFS; i++) {
+-        nd6_ndi[i].basereachable = ND6_REACHABLE_TIME;
+-        nd6_ndi[i].reachable    = ND6_REACHABLE_TIME;
+-        nd6_ndi[i].retrans      = ND6_RETRANS_TIMER;
+-        nd6_ndi[i].chlim        = 64;
+-        nd6_ndi[i].flags        = ND6_IFF_PERFORMNUD |
+-                                  ND6_IFF_ACCEPT_RTADV |
+-                                  ND6_IFF_AUTO_LINKLOCAL;
+-        nd6_ndi[i].initialized  = 0;
+-    }
++    nd6_ifinfos = NULL;
++    nd6_nbrs_noinfo = 0;
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -275,12 +264,17 @@ void
+ nd6_deinit(void)
+ {
+     struct llinfo_nd6 *ln;
++    struct nd_ifinfo *ndi;
+     spl_t s = splnet();
+ 
+     while(llinfo_nd6.ln_next != NULL && (ln = llinfo_nd6.ln_next) != &llinfo_nd6)
+         nd6_nbr_free(ln);
+     bzero((caddr_t)&llinfo_nd6, sizeof(llinfo_nd6));
+-    bzero((caddr_t)nd6_ndi, sizeof(nd6_ndi));
++    while((ndi = nd6_ifinfos) != NULL) {
++        nd6_ifinfos = ndi->next;
++        FREE(ndi, M_PCB);
++    }
++    nd6_nbrs_noinfo = 0;
+     bzero((caddr_t)&nd6stat, sizeof(nd6stat));
+     nd6_maxndopt = 10;
+     nd6_maxqueuelen = ND6_MAXQUEUELEN;
+@@ -292,41 +286,38 @@ nd6_deinit(void)
+ }
+ 
+ /* ------------------------------------------------------------------
+- * nd6_ifattach - initialise ND state for a network interface.
++ * nd6_ifattach - make the ND state of a network interface, each time it
++ * comes up: once it has it, nothing is done. Without memory for it the
++ * interface goes on with the defaults: what a router advertises for the
++ * link (times, hop limit, MTU) is not kept (nd6_ifinfo() gives NULL).
+  * ------------------------------------------------------------------ */
+ void
+ nd6_ifattach(struct ifnet *ifp)
+ {
++    const struct llinfo_nd6 *ln;
+     struct nd_ifinfo *ndi;
+ 
+-    D(bug("[AROSTCP:ND6] %s: ifp=%s%d index=%d\n",
+-          __func__, ifp->if_name, ifp->if_unit, ifp->if_index));
+-
+-    if(ifp->if_index >= ND6_MAXIFS) {
+-        D(bug("[AROSTCP:ND6] %s: index %d >= ND6_MAXIFS(%d), skip\n",
+-              __func__, ifp->if_index, ND6_MAXIFS));
++    if(nd6_ifinfo(ifp) != NULL)
+         return;
+-    }
+-
+-    ndi = &nd6_ndi[ifp->if_index];
+-    if(ndi->initialized) {
+-        D(bug("[AROSTCP:ND6] %s: already initialized for index %d\n",
+-              __func__, ifp->if_index));
++    MALLOC(ndi, struct nd_ifinfo *, sizeof(*ndi), M_PCB, M_NOWAIT);
++    if(ndi == NULL)
+         return;
+-    }
+-
++    bzero(ndi, sizeof(*ndi));
++    ndi->ifp           = ifp;
+     ndi->basereachable = ND6_REACHABLE_TIME;
+     ndi->reachable     = ND6_REACHABLE_TIME;
+     ndi->retrans       = ND6_RETRANS_TIMER;
+     ndi->chlim         = 64;
+-    ndi->linkmtu       = 0;		/* use ifp->if_mtu */
+     ndi->maxmtu        = ifp->if_mtu;
+     ndi->flags         = ND6_IFF_PERFORMNUD | ND6_IFF_ACCEPT_RTADV |
+                          ND6_IFF_AUTO_LINKLOCAL;
+-    ndi->rtr_soliciting  = 0;
+-    ndi->rtr_solicit_timer = 0;
+-    ndi->recalctm        = 0;
+-    ndi->initialized     = 1;
++    /* the neighbours it has already were counted with those of no state */
++    for(ln = llinfo_nd6.ln_next; ln != &llinfo_nd6; ln = ln->ln_next)
++        if(ln->ln_ifp == ifp)
++            ndi->nbrs++;
++    nd6_nbrs_noinfo -= ndi->nbrs;
++    ndi->next = nd6_ifinfos;
++    nd6_ifinfos = ndi;
+ 
+     D(bug("[AROSTCP:ND6] %s: initialized for %s%d (reachable=%d retrans=%d)\n",
+           __func__, ifp->if_name, ifp->if_unit,
+@@ -336,28 +327,36 @@ nd6_ifattach(struct ifnet *ifp)
+ /* ------------------------------------------------------------------
+  * nd6_ifdetach - release the per-interface ND state when an interface is
+  * removed: its neighbour cache entries (each holds the ifp), the routers
+- * and prefixes heard on it, and its nd6_ndi slot, which holds only scalar
+- * config; the if_index itself is never reused.
++ * and prefixes heard on it, and its nd_ifinfo.
+  * ------------------------------------------------------------------ */
+ void
+ nd6_ifdetach(struct ifnet *ifp)
+ {
++    struct nd_ifinfo **np, *ndi;
++
+     nd6_purge_routers(ifp);     /* the routers heard on it and their routes */
+     nd6_purge_prefixes(ifp);    /* the prefixes heard on it */
+     nd6_purge_neighbors(ifp, 0);    /* last: choosing another router probes */
+-    if(ifp->if_index < ND6_MAXIFS)
+-        bzero((caddr_t)&nd6_ndi[ifp->if_index], sizeof(nd6_ndi[ifp->if_index]));
++    for(np = &nd6_ifinfos; (ndi = *np) != NULL; np = &ndi->next)
++        if(ndi->ifp == ifp) {
++            *np = ndi->next;
++            FREE(ndi, M_PCB);
++            break;
++        }
+ }
+ 
+ /* ------------------------------------------------------------------
+- * nd6_ifinfo - return per-interface ND info for ifp.
++ * nd6_ifinfo - return per-interface ND info for ifp; NULL if it has none
++ * (it was never up, or there was no memory): the defaults hold.
+  * ------------------------------------------------------------------ */
+ struct nd_ifinfo *
+-nd6_ifinfo(struct ifnet *ifp)
++nd6_ifinfo(const struct ifnet *ifp)
+ {
+-    if(ifp->if_index >= ND6_MAXIFS)
+-        return NULL;
+-    return &nd6_ndi[ifp->if_index];
++    struct nd_ifinfo *ndi;
++
++    for(ndi = nd6_ifinfos; ndi != NULL && ndi->ifp != ifp; ndi = ndi->next)
++        ;
++    return ndi;
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -499,7 +498,7 @@ nd6_nbrhashof(const struct ifnet *ifp, const struct in6_addr *addr)
+ }
+ 
+ /* The count nd6_maxnbrs bounds for ifp's entries: its own, or for an
+- * interface with no nd6_ndi slot (an index past ND6_MAXIFS) one they share. */
++ * interface with no nd_ifinfo one they share. */
+ static int *
+ nd6_nbrcount(struct ifnet *ifp)
+ {
+@@ -1110,19 +1109,13 @@ nd6_timer(void *arg)
+ 
+     /* RS retransmission for interfaces still soliciting */
+     {
+-        struct ifnet *iifp;
+         struct nd_ifinfo *ndi;
+-        for(iifp = ifnet_list; iifp; iifp = iifp->if_next) {
+-            if(iifp->if_index >= ND6_MAXIFS)
+-                continue;
+-            ndi = &nd6_ndi[iifp->if_index];
+-            if(!ndi->initialized)
+-                continue;
++        for(ndi = nd6_ifinfos; ndi; ndi = ndi->next) {
+             if(ndi->rtr_soliciting > 0 &&
+                     ndi->rtr_soliciting < ND6_MAX_RTR_SOLICITATIONS &&
+                     ndi->rtr_solicit_timer != 0 &&
+                     now >= ndi->rtr_solicit_timer) {
+-                nd6_rs_output(iifp);
++                nd6_rs_output(ndi->ifp);
+                 ndi->rtr_soliciting++;
+                 ndi->rtr_solicit_timer = now +
+                                          ND6_RTR_SOLICITATION_INTERVAL;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+index 97e9aae10bd18aeb88e615cccab5f375256f9c92..61b6b602c95332c703482ab3c05a4c4e0dbc0c28 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+@@ -103,6 +103,8 @@ void nd6_hold_send(struct llinfo_nd6 *, struct ifnet *, struct sockaddr *);
+  * Per-interface ND information (RFC 4861 §6.3.2).
+  */
+ struct nd_ifinfo {
++	struct nd_ifinfo *next;
++	struct ifnet *ifp;
+ 	u_int32_t linkmtu;		/* LinkMTU from RA, 0 = if_mtu */
+ 	u_int32_t maxmtu;		/* max MTU for this interface */
+ 	u_int32_t basereachable;	/* BaseReachableTime (ms) */
+@@ -111,7 +113,6 @@ struct nd_ifinfo {
+ 	int flags;			/* ND6_IFF_* */
+ 	int recalctm;			/* RecalcReachable countdown */
+ 	u_int8_t chlim;			/* CurHopLimit */
+-	int initialized;
+ 	int nbrs;			/* neighbour cache entries on the link */
+ 	int rtr_soliciting;		/* # RS sent so far */
+ 	long rtr_solicit_timer;		/* next RS time (seconds) */
+@@ -261,7 +262,7 @@ void nd6_dad_flush(void);		/* nd6_nbr.c: no address is probed for */
+ void nd6_rtr_flush(void);		/* nd6_rtr.c: routers, their routes, prefixes */
+ void nd6_ifattach(struct ifnet *);
+ void nd6_ifdetach(struct ifnet *);
+-struct nd_ifinfo *nd6_ifinfo(struct ifnet *);
++struct nd_ifinfo *nd6_ifinfo(const struct ifnet *);
+ int  nd6_is_addr_neighbor(struct sockaddr_in6 *, struct ifnet *);
+ void nd6_option_init(void *, int, union nd_opts *);
+ int  nd6_options(union nd_opts *);

@@ -46,3 +46,10 @@ An experiment is evidence only if its conditions were met. The tools of `tests/a
   conditions. Negative results are recorded with the same care as positive ones.
 - After a change to these tools, `validcheck.sh` and `skipcheck.sh` have to pass, negative controls included.
 - Evidence keeps what is needed to repeat it: manifest, verdict, raw output, the scripts' ID and commit.
+
+## Permanent record (required)
+
+This repository is the permanent record of the work; the AROS fork is disposable. Before a session ends, every correction, test and commit
+that evidence names is in `patches/` (`refs.txt`, `export.py`), with its base, order and dependencies, and `rebuild.py` has given the same
+commit IDs on a clone that has only the upstream. The probes, the tools and the raw output of the runs are here too. A reference to
+a commit that only the fork has is not enough. See [patches](patches/README.md).

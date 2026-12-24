@@ -1,0 +1,14 @@
+# backup/arostcp-recovery-preA, on upstream 86d7014eec0dbb7cfbb08005456a8b5c1bdd80da
+57471a1418c3-arostcp-acknowledge-at-least-every-second-segment.patch
+87f0c0fbb7fc-arostcp-protocol-timeouts-on-unit-microhz.patch
+0f449ef5be4f-arostcp-grow-cwnd-only-while-it-is-used.patch
+e1218b37d90a-arostcp-an-rtt-sample-from-the-handshake-of-a-pass.patch
+c25804c57f66-tap-device-hold-a-frame-until-a-read-request-takes.patch
+7266bd5bc4b8-arostcp-run-the-protocols-every-32-sana-ii-replies.patch
+b41ee61cc250-arostcp-socket-buffers-grow-as-a-connection-needs.patch
+f1a8df8188f6-arostcp-tail-loss-probe-rfc-8985-section-7.patch
+409db67d78ed-arostcp-rack-loss-detection-rfc-8985-section-6.patch
+a8d9c303158f-arostcp-undo-a-recovery-that-d-sacks-show-was-need.patch
+686b8f06db3d-arostcp-limit-the-acks-that-answer-dropped-segment.patch
+5a09a8a8907a-arostcp-a-write-leaves-in-full-sized-segments.patch
+4c561cadb222-arostcp-the-retransmission-timer-fires-on-its-dead.patch

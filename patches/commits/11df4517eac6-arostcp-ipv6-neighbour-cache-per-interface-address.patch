@@ -1,0 +1,2953 @@
+From 11df4517eac6d12dc5eb915f661cbdb0779346f1 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 11 Nov 2026 12:26:14 -0300
+Subject: AROSTCP: IPv6 neighbour cache per (interface, address)
+
+Neighbours were routes cloned from the prefix route, keyed by address
+alone: fe80::1 on eth0 and fe80::1 on eth1 were one entry, moved from
+link to link and resolved again at each change (16 datagrams sent to
+them by turns: 16 Neighbor Solicitations).
+
+The neighbour cache is now kept apart from the routing table, as
+FreeBSD's lltable has kept it since 8.0: one entry per (interface,
+address), looked up on the interface the route gives for the next hop.
+Prefix routes are no longer cloned. The 16 datagrams take 2 Neighbor
+Solicitations, one per link.
+
+- An interface holds nd6_maxnbrs (256) entries. When full, an idle one
+  (not resolved, or STALE unused longest) is taken over; an entry with
+  packets waiting to be resolved is never given up, and the new
+  neighbour fails with ENOBUFS. A STALE entry unused for a day goes.
+- Failed resolution or unreachability detection deletes the entry
+  (RFC 4861 section 7.3.3), after the queued packets are answered with
+  errors (section 7.2.2).
+- Our own addresses stay neighbours reachable for good (as KAME's clones
+  and FreeBSD's LLE_IFADDR), deleted with the address.
+- Entries go with their interface (removed, or its link lost).
+- Routing socket messages with RTF_LLINFO about an IPv6 address go to
+  the cache (as FreeBSD's lla_rt_output()): RTM_ADD sets a static entry,
+  RTM_DELETE and RTM_GET delete and read one. Without RTF_LLINFO they
+  are about routes, as before.
+- GetRouteInfo(AF_INET6, RTF_LLINFO) lists the entries as the cloned
+  routes were, one row per (interface, address); ip -6 neigh is
+  unchanged. netstat -r shows no neighbour clones.
+- A Packet Too Big about a destination on the link went on its cloned
+  route. It now gets a host route of its own on the link's interface, as
+  one behind a router does (KAME's icmp6_mtudisc_clone()); a link-local
+  one on the interface the report came in by, used only there.
+
+An entry is 62 bytes on m68k, against about 230 for a cloned route and
+its state.
+
+cunit-net-nd6cache tests the cache, cunit-net-pmtu6 the path MTU on the
+link; cunit-net-ndqueue6 deletes its neighbour with RTF_LLINFO.
+---
+ .../test/net/socket/cunit-net-nd6cache.c      | 461 +++++++++
+ .../test/net/socket/cunit-net-ndqueue6.c      |   6 +-
+ .../debug/test/net/socket/cunit-net-pmtu6.c   | 136 ++-
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  51 +-
+ .../AROSTCP/bsdsocket/api/amiga_roadshow.c    |  82 +-
+ .../stacks/AROSTCP/bsdsocket/net/if_sana.c    |   7 +-
+ .../stacks/AROSTCP/bsdsocket/net/route.c      |  51 +-
+ .../stacks/AROSTCP/bsdsocket/net/rtsock.c     | 116 ++-
+ .../AROSTCP/bsdsocket/netinet/ip_icmp.c       |   2 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/icmp6.c |   9 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/in6.c   |  19 +-
+ .../AROSTCP/bsdsocket/netinet6/ip6_output.c   |  63 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   | 872 ++++++++----------
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.h   |  56 +-
+ .../AROSTCP/bsdsocket/netinet6/nd6_nbr.c      | 128 +--
+ .../AROSTCP/bsdsocket/netinet6/nd6_rtr.c      |  22 +-
+ .../bsdsocket/protos/net/route_protos.h       |   2 +-
+ 18 files changed, 1413 insertions(+), 671 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-nd6cache.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-nd6cache.c b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..563abff78dc87d326dc144104c3178f644af25f9
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+@@ -0,0 +1,461 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for the IPv6 neighbour cache (RFC 4861 section 5.1): an
++    entry per neighbour, and a neighbour is an address on a link - the same
++    link-local address on two links is two neighbours, each with its own
++    link-layer address, and sending to one does not disturb the other.
++
++    The entries are managed with a routing socket, RTF_LLINFO messages as
++    ndp -s and -d send (RTM_ADD with a link-layer gateway, RTM_GET,
++    RTM_DELETE), and listed with GetRouteInfo(AF_INET6, RTF_LLINFO), as
++    ip -6 neigh lists them. A message without RTF_LLINFO is routing as
++    before. What leaves each link is read with the bsdsocket BPF calls.
++
++    The cache of an interface holds nd6_maxnbrs (256) entries; an entry
++    with packets waiting for its address to be resolved is never given up
++    for a new one, which then fails (ENOBUFS).
++
++    Needs two multicast-capable interfaces (on hosted AROS, tap.device on
++    two host taps). Usage:  cunit-net-nd6cache [IF1 [IF2]]  (default eth0
++    eth1). Without them the tests are skipped.
++*/
++
++#define __CONFIG_ROADSHOW__     /* inet_pton(), GetRouteInfo() and the bpf_*() calls */
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <net/bpf.h>
++#include <net/route.h>
++#include <netinet/ip6.h>
++#include <netinet/icmp6.h>
++
++struct Library *SocketBase = NULL;
++
++static const char *ifname[2] = { "eth0", "eth1" };
++static unsigned ifindex[2];
++static int have_ifs;
++static long bpf[2] = { -1, -1 };
++
++#define TWIN    "fe80::4d54:99"         /* set by hand on both links */
++#define NOBODY  "fe80::4d54:1:0"        /* + n: addresses nobody has */
++#define MAXNBRS 256                     /* nd6_maxnbrs */
++#define FLOOD   300
++
++static const unsigned char mac[2][6] = {
++    { 0x02, 0x00, 0x4d, 0x54, 0x00, 0xa0 },
++    { 0x02, 0x00, 0x4d, 0x54, 0x00, 0xa1 },
++};
++
++#define ROUNDUP(a) ((a) > 0 ? (1 + (((a) - 1) | (sizeof(long) - 1))) : sizeof(long))
++
++static void sa6(struct sockaddr_in6 *a, const struct in6_addr *addr, unsigned scope, int port)
++{
++    bzero(a, sizeof(*a));
++    a->sin6_len = sizeof(*a);
++    a->sin6_family = AF_INET6;
++    a->sin6_port = htons(port);
++    if (addr)
++        a->sin6_addr = *addr;
++    a->sin6_scope_id = scope;
++}
++
++static void nobody(struct in6_addr *a, int n)
++{
++    inet_pton(AF_INET6, (char *)NOBODY, a);
++    a->s6_addr[14] = n >> 8;
++    a->s6_addr[15] = n;
++}
++
++/*
++ * One routing socket message about the neighbour addr on link i (-1: no
++ * interface named) and its answer. lladdr, for RTM_ADD, is the gateway.
++ * With llinfo 0 the message is about a route, not a neighbour. Returns
++ * rtm_errno (0 on success); the answer's link-layer address and flags go
++ * to got and flags.
++ */
++static int rtmsg(int type, const struct in6_addr *addr, int i, const unsigned char *lladdr,
++                 int llinfo, unsigned char *got, int *flags)
++{
++    long buf[512 / sizeof(long)];
++    struct rt_msghdr *h = (struct rt_msghdr *)buf;
++    struct sockaddr_in6 *dst = (struct sockaddr_in6 *)(h + 1);
++    int s = socket(PF_ROUTE, SOCK_RAW, 0), len, tick;
++    static int seq = 100;
++
++    if (s < 0)
++        return -1;
++    bzero(buf, sizeof(buf));
++    h->rtm_version = RTM_VERSION;
++    h->rtm_type = type;
++    h->rtm_flags = RTF_HOST | (llinfo ? RTF_LLINFO : 0) | (type == RTM_ADD ? RTF_STATIC : 0);
++    h->rtm_addrs = RTA_DST;
++    h->rtm_seq = ++seq;
++    h->rtm_index = i >= 0 ? ifindex[i] : 0;
++    sa6(dst, addr, 0, 0);
++    len = sizeof(*h) + ROUNDUP(sizeof(*dst));
++    if (lladdr) {
++        struct sockaddr_dl *sdl = (struct sockaddr_dl *)((char *)buf + len);
++
++        bzero(sdl, sizeof(*sdl));
++        sdl->sdl_family = AF_LINK;
++        sdl->sdl_index = ifindex[i];
++        sdl->sdl_alen = 6;
++        memcpy(LLADDR(sdl), lladdr, 6);
++        sdl->sdl_len = (sdl->sdl_data - (char *)sdl) + 6;
++        h->rtm_addrs |= RTA_GATEWAY;
++        len += ROUNDUP(sdl->sdl_len);
++    }
++    h->rtm_msglen = len;
++    if (send(s, (char *)buf, len, 0) < 0) {
++        int e = Errno();
++
++        CloseSocket(s);
++        return e;
++    }
++    for (tick = 0; tick < 20; tick++) {     /* our own message comes back */
++        int n;
++
++        if (sock_wait(s, 0, 0) <= 0) {
++            Delay(5);
++            continue;
++        }
++        n = recv(s, (char *)buf, sizeof(buf), 0);
++        if (n < (int)sizeof(*h) || h->rtm_seq != seq || h->rtm_pid != (pid_t)FindTask(NULL))
++            continue;
++        if (flags)
++            *flags = h->rtm_flags;
++        if (got && h->rtm_errno == 0 && (h->rtm_addrs & (RTA_DST | RTA_GATEWAY)) == (RTA_DST | RTA_GATEWAY)) {
++            struct sockaddr *d = (struct sockaddr *)(h + 1);
++            struct sockaddr_dl *g = (struct sockaddr_dl *)((char *)d + ROUNDUP(d->sa_len));
++
++            memset(got, 0, 6);
++            if (g->sdl_family == AF_LINK && g->sdl_alen == 6)
++                memcpy(got, LLADDR(g), 6);
++        }
++        CloseSocket(s);
++        return h->rtm_errno;
++    }
++    CloseSocket(s);
++    return -1;
++}
++
++/*
++ * The neighbour cache rows GetRouteInfo() lists for addr: how many, and for
++ * each link i, whether there is one on it and its link-layer address.
++ */
++static int listed(const struct in6_addr *addr, int on[2], unsigned char got[2][6], int *incomplete)
++{
++    struct rt_msghdr *buf = GetRouteInfo(AF_INET6, RTF_LLINFO), *h;
++    char *p;
++    int n = 0, i;
++
++    for (i = 0; i < 2; i++)
++        if (on)
++            on[i] = 0;
++    if (incomplete)
++        *incomplete = 0;
++    if (buf == NULL)
++        return 0;
++    for (p = (char *)buf; (h = (struct rt_msghdr *)p)->rtm_msglen != 0; p += h->rtm_msglen) {
++        struct sockaddr_in6 *d = (struct sockaddr_in6 *)(h + 1);
++        struct sockaddr_dl *g = (struct sockaddr_dl *)((char *)d + ROUNDUP(d->sin6_len));
++
++        if (!(h->rtm_flags & RTF_LLINFO) || d->sin6_family != AF_INET6 ||
++                memcmp(&d->sin6_addr, addr, sizeof(*addr)) != 0)
++            continue;
++        n++;
++        if (g->sdl_alen == 0 && incomplete)
++            (*incomplete)++;
++        for (i = 0; i < 2; i++)
++            if (h->rtm_index == ifindex[i] && on) {
++                on[i] = 1;
++                if (got && g->sdl_family == AF_LINK && g->sdl_alen == 6)
++                    memcpy(got[i], LLADDR(g), 6);
++            }
++    }
++    FreeRouteInfo(buf);
++    return n;
++}
++
++/* How many rows GetRouteInfo() lists on link i, and how many of them are
++ * NOBODY addresses still unresolved. */
++static int rows_on(int i, int *nobodies)
++{
++    struct rt_msghdr *buf = GetRouteInfo(AF_INET6, RTF_LLINFO), *h;
++    struct in6_addr nb;
++    char *p;
++    int n = 0;
++
++    *nobodies = 0;
++    if (buf == NULL)
++        return 0;
++    nobody(&nb, 0);
++    for (p = (char *)buf; (h = (struct rt_msghdr *)p)->rtm_msglen != 0; p += h->rtm_msglen) {
++        const struct sockaddr_in6 *d = (const struct sockaddr_in6 *)(h + 1);
++
++        if (h->rtm_index != ifindex[i])
++            continue;
++        n++;
++        if (memcmp(&d->sin6_addr, &nb, 14) == 0)
++            (*nobodies)++;
++    }
++    FreeRouteInfo(buf);
++    return n;
++}
++
++static long bpf_on(const char *name)
++{
++    u_int one = 1;
++    char buf[BPF_DFLTBUFSIZE];
++    long b = bpf_open(0);
++
++    if (b < 0)
++        return -1;
++    if (bpf_ioctl(b, BIOCSETIF, (char *)name) != 0 ||
++            bpf_ioctl(b, BIOCIMMEDIATE, (char *)&one) != 0) {
++        bpf_close(b);
++        return -1;
++    }
++    while (bpf_read(b, buf, sizeof(buf)) > 0)
++        ;
++    return b;
++}
++
++/*
++ * What left link i: the Neighbor Solicitations for addr, and the UDP
++ * datagrams to addr - how many in all, and how many went to the
++ * link-layer address want.
++ */
++static void watch(int i, const struct in6_addr *addr, const unsigned char *want,
++                  int *ns, int *udp, int *to_want)
++{
++    char buf[BPF_DFLTBUFSIZE];
++    long got;
++
++    *ns = *udp = *to_want = 0;
++    while ((got = bpf_read(bpf[i], buf, sizeof(buf))) > 0) {
++        char *p = buf;
++
++        while (p < buf + got) {
++            const struct bpf_hdr *bh = (const struct bpf_hdr *)p;
++            const unsigned char *fr = (unsigned char *)p + bh->bh_hdrlen;
++
++            if (bh->bh_caplen >= 14 + 40 + 8 && fr[12] == 0x86 && fr[13] == 0xdd) {
++                const unsigned char *ip = fr + 14;
++
++                if (ip[6] == IPPROTO_ICMPV6 && bh->bh_caplen >= 14 + 40 + 24 &&
++                        ip[40] == ND_NEIGHBOR_SOLICIT && memcmp(ip + 48, addr, 16) == 0)
++                    (*ns)++;
++                if (ip[6] == IPPROTO_UDP && memcmp(ip + 24, addr, 16) == 0) {
++                    (*udp)++;
++                    if (memcmp(fr, want, 6) == 0)
++                        (*to_want)++;
++                }
++            }
++            p += BPF_WORDALIGN(bh->bh_hdrlen + bh->bh_caplen);
++        }
++    }
++}
++
++#define NEED_IFS() do { if (!have_ifs) { CU_PASS("no two suitable interfaces - skipping"); return; } } while (0)
++
++/* ----------------------------------------------------------------- tests */
++
++int init_suite(void) { return (SocketBase != NULL) ? 0 : -1; }
++int clean_suite(void) { return 0; }
++
++/* The same address set by hand on two links is two entries, each with
++ * its own link-layer address, read back one by one and in the listing. */
++void testND6CACHE_TWO_LINKS(void)
++{
++    struct in6_addr twin;
++    unsigned char got[2][6];
++    int on[2], i, flags = 0;
++    NEED_IFS();
++    inet_pton(AF_INET6, (char *)TWIN, &twin);
++    for (i = 0; i < 2; i++)
++        CU_ASSERT_EQUAL(rtmsg(RTM_ADD, &twin, i, mac[i], 1, NULL, NULL), 0);
++    for (i = 0; i < 2; i++) {
++        memset(got[i], 0, 6);
++        CU_ASSERT_EQUAL(rtmsg(RTM_GET, &twin, i, NULL, 1, got[i], &flags), 0);
++        CU_ASSERT(memcmp(got[i], mac[i], 6) == 0);
++        CU_ASSERT((flags & (RTF_LLINFO | RTF_STATIC)) == (RTF_LLINFO | RTF_STATIC));
++    }
++    memset(got, 0, sizeof(got));
++    CU_ASSERT_EQUAL(listed(&twin, on, got, NULL), 2);
++    CU_ASSERT(on[0] && on[1]);
++    CU_ASSERT(memcmp(got[0], mac[0], 6) == 0);
++    CU_ASSERT(memcmp(got[1], mac[1], 6) == 0);
++}
++
++/* Datagrams to the address on each link by turns: each leaves by its own
++ * link, to that link's neighbour, and none is resolved again. */
++void testND6CACHE_ALTERNATE(void)
++{
++    struct in6_addr twin;
++    struct sockaddr_in6 d;
++    int s, i, k, ns, udp, to;
++    NEED_IFS();
++    inet_pton(AF_INET6, (char *)TWIN, &twin);
++    for (i = 0; i < 2; i++)
++        watch(i, &twin, mac[i], &ns, &udp, &to);    /* drain */
++    s = socket(AF_INET6, SOCK_DGRAM, 0);
++    CU_ASSERT_FATAL(s >= 0);
++    for (k = 0; k < 8; k++) {
++        sa6(&d, &twin, ifindex[k & 1], 9);
++        CU_ASSERT_EQUAL(sendto(s, "twin", 4, 0, (struct sockaddr *)&d, sizeof(d)), 4);
++    }
++    CloseSocket(s);
++    Delay(25);
++    for (i = 0; i < 2; i++) {
++        watch(i, &twin, mac[i], &ns, &udp, &to);
++        CU_ASSERT_EQUAL(ns, 0);
++        CU_ASSERT_EQUAL(udp, 4);
++        CU_ASSERT_EQUAL(to, 4);
++    }
++}
++
++/* A message without RTF_LLINFO is about routes: the address's route is the
++ * link's prefix, not a neighbour. */
++void testND6CACHE_ROUTE_KEPT(void)
++{
++    struct in6_addr twin;
++    int flags = 0;
++    NEED_IFS();
++    inet_pton(AF_INET6, (char *)TWIN, &twin);
++    CU_ASSERT_EQUAL(rtmsg(RTM_GET, &twin, -1, NULL, 0, NULL, &flags), 0);
++    CU_ASSERT((flags & RTF_UP) != 0);
++    CU_ASSERT((flags & (RTF_LLINFO | RTF_HOST)) == 0);
++}
++
++/* Deleting the entry on one link leaves the other's. */
++void testND6CACHE_DELETE_ONE(void)
++{
++    struct in6_addr twin;
++    unsigned char got[6];
++    int on[2];
++    NEED_IFS();
++    inet_pton(AF_INET6, (char *)TWIN, &twin);
++    CU_ASSERT_EQUAL(rtmsg(RTM_DELETE, &twin, 0, NULL, 1, NULL, NULL), 0);
++    CU_ASSERT_EQUAL(rtmsg(RTM_GET, &twin, 0, NULL, 1, NULL, NULL), ESRCH);
++    memset(got, 0, 6);
++    CU_ASSERT_EQUAL(rtmsg(RTM_GET, &twin, 1, NULL, 1, got, NULL), 0);
++    CU_ASSERT(memcmp(got, mac[1], 6) == 0);
++    CU_ASSERT_EQUAL(listed(&twin, on, NULL, NULL), 1);
++    CU_ASSERT(!on[0] && on[1]);
++    CU_ASSERT_EQUAL(rtmsg(RTM_DELETE, &twin, 1, NULL, 1, NULL, NULL), 0);
++    CU_ASSERT_EQUAL(listed(&twin, NULL, NULL, NULL), 0);
++    CU_ASSERT_EQUAL(rtmsg(RTM_DELETE, &twin, 1, NULL, 1, NULL, NULL), ESRCH);
++}
++
++/*
++ * A datagram each to more addresses than the cache holds, nobody's: the
++ * cache fills with entries waiting to be resolved, none of them given up,
++ * and the datagrams past it fail with ENOBUFS. Once resolution has failed
++ * the entries are gone, and the cache takes new ones again.
++ */
++void testND6CACHE_FULL(void)
++{
++    struct in6_addr a;
++    struct sockaddr_in6 d;
++    int s, n, ok = 0, nobufs = 0, other = 0, before, waiting, rows;
++    NEED_IFS();
++    before = rows_on(1, &waiting);
++    s = socket(AF_INET6, SOCK_DGRAM, 0);
++    CU_ASSERT_FATAL(s >= 0);
++    for (n = 1; n <= FLOOD; n++) {
++        nobody(&a, n);
++        sa6(&d, &a, ifindex[1], 9);
++        if (sendto(s, "full", 4, 0, (struct sockaddr *)&d, sizeof(d)) == 4)
++            ok++;
++        else if (Errno() == ENOBUFS)
++            nobufs++;
++        else
++            other++;
++    }
++    rows = rows_on(1, &waiting);
++    printf("cache full: %d entries before, %d sent, %d ENOBUFS, %d other errors, %d rows (%d waiting)\n",
++           before, ok, nobufs, other, rows, waiting);
++    CU_ASSERT_EQUAL(other, 0);
++    CU_ASSERT(nobufs > 0);
++    CU_ASSERT_EQUAL(ok + nobufs, FLOOD);
++    CU_ASSERT(rows <= MAXNBRS);
++    CU_ASSERT_EQUAL(waiting, ok);               /* none given up */
++    Delay(5 * 50);                              /* 3 solicitations, 1 s apart */
++    rows_on(1, &waiting);
++    CU_ASSERT_EQUAL(waiting, 0);
++    nobody(&a, 1);
++    sa6(&d, &a, ifindex[1], 9);
++    CU_ASSERT_EQUAL(sendto(s, "full", 4, 0, (struct sockaddr *)&d, sizeof(d)), 4);
++    CloseSocket(s);
++}
++
++static int setup(void)
++{
++    struct ifreq ifr;
++    int s, i, ok = 1;
++
++    s = socket(AF_INET6, SOCK_DGRAM, 0);
++    if (s < 0)
++        return 0;
++    for (i = 0; i < 2 && ok; i++) {
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname[i]);
++        ok = IoctlSocket(s, SIOCGIFFLAGS, (char *)&ifr) == 0 &&
++             (ifr.ifr_flags & IFF_MULTICAST) && (ifr.ifr_flags & IFF_UP) &&
++             IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0;
++        if (ok)
++            ifindex[i] = ifr.ifr_index;
++        if (ok && (bpf[i] = bpf_on(ifname[i])) < 0)
++            ok = 0;
++    }
++    CloseSocket(s);
++    return ok;
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++    int i;
++
++    if (argc > 1)
++        ifname[0] = argv[1];
++    if (argc > 2)
++        ifname[1] = argv[2];
++    SocketBase = OpenLibrary("bsdsocket.library", 3);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping ND6CACHE tests\n");
++        return 0;
++    }
++    have_ifs = setup();
++    if (!have_ifs)
++        printf("%s, %s: not two multicast interfaces - skipping ND6CACHE tests\n", ifname[0], ifname[1]);
++
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("ND6CACHE_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "one address on two links is two neighbours", testND6CACHE_TWO_LINKS) ||
++        !CU_add_test(p, "sending to them by turns resolves neither again", testND6CACHE_ALTERNATE) ||
++        !CU_add_test(p, "a message without RTF_LLINFO is about routes", testND6CACHE_ROUTE_KEPT) ||
++        !CU_add_test(p, "deleting one leaves the other", testND6CACHE_DELETE_ONE) ||
++        !CU_add_test(p, "a full cache keeps the entries waiting", testND6CACHE_FULL)) {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    for (i = 0; i < 2; i++)
++        if (bpf[i] >= 0)
++            bpf_close(bpf[i]);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/cunit-net-ndqueue6.c b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+index aa11677b234b8943f93b6edcfb34ec0c6ed44b47..26b1e99f965dd66769af18d9eca73eaa121becfe 100644
+--- a/developer/debug/test/net/socket/cunit-net-ndqueue6.c
++++ b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+@@ -143,7 +143,8 @@ static int bpf_start(void)
+     return 0;
+ }
+ 
+-/* Delete the neighbour cache entry (the host route) for addr. */
++/* Delete the neighbour cache entry for addr on the interface: a routing
++ * socket message with RTF_LLINFO, as ndp -d sends. */
+ static int forget_neighbour(const struct in6_addr *addr)
+ {
+     long buf[256 / sizeof(long)];
+@@ -156,9 +157,10 @@ static int forget_neighbour(const struct in6_addr *addr)
+     bzero(buf, sizeof(buf));
+     h->rtm_version = RTM_VERSION;
+     h->rtm_type = RTM_DELETE;
+-    h->rtm_flags = RTF_HOST;
++    h->rtm_flags = RTF_HOST | RTF_LLINFO;
+     h->rtm_addrs = RTA_DST;
+     h->rtm_seq = 1;
++    h->rtm_index = ifindex;
+     sa6(sa, addr, 0);
+     sa->sin6_scope_id = 0;
+     h->rtm_msglen = sizeof(*h) + ROUNDUP(sizeof(*sa));
+diff --git a/developer/debug/test/net/socket/cunit-net-pmtu6.c b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+index cba16f85bbfce6d17e797f7773e28ff9ee1e40cf..298aaa84aaacd52c48050c8720b91351eba8526f 100644
+--- a/developer/debug/test/net/socket/cunit-net-pmtu6.c
++++ b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+@@ -6,6 +6,9 @@
+     route of the destination's own - not on the router's route, which other
+     destinations share - and is kept for a while, then given back (section
+     4); it is never below the IPv6 minimum, 1280, and only ever lowered.
++    For a destination on the link, whose neighbour is no route, a host route
++    on the link's interface is added for it the same way; for a link-local
++    one, on the interface the report came in by, and used only there.
+ 
+     A route to 2001:db8:4d54:42::/64 through a router on the link is added
+     with a routing socket; the Packet Too Big messages, quoting packets to
+@@ -13,7 +16,9 @@
+     routes are read back with RTM_GET. The test needs an interface with an
+     IPv6 link-local address (on hosted AROS, tap.device attached to a host
+     tap). Usage:  cunit-net-pmtu6 [IFNAME]  (default eth0). Without one the
+-    tests are skipped.
++    tests are skipped. The on-link prefix 2001:db8:4d54:44::/64 is added on
++    the interface; the link-local report is sent to the interface's own
++    link-local address, so that it comes in by that interface.
+ */
+ 
+ #define __CONFIG_ROADSHOW__     /* inet_pton() */
+@@ -31,12 +36,18 @@ struct Library *SocketBase = NULL;
+ 
+ static const char *ifname = "eth0";
+ static int ready;
++static unsigned ifindex, ifindex2;     /* ifname's, and eth1's if there is one */
++static struct in6_addr linklocal;
+ 
+ #define GW      "fe80::4d54:a"          /* a router on the link; nobody answers */
+ #define NET     "2001:db8:4d54:42::"    /* reached through it */
+ #define DST_A   "2001:db8:4d54:42::1"   /* the Packet Too Big is about this one */
+ #define DST_B   "2001:db8:4d54:42::2"   /* and not about this one */
+ #define DST_C   "2001:db8:4d54:42::3"
++#define ONNET   "2001:db8:4d54:44::"    /* on the link */
++#define ON_A    "2001:db8:4d54:44::1"
++#define ON_B    "2001:db8:4d54:44::2"
++#define LL_A    "fe80::4d54:c"          /* a link-local neighbour; nobody has it */
+ 
+ #define EXPIRE  600                     /* seconds the stack keeps a path MTU */
+ 
+@@ -87,6 +98,38 @@ static int route(int type, const char *dst, int plen)
+     return r < 0 ? -1 : 0;
+ }
+ 
++/* Add or delete ONNET/64 on the interface: an interface route, our
++ * link-local address for gateway. */
++static int onlink(int type)
++{
++    long buf[512 / sizeof(long)];
++    struct rt_msghdr *h = (struct rt_msghdr *)buf;
++    struct sockaddr_in6 *sa;
++    char *p;
++    int s, r, i;
++
++    s = socket(PF_ROUTE, SOCK_RAW, 0);
++    if (s < 0)
++        return -1;
++    bzero(buf, sizeof(buf));
++    h->rtm_version = RTM_VERSION;
++    h->rtm_type = type;
++    h->rtm_flags = RTF_UP | RTF_STATIC;
++    h->rtm_addrs = RTA_DST | RTA_GATEWAY | RTA_NETMASK;
++    h->rtm_seq = 3;
++    p = (char *)(h + 1);
++    sa = (struct sockaddr_in6 *)p; sa6(sa, ONNET); p += ROUNDUP(sizeof(*sa));
++    sa = (struct sockaddr_in6 *)p; sa6(sa, NULL); sa->sin6_addr = linklocal; p += ROUNDUP(sizeof(*sa));
++    sa = (struct sockaddr_in6 *)p; sa6(sa, NULL);
++    for (i = 0; i < 8; i++)
++        sa->sin6_addr.s6_addr[i] = 0xff;
++    p += ROUNDUP(sizeof(*sa));
++    h->rtm_msglen = p - (char *)buf;
++    r = send(s, (char *)buf, h->rtm_msglen, 0);
++    CloseSocket(s);
++    return r < 0 ? -1 : 0;
++}
++
+ /* The route the table uses for dst, via RTM_GET: its flags and metrics.
+  * 0 if there is none. */
+ static int route_get(const char *dst, int *flags, struct rt_metrics *rmx)
+@@ -122,8 +165,9 @@ static int route_get(const char *dst, int *flags, struct rt_metrics *rmx)
+ }
+ 
+ /* A Packet Too Big reporting mtu, quoting a UDP datagram from ::1 to dst,
+- * sent to ::1. */
+-static int send_ptb(const char *dst, unsigned mtu)
++ * sent to ::1 - or with to_ll, to the interface's link-local address, so
++ * that it comes in by the interface. */
++static int send_ptb_to(const char *dst, unsigned mtu, int to_ll)
+ {
+     unsigned char pkt[8 + 40 + 8];
+     struct icmp6_hdr *h = (struct icmp6_hdr *)pkt;
+@@ -145,12 +189,44 @@ static int send_ptb(const char *dst, unsigned mtu)
+     inet_pton(AF_INET6, (char *)dst, &ip6->ip6_dst);
+     sa6(&d, NULL);
+     d.sin6_addr = lo;
++    if (to_ll) {
++        d.sin6_addr = linklocal;
++        d.sin6_scope_id = ifindex;
++    }
+     r = sendto(s, (char *)pkt, sizeof(pkt), 0, (struct sockaddr *)&d, sizeof(d));
+     CloseSocket(s);
+     Delay(10);                          /* let the stack take it in */
+     return r;
+ }
+ 
++static int send_ptb(const char *dst, unsigned mtu)
++{
++    return send_ptb_to(dst, mtu, 0);
++}
++
++/* IPV6_PATHMTU of a UDP socket connected to dst on the interface index
++ * scope: the path MTU, or 0. */
++static unsigned pathmtu(const char *dst, unsigned scope)
++{
++    struct sockaddr_in6 d;
++    struct ip6_mtuinfo mi;
++    socklen_t l = sizeof(mi);
++    int s = socket(AF_INET6, SOCK_DGRAM, 0);
++    unsigned mtu = 0;
++
++    if (s < 0)
++        return 0;
++    sa6(&d, dst);
++    d.sin6_port = htons(9);
++    d.sin6_scope_id = scope;
++    bzero(&mi, sizeof(mi));
++    if (connect(s, (struct sockaddr *)&d, sizeof(d)) == 0 &&
++            getsockopt(s, IPPROTO_IPV6, IPV6_PATHMTU, &mi, &l) == 0)
++        mtu = mi.ip6m_mtu;
++    CloseSocket(s);
++    return mtu;
++}
++
+ /* Seconds since 1970 in UTC: route lifetimes are given as times of day. */
+ static unsigned long now(void)
+ {
+@@ -165,7 +241,7 @@ int init_suite(void)
+ {
+     if (SocketBase == NULL)
+         return -1;
+-    if (ready && route(RTM_ADD, NET, 64) != 0)
++    if (ready && (route(RTM_ADD, NET, 64) != 0 || onlink(RTM_ADD) != 0))
+         ready = 0;
+     return 0;
+ }
+@@ -176,6 +252,9 @@ int clean_suite(void)
+         route(RTM_DELETE, DST_A, 128);
+         route(RTM_DELETE, DST_C, 128);
+         route(RTM_DELETE, NET, 64);
++        route(RTM_DELETE, ON_A, 128);
++        route(RTM_DELETE, LL_A, 128);
++        onlink(RTM_DELETE);
+     }
+     return 0;
+ }
+@@ -231,6 +310,35 @@ void testPMTU6_MINIMUM(void)
+     CU_ASSERT_EQUAL(c.rmx_mtu, IPV6_MMTU);
+ }
+ 
++/* On the link: the path MTU goes on a host route of the destination's
++ * own on the link's interface (no router); another destination on the
++ * link keeps the prefix. */
++void testPMTU6_ON_LINK(void)
++{
++    struct rt_metrics a, b;
++    int fa = 0, fb = 0;
++    NEED_IF();
++    CU_ASSERT(send_ptb(ON_A, 1400) > 0);
++    CU_ASSERT_FATAL(route_get(ON_A, &fa, &a));
++    CU_ASSERT((fa & (RTF_HOST | RTF_DYNAMIC | RTF_GATEWAY)) == (RTF_HOST | RTF_DYNAMIC));
++    CU_ASSERT_EQUAL(a.rmx_mtu, 1400);
++    CU_ASSERT_EQUAL(pathmtu(ON_A, 0), 1400);
++    CU_ASSERT_FATAL(route_get(ON_B, &fb, &b));
++    CU_ASSERT(!(fb & RTF_HOST));
++    CU_ASSERT(pathmtu(ON_B, 0) > 1400);
++}
++
++/* A link-local destination: the path MTU holds in the zone the report came
++ * from, not in another link's. */
++void testPMTU6_LINK_LOCAL(void)
++{
++    NEED_IF();
++    CU_ASSERT(send_ptb_to(LL_A, 1400, 1) > 0);
++    CU_ASSERT_EQUAL(pathmtu(LL_A, ifindex), 1400);
++    if (ifindex2 != 0)
++        CU_ASSERT(pathmtu(LL_A, ifindex2) > 1400);
++}
++
+ static int setup(void)
+ {
+     struct in6_ifreq req[16];
+@@ -247,8 +355,22 @@ static int setup(void)
+ 
+         for (i = 0; i < n && !found; i++)
+             if (strcmp(req[i].ifr_name, ifname) == 0 &&
+-                    IN6_IS_ADDR_LINKLOCAL(&req[i].ifr_ifru.ifru_addr.sin6_addr))
++                    IN6_IS_ADDR_LINKLOCAL(&req[i].ifr_ifru.ifru_addr.sin6_addr)) {
++                linklocal = req[i].ifr_ifru.ifru_addr.sin6_addr;
+                 found = 1;
++            }
++    }
++    if (found) {
++        struct ifreq ifr;
++
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++        found = IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0;
++        ifindex = ifr.ifr_index;
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", strcmp(ifname, "eth1") ? "eth1" : "eth0");
++        if (IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0)
++            ifindex2 = ifr.ifr_index;
+     }
+     CloseSocket(s);
+     return found;
+@@ -278,7 +400,9 @@ int main(int argc, char **argv)
+         !CU_add_test(p, "the path MTU goes on a route of the destination's own", testPMTU6_OWN_ROUTE) ||
+         !CU_add_test(p, "the path MTU is kept for a while, then given back", testPMTU6_EXPIRES) ||
+         !CU_add_test(p, "a larger MTU does not raise the path MTU", testPMTU6_ONLY_LOWER) ||
+-        !CU_add_test(p, "the path MTU is never below 1280", testPMTU6_MINIMUM))
++        !CU_add_test(p, "the path MTU is never below 1280", testPMTU6_MINIMUM) ||
++        !CU_add_test(p, "on the link, a route of the destination's own", testPMTU6_ON_LINK) ||
++        !CU_add_test(p, "a link-local destination's, in its zone only", testPMTU6_LINK_LOCAL))
+     {
+         CU_cleanup_registry();
+         CloseLibrary(SocketBase);
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index b3ba9b5a2faa222f4860ed6d669c9958c7c2ba1d..4abb72be2ff383f768a0df7956a2920f595f72de 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -32,6 +32,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-mld6 \
+     cunit-net-naflags6 \
+     cunit-net-narouter6 \
++    cunit-net-nd6cache \
+     cunit-net-ndqueue6 \
+     cunit-net-netdb \
+     cunit-net-nud6 \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index d9e347414c6da8629f9a0eeb3eebe760c35913e2..059128b05561c8c724f2da1034033354cf769126 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -603,8 +603,38 @@ The IPv6 ND engine (RFC 4861: NS/NA resolution, RS/RA, DAD, NUD) is multicast-ba
+ real link layer; it is not exercised by loopback. `nd6_nbr.c` handles NS/NA/DAD, `icmp6.c`
+ dispatches ICMPv6, and `in6.c` performs link-local autoconfiguration and joins the solicited-node
+ group via `in6_addmulti` → `S2_ADDMULTICASTADDRESS`, mapping `ff02::X` → `33:33:XX:XX:XX:XX`.
+-`nd6_lookup` returns a neighbour route with its reference **held** (KAME semantics); every caller
+-`rtfree()`s it when done.
++The neighbour cache (RFC 4861 section 5.1, `nd6.c`) is kept apart from the routing table, as
++FreeBSD's `lltable` has kept it since 8.0: an entry (`struct llinfo_nd6`) per neighbour, and a
++neighbour is an address on a link, so the key is (interface, address) - `fe80::1` on eth0 and
++`fe80::1` on eth1 are two entries, each with its own link-layer address and state, and sending to
++them by turns resolves neither again. The route gives the next hop and the interface; the next hop
++is looked up on that interface (`nd6_nbr_lookup()`), and the prefix routes of a link are not cloned
++per neighbour. The entries are in a 64-bucket hash table (chained: 256 neighbours average 3 comparisons a lookup, 1024 on four links
++9) and one list the timer walks, at an `spl`
++like everything in Neighbour Discovery; an entry is about 62 bytes on m68k (96 on x86_64), against
++a cloned route and its state before (about 230 and 430). An interface holds `nd6_maxnbrs` (256) at
++most (those past `ND6_MAXIFS`, with no ND state of their own, share one such count): when it is full, an entry not yet resolved (NOSTATE) or else the STALE one unused longest,
++without packets waiting and not set by hand, is taken over; with none, the new neighbour fails with
++`ENOBUFS` - an entry waiting for its address to be resolved (INCOMPLETE, with packets queued) is
++never given up. One of the interface's own addresses is a neighbour reachable for good, at the
++interface's link-layer address (FreeBSD's `LLE_IFADDR`; a router that is one of our addresses is
++reachable), made when first looked up and deleted with the address. An entry set by hand or ours
++keeps its address and state; a Neighbor Advertisement for it is heeded only for its Router flag.
++An entry is deleted when resolution or unreachability detection fails (sections
++7.2.2, 7.3.3), when it has been STALE and unused for a day, and with its interface - removed
++(`nd6_ifdetach()`) or its link lost (`sana_linkdown()`: a new network when it comes back). The counts
++are in `nd6stat` (`nd6s_nbr_reused`, `nd6s_nbr_full`, `nd6s_nbr_nomem`).
++
++The cache is managed as on BSD: a routing socket message with `RTF_LLINFO` about an IPv6 address is
++about the neighbour cache (FreeBSD's `lla_rt_output()`): `RTM_ADD` with a link-layer gateway sets a
++neighbour by hand (`ndp -s`: static, REACHABLE for good, left alone by Neighbour Discovery),
++`RTM_DELETE` deletes an entry, `RTM_GET` reads it; the interface is the gateway's `sdl_index`, else
++`rtm_index`, else the address's zone. Without `RTF_LLINFO` a message is about routes, as before.
++`GetRouteInfo(AF_INET6, RTF_LLINFO)` lists the entries as the rows of cloned neighbour routes were
++(`RTF_UP | RTF_HOST | RTF_LLINFO`, the link-layer address as a `sockaddr_dl` naming the interface,
++the interface index, the expiry time; a link-local address with its zone), one row per (interface,
++address), so `ip -6 neigh` reads them as before; the route listing (`netstat -r`) has no neighbour
++clones any more, as on FreeBSD (`cunit-net-nd6cache`).
+ Neighbor Solicitations follow RFC 4861 §7.2.2 and §7.3.3 (`nd6_solicit()`): to resolve an address
+ they go to its solicited-node group, to probe a neighbour in PROBE to the neighbour itself, at the
+ link-layer address cached; at most three, a RetransTimer apart (the interface's, from Router
+@@ -613,8 +643,8 @@ packets waiting meanwhile are queued, not answered with solicitations of their o
+ 
+ A route through a router (`RTF_GATEWAY`) is not a neighbour: `nd6_rtrequest()` leaves it alone and
+ its gateway stays the router's IPv6 address. When a packet follows it, `nd6_resolve()` resolves the
+-router through the router's own neighbour entry on the route's interface (`nd6_lookup()`), as KAME's
+-`nd6_output()` does, so one entry serves every route through that router and its Neighbor
++router through the router's own neighbour entry on the route's interface (`nd6_nbr_lookup()`), as
++KAME's `nd6_output()` does, so one entry serves every route through that router and its Neighbor
+ Advertisements update the state in use. The default router learned from Router Advertisements is
+ installed as `::/0` with an all-zero netmask, like a `GW6` default from the interface database; a
+ route to `::` without a netmask would be a host route, which the routing table refuses.
+@@ -799,11 +829,14 @@ section 14; RFC 8899) with the RFC 3542 section 11 options, as KAME and FreeBSD
+ An ICMPv6 error about a link-scope destination carries the interface it came in on as the
+ destination's zone (`sin6_scope_id`), so a socket bound to another interface is not told.
+ 
+-That route is the destination's own. On the link it is the neighbour's host route, cloned by
+-neighbour discovery. Through a router the table only has the router's route (a prefix, or `::/0`),
+-which every destination behind it shares, so - as KAME's `icmp6_mtudisc_clone()` does - a host route
+-through the same router (`RTF_HOST | RTF_GATEWAY | RTF_DYNAMIC`, the router route's metrics) is
+-added for the destination and the MTU put on that. A lowered MTU is kept 10 minutes (`rmx_expire`
++That route is the destination's own. The table only has a shared route for most destinations - the
++router's (a prefix, or `::/0`) for one behind a router, the link's prefix for one on the link, whose
++neighbour is in the neighbour cache, not a route (§6.1) - so, as KAME's `icmp6_mtudisc_clone()` does,
++a host route is added for the destination (`RTF_HOST | RTF_DYNAMIC`, the shared route's metrics) and
++the MTU put on that: through the same router (`RTF_GATEWAY`), or on the link's interface. The table
++holds `fe80::/64` once and keys a host route by address alone, so a link-local destination's is put on
++the interface the Packet Too Big came in by (its zone) and used only there (`ip6_output()`,
++`ip6_pathmtu()`); a report about the same address from another link is not recorded meanwhile. A lowered MTU is kept 10 minutes (`rmx_expire`
+ says when), then the larger one is tried again (RFC 8201 section 4): `rt_pmtu_timer()` (from
+ `ip_slowtimo()`) deletes a host route added for it and gives any other route its previous MTU back.
+ The routes are held, with a reference, in a table of 32 (`pmtu_routes[]`, `net/route.c`, shared with
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_roadshow.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_roadshow.c
+index 62222c6ac0bb79c7ba6f0e20bdd9e015ca54a758..713f16c14fe755b1904c465130d6b693a09ea0a8 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_roadshow.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/amiga_roadshow.c
+@@ -26,7 +26,8 @@
+ #include "../net/bpf.h"
+ #include <net/if_sana.h>
+ #if INET6
+-#include <netinet6/nd6.h>	/* struct llinfo_nd6 (ND6 neighbour expiry) */
++#include <net/if_dl.h>
++#include <netinet6/nd6.h>	/* the IPv6 neighbour cache (GetRouteInfo) */
+ #endif
+ #include <sys/ioctl.h>
+ #include <protos/net/route_protos.h>
+@@ -823,23 +824,6 @@ getri_callback(struct radix_node *rn, void *arg)
+             rtm->rtm_use     = rt->rt_use;
+             rtm->rtm_rmx     = rt->rt_rmx;
+             rtm->rtm_rmx.rmx_expire = rt_expire_out(rt->rt_rmx.rmx_expire);
+-#if INET6
+-            /*
+-             * IPv6 neighbour (ND6) entries keep their expiry time in
+-             * llinfo_nd6.ln_expire, not in rt_rmx.  Surface it as
+-             * rmx_expire so userland (ip neigh / ndp) can distinguish a
+-             * dynamically resolved REACHABLE neighbour (non-zero expiry)
+-             * from a permanent one (zero).  RTF_LLINFO is only ever set
+-             * by nd6 in this stack, and we additionally guard on the
+-             * AF_INET6 key so an IPv4 llinfo could never be misread.
+-             */
+-            if((rt->rt_flags & RTF_LLINFO) && rt->rt_llinfo != NULL) {
+-                struct sockaddr *rk = rt_key(rt);
+-                if(rk != NULL && rk->sa_family == AF_INET6)
+-                    rtm->rtm_rmx.rmx_expire = rt_expire_out(
+-                        ((struct llinfo_nd6 *)rt->rt_llinfo)->ln_expire);
+-            }
+-#endif
+             if(rt->rt_ifp)
+                 rtm->rtm_index = rt->rt_ifp->if_index;
+ 
+@@ -870,6 +854,59 @@ getri_callback(struct radix_node *rn, void *arg)
+     return 0;
+ }
+ 
++#if INET6
++/*
++ * The IPv6 neighbour cache, which is not in the routing table (nd6.c), as
++ * the rows a KAME stack's cloned neighbour routes gave: RTF_UP | RTF_HOST
++ * | RTF_LLINFO (RTF_STATIC if set by hand), the address (a link-local one
++ * with its zone in sin6_scope_id), the link-layer address as a sockaddr_dl
++ * naming the interface (sdl_alen 0 while unresolved), the interface index,
++ * and the expiry time as rmx_expire (0: set by hand, kept for good). One
++ * row per (interface, address): fe80::1 on two links is two rows.
++ */
++static void
++getri_neighbours(struct getri_ctx *ctx)
++{
++    struct llinfo_nd6 *ln;
++
++    for(ln = llinfo_nd6.ln_next; ln != &llinfo_nd6; ln = ln->ln_next) {
++        struct sockaddr_in6 sin6;
++        struct sockaddr_dl sdl;
++        int entry_size;
++
++        nd6_nbr_sdl(ln, &sdl);
++        entry_size = sizeof(struct rt_msghdr) + RT_ROUNDUP(sizeof(sin6)) +
++                     RT_ROUNDUP(sdl.sdl_len);
++        if(ctx->pass == 0) {
++            ctx->size += entry_size;
++        } else {
++            struct rt_msghdr *rtm = (struct rt_msghdr *)ctx->buf;
++            char *cp = (char *)(rtm + 1);
++
++            bzero(&sin6, sizeof(sin6));
++            sin6.sin6_family = AF_INET6;
++            sin6.sin6_len    = sizeof(sin6);
++            sin6.sin6_addr   = ln->ln_addr;
++            if(IN6_IS_ADDR_LINKLOCAL(&ln->ln_addr))
++                sin6.sin6_scope_id = ln->ln_ifp->if_index;
++            memset(rtm, 0, sizeof(*rtm));
++            rtm->rtm_version = RTM_VERSION;
++            rtm->rtm_type    = RTM_GET;
++            rtm->rtm_flags   = RTF_UP | RTF_HOST | RTF_LLINFO |
++                               ((ln->ln_flags & ND6_LNF_STATIC) ? RTF_STATIC : 0);
++            rtm->rtm_index   = ln->ln_ifp->if_index;
++            rtm->rtm_rmx.rmx_expire = rt_expire_out(ln->ln_expire);
++            memcpy(cp, &sin6, sizeof(sin6));
++            cp += RT_ROUNDUP(sizeof(sin6));
++            memcpy(cp, &sdl, sdl.sdl_len);
++            rtm->rtm_addrs  = RTA_DST | RTA_GATEWAY;
++            rtm->rtm_msglen = entry_size;
++            ctx->buf += entry_size;
++        }
++    }
++}
++#endif
++
+ AROS_LH2(struct rt_msghdr *, GetRouteInfo,
+          AROS_LHA(LONG, address_family, D0),
+          AROS_LHA(LONG, flags, D1),
+@@ -899,6 +936,11 @@ AROS_LH2(struct rt_msghdr *, GetRouteInfo,
+             route_walk(rnh->rnh_treetop, getri_callback, &ctx);
+     }
+ 
++#if INET6
++    if((flags & RTF_LLINFO) && (address_family == 0 || address_family == AF_INET6))
++        getri_neighbours(&ctx);
++#endif
++
+     total_size = ctx.size;
+     if(total_size == 0) {
+         splx(s);
+@@ -933,6 +975,10 @@ AROS_LH2(struct rt_msghdr *, GetRouteInfo,
+         if(rnh->rnh_treetop)
+             route_walk(rnh->rnh_treetop, getri_callback, &ctx);
+     }
++#if INET6
++    if((flags & RTF_LLINFO) && (address_family == 0 || address_family == AF_INET6))
++        getri_neighbours(&ctx);
++#endif
+     splx(s);
+ 
+     /* Write sentinel: zero-length rt_msghdr marks end of list */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+index 4032ee38044e5782742ce7d3656232a9f94dd4d5..a26548e93e6d3eaa7597008421257c2764d890bf 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.c
+@@ -198,7 +198,7 @@ sana_deinit(void)
+  * config afterwards) and the dropped-interface path (which leaves it bare).
+  *
+  * rt_purgeif() removes every route that resolves through the interface first -
+- * including the IPv6 RTF_CLONING prefix route that in6_ifscrub() alone did not
++ * including the IPv6 prefix route that in6_ifscrub() alone did not
+  * reliably delete.  With the routes already gone, in6_purgeaddr() can free each
+  * IPv6 address without leaving a route's rt_ifa dangling.
+  *
+@@ -1429,6 +1429,9 @@ sana_linkdown(struct sana_softc *ssc)
+     /* in_control() scrubs only each address's interface route: a gateway
+      * route (the DHCP default) would keep rt_ifa on the freed address. */
+     rt_purgeif(ifp, AF_INET);
++#if INET6
++    nd6_purge_neighbors(ifp);   /* the IPv6 neighbours were on that network */
++#endif
+ 
+     /*
+      * A request naming no address means "the first one on this interface", so
+@@ -1627,7 +1630,7 @@ sana_output(struct ifnet *ifp, struct mbuf *m0,
+     case AF_INET6: {
+         int nd_error;
+         type = ssc->ss_ip6.type;
+-        nd_error = nd6_resolve(ifp, rt, m, dst, dst_hw);
++        nd_error = nd6_resolve(ifp, m, dst, dst_hw);
+         if(nd_error == EAGAIN) {
+             /* packet queued by nd6_resolve, will be sent after NA arrives */
+             splx(s);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/route.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/route.c
+index 870fe1e3efa828143a43af59a174357482851a60..1b682aa11b2fcd585a9a15a0c9f2ace201cdfb57 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/route.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/route.c
+@@ -907,34 +907,65 @@ rt_pmtu_timer(void)
+ /*
+  * rt_pmtu_update - the path to dst takes packets of at most mtu bytes (the
+  * caller has clamped it): put that on dst's own route, only ever lowered.
++ * ifp is the interface the report came in by (NULL if unknown): the zone of
++ * an IPv6 link-local dst.
++ *
++ * A destination with no host route of its own gets one, as KAME's
++ * icmp6_mtudisc_clone() does, so that the routes others share are left
++ * alone: through the same router, or for an IPv6 destination on the link
++ * (whose neighbour is in the neighbour cache, not a route) on the link's
++ * interface. The routing table holds fe80::/64 once and keys a host route
++ * by address alone, so a link-local dst's route is put on ifp and only used
++ * there (ip6_output()); a report from another link about the same address
++ * is not recorded meanwhile.
+  */
+ void
+-rt_pmtu_update(struct sockaddr *dst, u_long mtu)
++rt_pmtu_update(struct sockaddr *dst, u_long mtu, struct ifnet *ifp)
+ {
+     struct rtentry *rt;
+     u_long old_mtu;
+-    int added = 0;
++    int added = 0, linklocal = 0;
+ 
++#if INET6
++    linklocal = dst->sa_family == AF_INET6 &&
++                IN6_IS_ADDR_LINKLOCAL(&((struct sockaddr_in6 *)dst)->sin6_addr);
++    if(linklocal && (ifp == NULL || (ifp->if_flags & IFF_LOOPBACK)))
++        return;                         /* no zone */
++#endif
+     rt = rtalloc1(dst, 0);
+     if(rt == NULL)
+         return;
+-    if(rt->rt_rmx.rmx_mtu != 0 && mtu >= rt->rt_rmx.rmx_mtu) {
+-        rtfree(rt);                     /* not lower: nothing to do */
++    if((linklocal && (rt->rt_flags & RTF_HOST) && rt->rt_ifp != ifp) ||
++            (rt->rt_rmx.rmx_mtu != 0 && mtu >= rt->rt_rmx.rmx_mtu)) {
++        rtfree(rt);                     /* another zone's, or not lower */
+         return;
+     }
+     if(!(rt->rt_flags & RTF_HOST)) {
+         struct rtentry *nrt = NULL;
++        struct sockaddr *gate = NULL;
++
++        if(rt->rt_flags & RTF_GATEWAY) {
++            if(!linklocal)
++                gate = rt->rt_gateway;  /* the same router */
++        }
++#if INET6
++        else if(dst->sa_family == AF_INET6) {
++            /* on the link: our address there (as an interface route has) */
++            struct in6_ifaddr *ia = linklocal ? in6_ifaof_ifpforlinklocal(ifp) : NULL;
++            struct ifaddr *ifa = linklocal ? (ia ? &ia->ia_ifa : NULL) : rt->rt_ifa;
+ 
+-        /* an on-link destination with no host route of its own: leave the
+-         * prefix, which the whole link shares, alone */
+-        if(!(rt->rt_flags & RTF_GATEWAY) ||
+-                rtrequest(RTM_ADD, dst, rt->rt_gateway, NULL,
+-                          RTF_HOST | RTF_GATEWAY | RTF_DYNAMIC, &nrt) != 0 ||
++            gate = ifa ? ifa->ifa_addr : NULL;
++        }
++#endif
++        if(gate == NULL ||
++                rtrequest(RTM_ADD, dst, gate, NULL,
++                          RTF_HOST | RTF_DYNAMIC | (rt->rt_flags & RTF_GATEWAY),
++                          &nrt) != 0 ||
+                 nrt == NULL) {
+             rtfree(rt);
+             return;
+         }
+-        nrt->rt_rmx = rt->rt_rmx;       /* the router's route's metrics */
++        nrt->rt_rmx = rt->rt_rmx;       /* the shared route's metrics */
+         rtfree(rt);
+         rt = nrt;
+         added = 1;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/rtsock.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/rtsock.c
+index 97fc01ee54357dbd0b512d4a6157142df767b9f4..a8942ffc4b66eca2ad71309c3455b29ac320fd87 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/rtsock.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/rtsock.c
+@@ -79,6 +79,11 @@
+ 
+ #include <net/if_dl.h>
+ 
++#if INET6
++#include <netinet/in.h>
++#include <netinet6/nd6.h>
++#endif
++
+ struct sockaddr route_dst = { 2, PF_ROUTE, };
+ struct sockaddr route_src = { 2, PF_ROUTE, };
+ struct sockproto route_proto = { PF_ROUTE, };
+@@ -143,12 +148,114 @@ struct mbuf *m, *nam, *control;
+     return (error);
+ }
+ 
++#if INET6
++/*
++ * A message with RTF_LLINFO about an IPv6 address is about the neighbour
++ * cache, which is not in the routing table (nd6.c), as FreeBSD's
++ * lla_rt_output() takes it: RTM_ADD sets a neighbour's link-layer address
++ * by hand (ndp -s; the gateway is a sockaddr_dl), RTM_DELETE deletes its
++ * entry, RTM_GET reads it. The interface is the gateway's (sdl_index),
++ * else rtm_index, else the destination's zone (sin6_scope_id); RTM_GET and
++ * RTM_DELETE with none take the address on any interface.
++ */
++static int
++route_output_nd6(struct rt_msghdr **rtmp, struct sockaddr *dst,
++                 struct sockaddr *gate)
++{
++    extern struct ifnet *ifnet;
++    struct rt_msghdr *rtm = *rtmp;
++    struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)dst;
++    struct sockaddr_dl *sdl = NULL;
++    struct llinfo_nd6 *ln = NULL;
++    struct ifnet *ifp = NULL, *i;
++    int index = 0, found = 0;
++
++    if(dst->sa_len < sizeof(*sin6))
++        return EINVAL;
++    if(gate != NULL && gate->sa_family == AF_LINK)
++        sdl = (struct sockaddr_dl *)gate;
++    if(sdl != NULL && sdl->sdl_index != 0)
++        index = sdl->sdl_index;
++    else if(rtm->rtm_index != 0)
++        index = rtm->rtm_index;
++    else
++        index = sin6->sin6_scope_id;
++    if(index != 0) {
++        for(ifp = ifnet; ifp != NULL && ifp->if_index != index; ifp = ifp->if_next)
++            ;
++        if(ifp == NULL)
++            return ENXIO;
++    }
++
++    switch(rtm->rtm_type) {
++    case RTM_ADD:
++        if(ifp == NULL || sdl == NULL)
++            return EINVAL;
++        return nd6_nbr_set(ifp, &sin6->sin6_addr, (u_char *)LLADDR(sdl),
++                           sdl->sdl_alen);
++
++    case RTM_DELETE:
++        for(i = ifp ? ifp : ifnet; i != NULL; i = ifp ? NULL : i->if_next)
++            if((ln = nd6_nbr_lookup(i, &sin6->sin6_addr, 0)) != NULL) {
++                nd6_nbr_free(ln);
++                found = 1;
++            }
++        return found ? 0 : ESRCH;
++
++    case RTM_GET: {
++        struct sockaddr_in6 a;
++        struct sockaddr_dl d;
++        caddr_t cp;
++        int len;
++
++        for(i = ifp ? ifp : ifnet; i != NULL && ln == NULL; i = ifp ? NULL : i->if_next)
++            ln = nd6_nbr_lookup(i, &sin6->sin6_addr, 0);
++        if(ln == NULL)
++            return ESRCH;
++        bzero(&a, sizeof(a));
++        a.sin6_family = AF_INET6;
++        a.sin6_len    = sizeof(a);
++        a.sin6_addr   = ln->ln_addr;
++        if(IN6_IS_ADDR_LINKLOCAL(&ln->ln_addr))
++            a.sin6_scope_id = ln->ln_ifp->if_index;
++        nd6_nbr_sdl(ln, &d);
++        len = sizeof(*rtm) + ROUNDUP(sizeof(a)) + ROUNDUP(d.sdl_len);
++        if(len > rtm->rtm_msglen) {
++            struct rt_msghdr *new_rtm;
++
++            R_Malloc(new_rtm, struct rt_msghdr *, len);
++            if(new_rtm == NULL)
++                return ENOBUFS;
++            Bcopy(rtm, new_rtm, sizeof(*rtm));
++            Free(rtm);
++            *rtmp = rtm = new_rtm;
++        }
++        rtm->rtm_msglen = len;
++        rtm->rtm_flags  = RTF_UP | RTF_HOST | RTF_LLINFO |
++                          ((ln->ln_flags & ND6_LNF_STATIC) ? RTF_STATIC : 0);
++        rtm->rtm_index  = ln->ln_ifp->if_index;
++        rtm->rtm_addrs  = RTA_DST | RTA_GATEWAY;
++        bzero(&rtm->rtm_rmx, sizeof(rtm->rtm_rmx));
++        rtm->rtm_rmx.rmx_expire = rt_expire_out(ln->ln_expire);
++        cp = (caddr_t)(rtm + 1);
++        Bcopy(&a, cp, sizeof(a));
++        cp += ROUNDUP(sizeof(a));
++        Bcopy(&d, cp, d.sdl_len);
++        return 0;
++    }
++
++    default:
++        return EOPNOTSUPP;
++    }
++}
++#endif
++
+ int STKARGFUN
+ route_output(m, so)
+ register struct mbuf *m;
+ struct socket *so;
+ {
+-    register struct rt_msghdr *rtm = 0;
++    struct rt_msghdr *rtm = 0;
+     register struct rtentry *rt = 0;
+     struct rtentry *saved_nrt = 0;
+     struct sockaddr *dst = 0, *gate = 0, *netmask = 0, *genmask = 0;
+@@ -208,6 +315,13 @@ struct socket *so;
+     if((rtm->rtm_addrs & RTA_IFA) && cp < lim)  {
+         ifaaddr = (struct sockaddr *)cp;
+     }
++#if INET6
++    if((rtm->rtm_flags & RTF_LLINFO) && dst->sa_family == AF_INET6) {
++        error = route_output_nd6(&rtm, dst, gate);
++        dst = (struct sockaddr *)(rtm + 1);     /* rtm may be a new one */
++        goto flush;
++    }
++#endif
+     switch(rtm->rtm_type) {
+     case RTM_ADD:
+         if(gate == 0)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_icmp.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_icmp.c
+index 76b63acbe53072849870489a9c8930791029bd9d..dcbcb4ecb2a72c667ac50bb35b4f30c215d9559c 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_icmp.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_icmp.c
+@@ -269,7 +269,7 @@ icmp_mtudisc(struct icmp *icp)
+     dst.sin_len = sizeof(dst);
+     dst.sin_family = AF_INET;
+     dst.sin_addr = icp->icmp_ip.ip_dst;
+-    rt_pmtu_update((struct sockaddr *)&dst, mtu);
++    rt_pmtu_update((struct sockaddr *)&dst, mtu, NULL);
+     icp->icmp_nextmtu = htons(mtu);
+ }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+index 1853fe078647514c1cac639701d268829ac35f08..be5cf32d47914d75339a0cb2d2370d12e7d93f63 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+@@ -136,10 +136,11 @@ void icmp6_drain(void)    {}
+ /* ------------------------------------------------------------------
+  * icmp6_update_pmtu - record the path MTU a Packet Too Big reports for dst
+  * (RFC 8201): clamped to the IPv6 minimum; rt_pmtu_update() (route.c) puts
+- * it on dst's own route and gives it back after a while.
++ * it on dst's own route and gives it back after a while. ifp, the link the
++ * report came in by, is a link-local dst's zone.
+  * ------------------------------------------------------------------ */
+ static void
+-icmp6_update_pmtu(struct in6_addr *dst, u_int32_t mtu)
++icmp6_update_pmtu(const struct in6_addr *dst, u_int32_t mtu, struct ifnet *ifp)
+ {
+     struct sockaddr_in6 sin6;
+ 
+@@ -149,7 +150,7 @@ icmp6_update_pmtu(struct in6_addr *dst, u_int32_t mtu)
+     sin6.sin6_family = AF_INET6;
+     sin6.sin6_len    = sizeof(sin6);
+     sin6.sin6_addr   = *dst;
+-    rt_pmtu_update((struct sockaddr *)&sin6, mtu);
++    rt_pmtu_update((struct sockaddr *)&sin6, mtu, ifp);
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -368,7 +369,7 @@ icmp6_input(void *args, ...)
+             /* the route keeps the path MTU, which ip6_output() and a new
+              * connection's tcp_mss() use; a TCP connection under way is
+              * told too, to send smaller segments (tcp6_ctlinput()) */
+-            icmp6_update_pmtu(&odst, ntohl(omtu));
++            icmp6_update_pmtu(&odst, ntohl(omtu), m->m_pkthdr.rcvif);
+             icmp6_notify_error(m, off, PRC_MSGSIZE);
+             break;
+         }
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+index aaa1eb996fa630102bb8881d6dea1895f65031a4..d23bba86c30ff5feb81fd293c5a132d0959f5854 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6.c
+@@ -414,16 +414,9 @@ in6_ifinit(struct ifnet *ifp, struct in6_ifaddr *ia,
+         if(ia->ia_dstaddr.sin6_family != AF_INET6)
+             return 0;
+         flags |= RTF_HOST;
+-    } else {
+-        /*
+-         * On broadcast/multicast interfaces (e.g. Ethernet), set
+-         * RTF_CLONING so that rtalloc1() can create per-host cloned
+-         * routes for each neighbor.  Without this, all neighbors on
+-         * the prefix share one route entry and stomp on each other's
+-         * cached link-layer address in rt_gateway / rt_llinfo.
+-         */
+-        flags |= RTF_CLONING;
+     }
++    /* On a broadcast link the prefix route is not cloned: its neighbours
++     * are in the neighbour cache (nd6.c), one per (interface, address). */
+ 
+     error = rtinit(&ia->ia_ifa, RTM_ADD, flags);
+     if(error == 0)
+@@ -453,15 +446,17 @@ in6_purgeaddr(struct ifaddr *ifa)
+     in6_ifscrub(ifp, ia);
+ 
+     /*
+-     * Routes hold no reference on their rt_ifa: the host routes cloned from
+-     * the prefix route in6_ifscrub() just removed, and any other route that
+-     * resolved through this address, would be left pointing at it once it is
++     * Routes hold no reference on their rt_ifa: any route that resolved
++     * through this address would be left pointing at it once it is
+      * freed below, and deleting them later (rt_purgeif() on a reload, for
+      * one) would call ifa_rtrequest through freed memory. Delete them now,
+      * as in_control() does for an IPv4 address.
+      */
+     rt_purgeifa((struct ifaddr *)ia);
+ 
++    /* nor is it a neighbour of ours any more */
++    nd6_ifaddr_gone(ifp, &ia->ia_addr.sin6_addr);
++
+     /* the address no longer answers neighbour solicitations */
+     if(IA6_PRIV(ia)->ia6p_solicited != NULL) {
+         in6_delmulti(IA6_PRIV(ia)->ia6p_solicited);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+index 004ac56771f76af4f6af83355adfa4981af99327..40724aa2ee1b720a0ac29ed7cb7030c3a9f9e467 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+@@ -45,6 +45,7 @@
+ #include <netinet6/in6_var.h>
+ #include <netinet6/nd6.h>
+ #include <net/if_loop_protos.h>
++#include <net/route_protos.h>
+ #include <protos/kern/kern_random_protos.h>
+ #include <kern/uipc_socket2_protos.h>
+ 
+@@ -138,23 +139,49 @@ ip6_notify_pmtu(const struct inpcb *inp, const struct sockaddr_in6 *dst,
+     sorwakeup(so);
+ }
+ 
++/*
++ * A link-local destination's own route on ifp, the one a Packet Too Big
++ * about it puts its path MTU on (rt_pmtu_update()), with a reference held;
++ * NULL if there is none. The routing table keys it by address alone, so
++ * one on another interface is another zone's.
++ */
++static struct rtentry *
++ip6_llroute(const struct in6_addr *dst, const struct ifnet *ifp)
++{
++    struct sockaddr_in6 sin6;
++    struct rtentry *rt;
++
++    bzero(&sin6, sizeof(sin6));
++    sin6.sin6_family = AF_INET6;
++    sin6.sin6_len = sizeof(sin6);
++    sin6.sin6_addr = *dst;
++    rt = rtalloc1((struct sockaddr *)&sin6, 0);
++    if(rt != NULL && ((rt->rt_flags & (RTF_HOST | RTF_GATEWAY)) != RTF_HOST ||
++                      rt->rt_ifp != ifp)) {
++        rtfree(rt);
++        rt = NULL;
++    }
++    return rt;
++}
++
+ /*
+  * ip6_pathmtu - the path MTU to a connected socket's peer, as ip6_output()
+- * finds it: a link-local peer on the socket's zone, through its neighbour
+- * entry; any other through the routing table. 0 if there is no way there.
++ * finds it: for a link-local peer, on the socket's zone, the link's MTU or
++ * the one a Packet Too Big set (ip6_llroute()); any other through the
++ * routing table. 0 if there is no way there.
+  */
+ u_int32_t
+ ip6_pathmtu(const struct inpcb *inp)
+ {
+     struct in6_addr dst = inp->inp_faddr6;
+     struct rtentry *rt = NULL;
+-    struct ifnet *ifp = NULL;
++    const struct ifnet *ifp = NULL;
+     u_int32_t mtu;
+ 
+     if(IN6_IS_ADDR_LINKLOCAL(&dst) || IN6_IS_ADDR_MULTICAST(&dst)) {
+         ifp = inp->inp_boundif;
+         if(ifp != NULL && IN6_IS_ADDR_LINKLOCAL(&dst))
+-            rt = nd6_lookup(&dst, 0, ifp);
++            rt = ip6_llroute(&dst, ifp);
+     } else {
+         struct route_in6 ro;
+ 
+@@ -294,21 +321,19 @@ ip6_output(void *args, ...)
+                 lifp = NULL;
+         if(lifp != NULL && !(lifp->if_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) {
+             struct in6_addr nbr = ip6->ip6_dst;     /* the header is packed */
+-            struct rtentry *nrt;
+-
+-            /* the neighbour's cache entry, on that link (nd6_lookup() moves
+-             * it there if it was cloned for another interface) */
+-            if((nrt = nd6_lookup(&nbr, 1, lifp)) != NULL) {
+-                if(ro->ro_rt)
+-                    RTFREE(ro->ro_rt);
+-                ro->ro_rt = nrt;
+-                dst->sin6_family = AF_INET6;
+-                dst->sin6_len    = sizeof(*dst);
+-                dst->sin6_addr   = nbr;
+-                rt  = nrt;
+-                ifp = lifp;
+-                goto multicast_output;
+-            }
++
++            /* straight to the neighbour on that link: the interface
++             * resolves it in that link's neighbour cache; a route of its
++             * own there only brings a path MTU */
++            if(ro->ro_rt)
++                RTFREE(ro->ro_rt);
++            ro->ro_rt = ip6_llroute(&nbr, lifp);
++            dst->sin6_family = AF_INET6;
++            dst->sin6_len    = sizeof(*dst);
++            dst->sin6_addr   = nbr;
++            rt  = NULL;
++            ifp = lifp;
++            goto multicast_output;
+         }
+     }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index a053d84f3c216fc5922626f78ee745256c6e7e68..1b2aceba2c76a987a7c345aa4c0460eea31e691e 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -93,7 +93,7 @@ void
+ nd6_hold_free(struct llinfo_nd6 *ln, int unreachable)
+ {
+     struct mbuf *m, *next;
+-    struct ifnet *ifp = ln->ln_rt ? ln->ln_rt->rt_ifp : NULL;
++    struct ifnet *ifp = ln->ln_ifp;
+ 
+     for(m = ln->ln_hold; m != NULL; m = next) {
+         next = m->m_nextpkt;
+@@ -111,8 +111,7 @@ nd6_hold_free(struct llinfo_nd6 *ln, int unreachable)
+ 
+ /* The address is resolved: send the queued packets, in order. */
+ void
+-nd6_hold_send(struct llinfo_nd6 *ln, struct ifnet *ifp, struct sockaddr *dst,
+-              struct rtentry *rt)
++nd6_hold_send(struct llinfo_nd6 *ln, struct ifnet *ifp, struct sockaddr *dst)
+ {
+     struct mbuf *m = ln->ln_hold, *next;
+ 
+@@ -121,13 +120,10 @@ nd6_hold_send(struct llinfo_nd6 *ln, struct ifnet *ifp, struct sockaddr *dst,
+     for(; m != NULL; m = next) {
+         next = m->m_nextpkt;
+         m->m_nextpkt = NULL;
+-        (*ifp->if_output)(ifp, m, dst, rt);
++        (*ifp->if_output)(ifp, m, dst, NULL);
+     }
+ }
+ 
+-/* Forward declaration */
+-struct rtentry *rtalloc1(struct sockaddr *, int);
+-
+ /* ------------------------------------------------------------------
+  * Globals
+  * ------------------------------------------------------------------ */
+@@ -138,6 +134,11 @@ int nd6_maxndopt   = 10;		/* max options in a single ND msg */
+ int nd6_maxqueuelen = 1;		/* max packets held per entry */
+ int nd6_inuse      = 0;		/* neighbor cache entries in use */
+ int nd6_allocated  = 0;		/* total neighbor cache allocations */
++int nd6_maxnbrs    = ND6_MAXNBRS;	/* neighbor cache entries per interface */
++
++#define ND6_NBRHASH 64			/* a power of two */
++static struct llinfo_nd6 *nd6_nbrhash[ND6_NBRHASH];	/* (ifp, address), chained */
++static int nd6_nbrs_noinfo;		/* entries on interfaces past ND6_MAXIFS */
+ 
+ /* per-interface ND info array, indexed by ifp->if_index */
+ #define ND6_MAXIFS 16
+@@ -155,6 +156,7 @@ nd6_init(void)
+     llinfo_nd6.ln_next = &llinfo_nd6;
+     llinfo_nd6.ln_prev = &llinfo_nd6;
+     llinfo_nd6.ln_state = ND6_LLINFO_NOSTATE;
++    bzero(nd6_nbrhash, sizeof(nd6_nbrhash));
+ 
+     /* initialise per-interface ND info */
+     for(i = 0; i < ND6_MAXIFS; i++) {
+@@ -213,14 +215,16 @@ nd6_ifattach(struct ifnet *ifp)
+ 
+ /* ------------------------------------------------------------------
+  * nd6_ifdetach - release the per-interface ND state when an interface is
+- * removed.  nd6_ndi holds only scalar config (no pointer back to ifp), so
+- * this just clears the slot; the if_index itself is never reused.
++ * removed: its neighbour cache entries (each holds the ifp), the routers
++ * and prefixes heard on it, and its nd6_ndi slot, which holds only scalar
++ * config; the if_index itself is never reused.
+  * ------------------------------------------------------------------ */
+ void
+ nd6_ifdetach(struct ifnet *ifp)
+ {
+     nd6_purge_routers(ifp);     /* the routers heard on it and their routes */
+     nd6_purge_prefixes(ifp);    /* the prefixes heard on it */
++    nd6_purge_neighbors(ifp);   /* last: choosing another router probes */
+     if(ifp->if_index < ND6_MAXIFS)
+         bzero((caddr_t)&nd6_ndi[ifp->if_index], sizeof(nd6_ndi[ifp->if_index]));
+ }
+@@ -338,112 +342,300 @@ nd6_options(union nd_opts *ndopts)
+ }
+ 
+ /* ==================================================================
+- * Neighbor Cache Operations
+- * ================================================================== */
+-
+-/* ------------------------------------------------------------------
+- * nd6_lookup - look up or create a neighbor cache entry.
+- *
+- * dst    - target IPv6 address
+- * create - if non-zero, create a new entry if not found
+- * ifp    - interface to use (used for scope, may be NULL)
++ * Neighbor Cache (RFC 4861 section 5.1)
+  *
+- * Returns the routing entry, or NULL.
++ * One entry per neighbour, and a neighbour is an IPv6 address on a link:
++ * the key is (interface, address), so fe80::1 on one link and fe80::1 on
++ * another are two entries, each with its own link-layer address and
++ * state. The entries are kept apart from the routing table, as FreeBSD's
++ * lltable has kept them since 8.0: the route gives the next hop and the
++ * interface, and nd6_resolve() looks the next hop up here, on that
++ * interface. No address is stored with its zone embedded (Readme 6.6).
+  *
+- * Based on FreeBSD 4.11 nd6_lookup():
+- *   - If the found route doesn't have RTF_LLINFO (e.g. default route),
+- *     return NULL to prevent using non-neighbor routes.
+- * ------------------------------------------------------------------ */
+-struct rtentry *
+-nd6_lookup(struct in6_addr *dst, int create, struct ifnet *ifp)
++ * Everything here runs at an spl (output at splnet or splimp, input and
++ * the timers in the daemon at splsoftclock: one mutex), and nothing waits
++ * inside, so there is no reference count: a pointer to an entry is used
++ * only within the call that found it.
++ * ================================================================== */
++
++static long
++nd6_secs(void)
+ {
+-    struct rtentry *rt;
+-    struct sockaddr_in6 sin6;
++    struct timeval tv;
+ 
+-    bzero(&sin6, sizeof(sin6));
+-    sin6.sin6_family = AF_INET6;
+-    sin6.sin6_len    = sizeof(sin6);
+-    sin6.sin6_addr   = *dst;
++    GetUpTime(&tv);
++    return tv.tv_sec;
++}
+ 
+-    rt = rtalloc1((struct sockaddr *)&sin6, create);
+-    /*
+-     * A link-local neighbour belongs to the link it is on, but fe80::/64
+-     * is the same prefix on every interface and the routing table holds
+-     * it once: an entry is cloned from whichever interface registered the
+-     * prefix first, and so claims to be on that interface. When the caller
+-     * knows the link (the interface a packet arrived on, or is to leave
+-     * by), the entry is moved there and resolved afresh.
+-     */
+-    if(rt && ifp && rt->rt_ifp != ifp && (rt->rt_flags & RTF_LLINFO) &&
+-            IN6_IS_ADDR_LINKLOCAL(dst) &&
+-            !(ifp->if_flags & (IFF_LOOPBACK | IFF_POINTOPOINT))) {
+-        struct llinfo_nd6 *ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+-
+-        /* our own addresses (permanent entries) stay where they are */
+-        if(ln != NULL && ln->ln_expire != 0) {
+-            struct in6_ifaddr *ia = in6_ifaof_ifpforlinklocal(ifp);
+-            struct timeval _tv;
+-
+-            rt->rt_ifp = ifp;
+-            if(ia)
+-                rt->rt_ifa = &ia->ia_ifa;
+-            if(rt->rt_gateway && rt->rt_gateway->sa_family == AF_LINK) {
+-                /*
+-                 * Forget the link-layer address learned on the other link.
+-                 * Edited in place: the gateway buffer was sized for the
+-                 * sockaddr_dl it holds, so it is not rebuilt (the name in
+-                 * it stays; index and type are what is used).
+-                 */
+-                struct sockaddr_dl *sdl = (struct sockaddr_dl *)rt->rt_gateway;
+-
+-                sdl->sdl_index = ifp->if_index;
+-                sdl->sdl_type  = ifp->if_type;
+-                sdl->sdl_alen  = 0;
+-            }
+-            nd6_hold_free(ln, 0);
+-            GetUpTime(&_tv);
+-            ln->ln_state  = ND6_LLINFO_NOSTATE;
+-            ln->ln_asked  = 0;
+-            ln->ln_router = 0;
+-            ln->ln_expire = _tv.tv_sec ? _tv.tv_sec : 1;
++static int
++nd6_nbrhashof(const struct ifnet *ifp, const struct in6_addr *addr)
++{
++    u_int32_t h = ifp->if_index;
++    int i;
++
++    for(i = 0; i < 16; i++)
++        h = h * 31 + addr->s6_addr[i];
++    return (int)(h & (ND6_NBRHASH - 1));
++}
++
++/* The count nd6_maxnbrs bounds for ifp's entries: its own, or for an
++ * interface with no nd6_ndi slot (an index past ND6_MAXIFS) one they share. */
++static int *
++nd6_nbrcount(struct ifnet *ifp)
++{
++    struct nd_ifinfo *ndi = nd6_ifinfo(ifp);
++
++    return ndi != NULL ? &ndi->nbrs : &nd6_nbrs_noinfo;
++}
++
++static void
++nd6_nbr_unhash(struct llinfo_nd6 *ln)
++{
++    struct llinfo_nd6 **lp = &nd6_nbrhash[nd6_nbrhashof(ln->ln_ifp, &ln->ln_addr)];
++
++    for(; *lp != NULL; lp = &(*lp)->ln_hnext)
++        if(*lp == ln) {
++            *lp = ln->ln_hnext;
++            break;
+         }
++    ln->ln_hnext = NULL;
++}
++
++/* An entry that has gone STALE is dropped if it is not used for a day. */
++void
++nd6_nbr_stale(struct llinfo_nd6 *ln)
++{
++    ln->ln_state  = ND6_LLINFO_STALE;
++    ln->ln_expire = nd6_secs() + ND6_GCTIME;
++}
++
++/*
++ * One of ifp's own addresses is a neighbour reachable for good, at the
++ * interface's own link-layer address, as KAME's nd6_rtrequest() made it
++ * and FreeBSD's lltable keeps it (LLE_IFADDR): a router that is one of
++ * our addresses is reachable. Neighbour Discovery leaves it as it is, and
++ * it goes with the address (nd6_ifaddr_gone()).
++ */
++static void
++nd6_nbr_ifaddr(struct llinfo_nd6 *ln)
++{
++    struct ifaddr *ifa;
++    caddr_t mac;
++
++    for(ifa = ln->ln_ifp->if_addrlist; ifa != NULL; ifa = ifa->ifa_next)
++        if(ifa->ifa_addr->sa_family == AF_INET6 &&
++                bcmp(&((struct sockaddr_in6 *)ifa->ifa_addr)->sin6_addr,
++                     &ln->ln_addr, sizeof(ln->ln_addr)) == 0)
++            break;
++    if(ifa == NULL)
++        return;
++    ln->ln_flags |= ND6_LNF_IFADDR;
++    ln->ln_state  = ND6_LLINFO_REACHABLE;
++    ln->ln_expire = 0;
++    if((mac = nd6_ifptomac(ln->ln_ifp)) != NULL &&
++            ln->ln_ifp->if_addrlen <= ND6_LLADDRLEN) {
++        bcopy(mac, ln->ln_lladdr, ln->ln_ifp->if_addrlen);
++        ln->ln_alen = ln->ln_ifp->if_addrlen;
+     }
+-    if(rt) {
+-        if((rt->rt_flags & RTF_LLINFO) == 0) {
+-            /*
+-             * Found a route but it's not a neighbor cache
+-             * entry (e.g. default route, gateway route).
+-             * Don't use it for NDP.
+-             */
+-            if(create) {
+-                rt->rt_refcnt--;
+-                return NULL;
+-            }
++}
++
++/* An address of ifp is deleted: so is its entry. */
++void
++nd6_ifaddr_gone(struct ifnet *ifp, const struct in6_addr *addr)
++{
++    struct llinfo_nd6 *ln = nd6_nbr_lookup(ifp, addr, 0);
++
++    if(ln != NULL && (ln->ln_flags & ND6_LNF_IFADDR))
++        nd6_nbr_free(ln);
++}
++
++/*
++ * The entry a full cache gives up for a new neighbour on ifp: one without
++ * packets waiting, and set by hand never - one that has not been resolved
++ * (NOSTATE) first, else the STALE one unused the longest. Never one with
++ * packets waiting for it to be resolved (INCOMPLETE).
++ */
++static struct llinfo_nd6 *
++nd6_nbr_victim(const struct ifnet *ifp)
++{
++    struct llinfo_nd6 *ln, *best = NULL;
++
++    for(ln = llinfo_nd6.ln_next; ln != &llinfo_nd6; ln = ln->ln_next) {
++        if(ln->ln_ifp != ifp || ln->ln_hold != NULL ||
++                (ln->ln_flags & ND6_LNF_KEEP))
++            continue;
++        if(ln->ln_state == ND6_LLINFO_NOSTATE)
++            return ln;
++        if(ln->ln_state == ND6_LLINFO_STALE &&
++                (best == NULL || ln->ln_expire < best->ln_expire))
++            best = ln;
++    }
++    return best;
++}
++
++/*
++ * A new entry for addr on ifp, NOSTATE. When the interface has nd6_maxnbrs
++ * already, an idle one is taken over (nd6_nbr_victim()), left where it is
++ * in the list, so that nd6_timer() walking it is not disturbed; with none,
++ * there is no entry: the caller fails with ENOBUFS.
++ */
++static struct llinfo_nd6 *
++nd6_nbr_new(struct ifnet *ifp, const struct in6_addr *addr, int h)
++{
++    int *count = nd6_nbrcount(ifp);
++    struct llinfo_nd6 *ln, *next, *prev;
++
++    if(*count >= nd6_maxnbrs) {
++        if((ln = nd6_nbr_victim(ifp)) == NULL) {
++            nd6stat.nd6s_nbr_full++;
++            return NULL;
++        }
++        nd6stat.nd6s_nbr_reused++;
++        nd6_nbr_unhash(ln);
++        next = ln->ln_next;
++        prev = ln->ln_prev;
++        bzero(ln, sizeof(*ln));
++        ln->ln_next = next;
++        ln->ln_prev = prev;
++    } else {
++        MALLOC(ln, struct llinfo_nd6 *, sizeof(*ln), M_PCB, M_NOWAIT);
++        if(ln == NULL) {
++            nd6stat.nd6s_nbr_nomem++;
++            return NULL;
+         }
+-        /*
+-         * KAME semantics: return rt with its reference held (as taken
+-         * by rtalloc1).  Every caller must rtfree(rt) when done.
+-         */
++        bzero(ln, sizeof(*ln));
++        /* at the head: nd6_timer() walking the list meets it next time */
++        ln->ln_next = llinfo_nd6.ln_next;
++        ln->ln_prev = &llinfo_nd6;
++        llinfo_nd6.ln_next->ln_prev = ln;
++        llinfo_nd6.ln_next = ln;
++        (*count)++;
++        nd6_inuse++;
++        nd6_allocated++;
+     }
++    ln->ln_ifp    = ifp;
++    ln->ln_addr   = *addr;
++    ln->ln_state  = ND6_LLINFO_NOSTATE;
++    ln->ln_expire = nd6_secs() + ND6_GCTIME;
++    ln->ln_hnext  = nd6_nbrhash[h];
++    nd6_nbrhash[h] = ln;
++    nd6_nbr_ifaddr(ln);
++    return ln;
++}
+ 
+-    return rt;
++/* ------------------------------------------------------------------
++ * nd6_nbr_lookup - the neighbour cache entry of addr on ifp; with create,
++ * a new one (NOSTATE) if there is none. NULL if there is none, or none
++ * could be made (the cache full, or no memory).
++ * ------------------------------------------------------------------ */
++struct llinfo_nd6 *
++nd6_nbr_lookup(struct ifnet *ifp, const struct in6_addr *addr, int create)
++{
++    struct llinfo_nd6 *ln;
++    int h;
++
++    if(ifp == NULL)
++        return NULL;
++    h = nd6_nbrhashof(ifp, addr);
++    for(ln = nd6_nbrhash[h]; ln != NULL; ln = ln->ln_hnext)
++        if(ln->ln_ifp == ifp &&
++                bcmp(&ln->ln_addr, addr, sizeof(*addr)) == 0)
++            return ln;
++    return create ? nd6_nbr_new(ifp, addr, h) : NULL;
+ }
+ 
+ /* ------------------------------------------------------------------
+- * nd6_free - delete a neighbor cache entry.
+- *
+- * Removes the route entry and its associated llinfo_nd6.
+- * Based on FreeBSD 4.11 nd6_free() (simplified — no default router
+- * list management yet).
++ * nd6_nbr_free - delete a neighbour cache entry; the packets waiting for
++ * it are dropped.
+  * ------------------------------------------------------------------ */
+ void
+-nd6_free(struct rtentry *rt)
++nd6_nbr_free(struct llinfo_nd6 *ln)
+ {
+-    if(rt == NULL)
+-        return;
++    int *count = nd6_nbrcount(ln->ln_ifp);
++
++    nd6_hold_free(ln, 0);
++    nd6_nbr_unhash(ln);
++    ln->ln_prev->ln_next = ln->ln_next;
++    ln->ln_next->ln_prev = ln->ln_prev;
++    if(*count > 0)
++        (*count)--;
++    nd6_inuse--;
++    FREE(ln, M_PCB);
++}
++
++/* ------------------------------------------------------------------
++ * nd6_purge_neighbors - the interface is going away, or its link went
++ * down (a new network when it comes back): delete its entries.
++ * ------------------------------------------------------------------ */
++void
++nd6_purge_neighbors(const struct ifnet *ifp)
++{
++    struct llinfo_nd6 *ln, *nln;
+ 
+-    rtrequest(RTM_DELETE, rt_key(rt), (struct sockaddr *)0,
+-              rt_mask(rt), 0, (struct rtentry **)0);
++    for(ln = llinfo_nd6.ln_next; ln != &llinfo_nd6; ln = nln) {
++        nln = ln->ln_next;
++        if(ln->ln_ifp == ifp)
++            nd6_nbr_free(ln);
++    }
++}
++
++/* ------------------------------------------------------------------
++ * nd6_nbr_set - a neighbour's link-layer address set by hand (the routing
++ * socket's RTM_ADD with RTF_LLINFO, as ndp -s): a static entry, REACHABLE
++ * for good, that Neighbor Discovery leaves as it is.
++ * ------------------------------------------------------------------ */
++int
++nd6_nbr_set(struct ifnet *ifp, const struct in6_addr *addr,
++            const u_char *lladdr, int lladdrlen)
++{
++    struct llinfo_nd6 *ln;
++    struct sockaddr_in6 dst;
++
++    if(lladdrlen <= 0 || lladdrlen > ND6_LLADDRLEN ||
++            lladdrlen != ifp->if_addrlen ||
++            IN6_IS_ADDR_MULTICAST(addr) || IN6_IS_ADDR_UNSPECIFIED(addr))
++        return EINVAL;
++    if((ln = nd6_nbr_lookup(ifp, addr, 1)) == NULL)
++        return ENOBUFS;
++    if(ln->ln_flags & ND6_LNF_IFADDR)
++        return EEXIST;      /* one of our own addresses */
++    bcopy(lladdr, ln->ln_lladdr, lladdrlen);
++    ln->ln_alen   = lladdrlen;
++    ln->ln_state  = ND6_LLINFO_REACHABLE;
++    ln->ln_flags |= ND6_LNF_STATIC;
++    ln->ln_expire = 0;
++    if(ln->ln_hold != NULL) {
++        bzero(&dst, sizeof(dst));
++        dst.sin6_family = AF_INET6;
++        dst.sin6_len    = sizeof(dst);
++        dst.sin6_addr   = *addr;
++        nd6_hold_send(ln, ifp, (struct sockaddr *)&dst);
++    }
++    return 0;
++}
++
++/* ------------------------------------------------------------------
++ * nd6_nbr_sdl - ln's link-layer address, as the sockaddr_dl naming its
++ * interface that the routing socket and GetRouteInfo() hand out.
++ * ------------------------------------------------------------------ */
++void
++nd6_nbr_sdl(const struct llinfo_nd6 *ln, struct sockaddr_dl *sdl)
++{
++    const struct ifnet *ifp = ln->ln_ifp;
++    char name[IFNAMSIZ];
++    int nlen;
++
++    bzero(sdl, sizeof(*sdl));
++    snprintf(name, sizeof(name), "%s%d", ifp->if_name, ifp->if_unit);
++    nlen = strnlen(name, sizeof(name));
++    sdl->sdl_family = AF_LINK;
++    sdl->sdl_index  = ifp->if_index;
++    sdl->sdl_type   = ifp->if_type;
++    sdl->sdl_nlen   = nlen;
++    sdl->sdl_alen   = ln->ln_alen;
++    bcopy(name, sdl->sdl_data, nlen);
++    bcopy(ln->ln_lladdr, sdl->sdl_data + nlen, ln->ln_alen);
++    sdl->sdl_len = (u_char)(sdl->sdl_data - (char *)sdl) + nlen + ln->ln_alen;
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -485,17 +677,7 @@ nd6_is_addr_neighbor(struct sockaddr_in6 *addr, struct ifnet *ifp)
+     }
+ 
+     /* check neighbor cache */
+-    {
+-        struct rtentry *rt = nd6_lookup(&addr->sin6_addr, 0, ifp);
+-        if(rt) {
+-            int isneigh = (rt->rt_llinfo != NULL);
+-            rtfree(rt);         /* release the ref held by nd6_lookup */
+-            if(isneigh)
+-                return 1;
+-        }
+-    }
+-
+-    return 0;
++    return nd6_nbr_lookup(ifp, &addr->sin6_addr, 0) != NULL;
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -510,173 +692,105 @@ nd6_is_addr_neighbor(struct sockaddr_in6 *addr, struct ifnet *ifp)
+  * Returns 0 on success, errno on failure.
+  * ------------------------------------------------------------------ */
+ int
+-nd6_cache_lladdr(struct ifnet *ifp, struct in6_addr *from,
++nd6_cache_lladdr(struct ifnet *ifp, const struct in6_addr *from,
+                  char *lladdr, int lladdrlen, int type, int is_router)
+ {
+-    struct rtentry *rt;
+     struct llinfo_nd6 *ln;
+-    struct sockaddr_dl *sdl;
+-    struct timeval _tv;
+     int do_update = 0;
+-    int olladdr = 0;	/* old lladdr present */
++    int olladdr;		/* old lladdr present */
+     int llchange = 0;	/* lladdr changed */
+ 
+-    rt = nd6_lookup(from, 1, ifp);
+-    if(rt == NULL)
++    ln = nd6_nbr_lookup(ifp, from, 1);
++    if(ln == NULL)
+         return ENOBUFS;
++    if(ln->ln_flags & ND6_LNF_KEEP)
++        return 0;           /* set by hand, or ours: left as it is */
++    if(lladdrlen > ND6_LLADDRLEN)
++        lladdr = NULL;
+ 
+-    /*
+-     * Validate the route: must be an LLINFO host route, not
+-     * a gateway route.  (FreeBSD 4.11 check)
+-     */
+-    if((rt->rt_flags & (RTF_GATEWAY | RTF_LLINFO)) != RTF_LLINFO) {
+-        nd6_free(rt);
+-        rtfree(rt);         /* release the ref held by nd6_lookup */
+-        return EINVAL;
+-    }
+-
+-    ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+-    if(ln == NULL) {
+-        nd6_free(rt);
+-        rtfree(rt);         /* release the ref held by nd6_lookup */
+-        return EINVAL;
+-    }
+-    if(rt->rt_gateway == NULL) {
+-        nd6_free(rt);
+-        rtfree(rt);         /* release the ref held by nd6_lookup */
+-        return EINVAL;
+-    }
+-
+-    /*
+-     * Ensure gateway is AF_LINK.  Normally nd6_rtrequest(RTM_RESOLVE)
+-     * converts it, but defend against routes created by other paths.
+-     */
+-    if(rt->rt_gateway && rt->rt_gateway->sa_family != AF_LINK)
+-        nd6_storelladdr(rt);
+-
+-    sdl = (rt->rt_gateway && rt->rt_gateway->sa_family == AF_LINK)
+-          ? (struct sockaddr_dl *)rt->rt_gateway : NULL;
+-
+-    /* check if we already have an address */
+-    if(sdl && sdl->sdl_alen > 0)
+-        olladdr = 1;
++    olladdr = ln->ln_alen > 0;
+ 
+     /* check if address changed */
+-    if(olladdr && lladdr && lladdrlen > 0) {
+-        llchange = bcmp(lladdr, LLADDR(sdl), lladdrlen);
+-    }
++    if(olladdr && lladdr && lladdrlen > 0)
++        llchange = bcmp(lladdr, ln->ln_lladdr, lladdrlen);
+ 
+     /* store new link-layer address */
+-    if(lladdr && lladdrlen > 0 && sdl) {
+-        bcopy(lladdr, LLADDR(sdl), lladdrlen);
+-        sdl->sdl_alen = lladdrlen;
++    if(lladdr && lladdrlen > 0) {
++        bcopy(lladdr, ln->ln_lladdr, lladdrlen);
++        ln->ln_alen = lladdrlen;
+         do_update = 1;
+     }
+ 
+     /* state transitions based on RFC 4861 */
+-    GetUpTime(&_tv);
+-
+     if(ln->ln_state == ND6_LLINFO_INCOMPLETE) {
+-        if(do_update) {
+-            ln->ln_state = ND6_LLINFO_STALE;
+-            ln->ln_expire = _tv.tv_sec + ND6_REACHABLE_TIME / 1000;
+-        }
+-    } else {
+-        if(do_update && llchange)
+-            ln->ln_state = ND6_LLINFO_STALE;
+-        else if(do_update && !olladdr)
+-            ln->ln_state = ND6_LLINFO_STALE;
+-    }
++        if(do_update)
++            nd6_nbr_stale(ln);
++    } else if(do_update && (llchange || !olladdr))
++        nd6_nbr_stale(ln);
+ 
+     if(is_router)
+         ln->ln_router = 1;
+ 
+     /* flush held packet if address was resolved */
+     if(do_update && ln->ln_hold) {
+-        if(sdl && sdl->sdl_alen > 0) {
+-            struct sockaddr_in6 dst_sa;
+-            bzero(&dst_sa, sizeof(dst_sa));
+-            dst_sa.sin6_family = AF_INET6;
+-            dst_sa.sin6_len    = sizeof(dst_sa);
+-            dst_sa.sin6_addr   = *from;
+-            nd6_hold_send(ln, ifp, (struct sockaddr *)&dst_sa, rt);
+-        } else
+-            nd6_hold_free(ln, 0);
+-    }
++        struct sockaddr_in6 dst_sa;
+ 
+-    rtfree(rt);             /* release the ref held by nd6_lookup */
++        bzero(&dst_sa, sizeof(dst_sa));
++        dst_sa.sin6_family = AF_INET6;
++        dst_sa.sin6_len    = sizeof(dst_sa);
++        dst_sa.sin6_addr   = *from;
++        nd6_hold_send(ln, ifp, (struct sockaddr *)&dst_sa);
++    }
+     return 0;
+ }
+ 
+ /* ------------------------------------------------------------------
+- * nd6_resolve_neighbor - resolve a neighbour's IPv6 address, dst, whose
+- * route (its neighbour cache entry) is rt, to a link-layer address.
++ * nd6_resolve - resolve the next hop of a packet to a link-layer address.
++ *
++ * Called by interface output routines needing a link-layer address, with
++ * the packet's next hop on ifp: the destination itself, or for a route
++ * through a router (RTF_GATEWAY) the router's address. It is looked up in
++ * ifp's entries (nd6_nbr_lookup()), so one entry serves every route
++ * through a router, and a link-local address is resolved on the link the
++ * packet leaves by.
++ *
++ * Returns 0 on success (lladdr filled), EAGAIN if resolution in progress
++ * (the packet is queued), else an error and the caller frees the packet.
+  * ------------------------------------------------------------------ */
+-static int
+-nd6_resolve_neighbor(struct ifnet *ifp, struct rtentry *rt, struct mbuf *m,
+-                     struct sockaddr *dst, u_char *lladdr)
++int
++nd6_resolve(struct ifnet *ifp, struct mbuf *m, struct sockaddr *dst,
++            u_char *lladdr)
+ {
+-    struct llinfo_nd6 *ln;
+     struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)dst;
++    struct llinfo_nd6 *ln;
+ 
+-    if(rt == NULL) {
+-        /* multicast: map directly (RFC 2464 §7) */
+-        if(IN6_IS_ADDR_MULTICAST(&sin6->sin6_addr)) {
+-            lladdr[0] = 0x33;
+-            lladdr[1] = 0x33;
+-            lladdr[2] = sin6->sin6_addr.s6_addr[12];
+-            lladdr[3] = sin6->sin6_addr.s6_addr[13];
+-            lladdr[4] = sin6->sin6_addr.s6_addr[14];
+-            lladdr[5] = sin6->sin6_addr.s6_addr[15];
+-            return 0;
+-        }
+-        /* caller frees mbuf on error */
+-        return EHOSTUNREACH;
++    /* multicast: map directly (RFC 2464 §7) */
++    if(IN6_IS_ADDR_MULTICAST(&sin6->sin6_addr)) {
++        lladdr[0] = 0x33;
++        lladdr[1] = 0x33;
++        lladdr[2] = sin6->sin6_addr.s6_addr[12];
++        lladdr[3] = sin6->sin6_addr.s6_addr[13];
++        lladdr[4] = sin6->sin6_addr.s6_addr[14];
++        lladdr[5] = sin6->sin6_addr.s6_addr[15];
++        return 0;
+     }
+ 
+-    ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+-    if(ln == NULL) {
+-        /* allocate neighbor cache entry */
+-        MALLOC(ln, struct llinfo_nd6 *, sizeof(*ln), M_PCB, M_NOWAIT);
+-        if(ln == NULL) {
+-            /* caller frees mbuf on error */
+-            return ENOBUFS;
+-        }
+-        bzero(ln, sizeof(*ln));
+-        rt->rt_llinfo = (caddr_t)ln;
+-        ln->ln_rt    = rt;
+-        ln->ln_state = ND6_LLINFO_INCOMPLETE;
+-        /* insert into list */
+-        ln->ln_next = llinfo_nd6.ln_next;
+-        ln->ln_prev = &llinfo_nd6;
+-        llinfo_nd6.ln_next->ln_prev = ln;
+-        llinfo_nd6.ln_next = ln;
+-    }
++    if((ln = nd6_nbr_lookup(ifp, &sin6->sin6_addr, 1)) == NULL)
++        return ENOBUFS;
+ 
+     switch(ln->ln_state) {
+     case ND6_LLINFO_REACHABLE:
+     case ND6_LLINFO_STALE:
+     case ND6_LLINFO_DELAY:
+     case ND6_LLINFO_PROBE:
+-        /* have a link-layer address — ensure gateway is AF_LINK */
+-        if(rt->rt_gateway &&
+-                rt->rt_gateway->sa_family != AF_LINK)
+-            nd6_storelladdr(rt);
+-        if(rt->rt_gateway && rt->rt_gateway->sa_family == AF_LINK) {
+-            struct sockaddr_dl *sdl =
+-                (struct sockaddr_dl *)rt->rt_gateway;
+-            if(sdl->sdl_alen > 0) {
+-                bcopy(LLADDR(sdl), lladdr, sdl->sdl_alen);
+-                /* trigger NUD: STALE → DELAY on data traffic */
+-                if(ln->ln_state == ND6_LLINFO_STALE) {
+-                    struct timeval _tv;
+-                    GetUpTime(&_tv);
+-                    ln->ln_state = ND6_LLINFO_DELAY;
+-                    ln->ln_expire = _tv.tv_sec +
+-                                    ND6_DELAY_FIRST_PROBE_TIME;
+-                }
+-                return 0;
++        if(ln->ln_alen > 0) {
++            bcopy(ln->ln_lladdr, lladdr, ln->ln_alen);
++            /* trigger NUD: STALE → DELAY on data traffic */
++            if(ln->ln_state == ND6_LLINFO_STALE) {
++                ln->ln_state = ND6_LLINFO_DELAY;
++                ln->ln_expire = nd6_secs() + ND6_DELAY_FIRST_PROBE_TIME;
+             }
++            return 0;
+         }
+         break;
+ 
+@@ -699,61 +813,23 @@ nd6_resolve_neighbor(struct ifnet *ifp, struct rtentry *rt, struct mbuf *m,
+ }
+ 
+ /* ------------------------------------------------------------------
+- * nd6_resolve - resolve the next hop of a packet to a link-layer address.
+- *
+- * Called by interface output routines needing a link-layer address, with
+- * the route the packet follows and its next hop: the destination itself,
+- * or for a route through a router (RTF_GATEWAY) the router's address. A
+- * router is resolved through its own neighbour cache entry on the route's
+- * interface, as KAME's nd6_output() does with rt_gwroute, so that its
+- * Neighbor Advertisements reach the state used, one entry serves every
+- * route through it, and the route through it is left as it is.
+- *
+- * Returns 0 on success (lladdr filled), EAGAIN if resolution in progress.
+- * ------------------------------------------------------------------ */
+-int
+-nd6_resolve(struct ifnet *ifp, struct rtentry *rt, struct mbuf *m,
+-            struct sockaddr *dst, u_char *lladdr)
+-{
+-    if(rt != NULL && (rt->rt_flags & RTF_GATEWAY) &&
+-            dst != NULL && dst->sa_family == AF_INET6) {
+-        struct in6_addr gw = ((struct sockaddr_in6 *)dst)->sin6_addr;
+-        struct rtentry *nrt;
+-        int error;
+-
+-        /* nd6_lookup() hands back the entry with a reference held */
+-        if((nrt = nd6_lookup(&gw, 1, ifp)) == NULL)
+-            return EHOSTUNREACH;
+-        error = nd6_resolve_neighbor(ifp, nrt, m, dst, lladdr);
+-        rtfree(nrt);
+-        return error;
+-    }
+-    return nd6_resolve_neighbor(ifp, rt, m, dst, lladdr);
+-}
+-
+-/* ------------------------------------------------------------------
+- * nd6_nud_hint - upper-layer reachability hint (e.g. TCP ACK received).
++ * nd6_nud_hint - upper-layer reachability hint (e.g. TCP ACK received)
++ * for the neighbour addr on ifp.
+  *
+  * If the neighbor is in STALE/DELAY/PROBE, promote to REACHABLE.
+  * ------------------------------------------------------------------ */
+ void
+-nd6_nud_hint(struct rtentry *rt)
++nd6_nud_hint(struct ifnet *ifp, const struct in6_addr *addr)
+ {
+-    struct llinfo_nd6 *ln;
+-    struct timeval _tv;
++    struct llinfo_nd6 *ln = nd6_nbr_lookup(ifp, addr, 0);
+ 
+-    if(rt == NULL)
+-        return;
+-    ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+-    if(ln == NULL)
++    if(ln == NULL || (ln->ln_flags & ND6_LNF_KEEP))
+         return;
+-
+     if(ln->ln_state != ND6_LLINFO_REACHABLE &&
+             ln->ln_state != ND6_LLINFO_INCOMPLETE &&
+             ln->ln_state != ND6_LLINFO_NOSTATE) {
+-        GetUpTime(&_tv);
+         ln->ln_state  = ND6_LLINFO_REACHABLE;
+-        ln->ln_expire = _tv.tv_sec + ND6_REACHABLE_TIME / 1000;
++        ln->ln_expire = nd6_secs() + ND6_REACHABLE_TIME / 1000;
+     }
+ }
+ 
+@@ -775,28 +851,32 @@ nd6_nud_hint(struct rtentry *rt)
+ static void
+ nd6_solicit(struct llinfo_nd6 *ln, int from_timer)
+ {
+-    struct ifnet *ifp = ln->ln_rt ? ln->ln_rt->rt_ifp : NULL;
++    struct ifnet *ifp = ln->ln_ifp;
+     const struct nd_ifinfo *ndi;
+     u_int32_t retrans = ND6_RETRANS_TIMER;
+-    struct in6_addr dst;
++    struct in6_addr dst = ln->ln_addr;
+ 
+-    if(ifp == NULL)
+-        return;
+     if((ndi = nd6_ifinfo(ifp)) != NULL && ndi->retrans != 0)
+         retrans = ndi->retrans;
+-    dst = ((struct sockaddr_in6 *)rt_key(ln->ln_rt))->sin6_addr;
+     nd6_ns_output(ifp, NULL, &dst, ln, 0);
+     ln->ln_asked++;
+     ln->ln_ntick = (retrans * PR_SLOWHZ + 999) / 1000 + (from_timer ? 0 : 1);
+ }
+ 
+-/* The neighbour of ln did not answer: tell the default router list. */
++/*
++ * The neighbour of ln did not answer: the entry is deleted (RFC 4861
++ * section 7.3.3), and the default router list is told. The packets
++ * waiting, if any, are answered with errors (unreachable) first.
++ */
+ static void
+-nd6_rtr_unreachable(struct llinfo_nd6 *ln)
++nd6_nbr_unreachable(struct llinfo_nd6 *ln, int unreachable)
+ {
+-    if(ln->ln_rt && ln->ln_rt->rt_ifp)
+-        defrouter_unreachable(&((struct sockaddr_in6 *)rt_key(ln->ln_rt))->sin6_addr,
+-                              ln->ln_rt->rt_ifp);
++    struct in6_addr addr = ln->ln_addr;
++    struct ifnet *ifp = ln->ln_ifp;
++
++    nd6_hold_free(ln, unreachable);
++    nd6_nbr_free(ln);
++    defrouter_unreachable(&addr, ifp);
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -805,21 +885,15 @@ nd6_rtr_unreachable(struct llinfo_nd6 *ln)
+  * the address is known already.
+  * ------------------------------------------------------------------ */
+ void
+-nd6_probe(struct ifnet *ifp, struct in6_addr *addr)
++nd6_probe(struct ifnet *ifp, const struct in6_addr *addr)
+ {
+-    struct rtentry *rt = nd6_lookup(addr, 1, ifp);
+-    struct llinfo_nd6 *ln;
++    struct llinfo_nd6 *ln = nd6_nbr_lookup(ifp, addr, 1);
+ 
+-    if(rt == NULL)
+-        return;
+-    ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+-    if((rt->rt_flags & RTF_LLINFO) && ln != NULL &&
+-            ln->ln_state == ND6_LLINFO_NOSTATE) {
++    if(ln != NULL && ln->ln_state == ND6_LLINFO_NOSTATE) {
+         ln->ln_state = ND6_LLINFO_INCOMPLETE;
+         ln->ln_asked = 0;
+         nd6_solicit(ln, 0);
+     }
+-    rtfree(rt);
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -832,12 +906,10 @@ void
+ nd6_timer(void *arg)
+ {
+     struct llinfo_nd6 *ln, *nln;
+-    struct timeval _tv;
+     long now;
+     static int nd6_timer_ticks = 0;
+ 
+-    GetUpTime(&_tv);
+-    now = _tv.tv_sec;
++    now = nd6_secs();
+ 
+     nd6_timer_ticks++;
+ 
+@@ -847,7 +919,12 @@ nd6_timer(void *arg)
+               __func__, nd6_timer_ticks, now));
+     }
+ 
+-    /* NUD state machine for each neighbor cache entry */
++    /*
++     * NUD state machine for each neighbor cache entry. Only ln itself is
++     * freed here; what that sets off (choosing another default router,
++     * which may probe it and so make an entry, or take an idle one over in
++     * place) never frees another, so nln stays valid.
++     */
+     for(ln = llinfo_nd6.ln_next; ln != &llinfo_nd6; ln = nln) {
+         nln = ln->ln_next;
+ 
+@@ -856,22 +933,24 @@ nd6_timer(void *arg)
+             if(--ln->ln_ntick > 0)
+                 break;          /* a RetransTimer since the last one */
+             if(ln->ln_asked >= ND6_MAX_MULTICAST_SOLICIT) {
+-                /* unreachable: free held packet */
++                /* address resolution failed (section 7.2.2) */
+                 nd6stat.nd6s_nud_incomplete++;
+-                nd6_hold_free(ln, 1);
+-                ln->ln_state = ND6_LLINFO_NOSTATE;
+-                nd6_rtr_unreachable(ln);
++                nd6_nbr_unreachable(ln, 1);
+             } else
+                 nd6_solicit(ln, 1);
+             break;
+ 
+         case ND6_LLINFO_REACHABLE:
+             if(ln->ln_expire && now > ln->ln_expire)
+-                ln->ln_state = ND6_LLINFO_STALE;
++                nd6_nbr_stale(ln);
+             break;
+ 
++        case ND6_LLINFO_NOSTATE:
+         case ND6_LLINFO_STALE:
+-            /* stays STALE until data traffic triggers DELAY */
++            /* stays until data traffic triggers DELAY, or a day unused */
++            if(ln->ln_expire && now > ln->ln_expire && ln->ln_hold == NULL &&
++                    !(ln->ln_flags & ND6_LNF_KEEP))
++                nd6_nbr_free(ln);
+             break;
+ 
+         case ND6_LLINFO_DELAY:
+@@ -889,9 +968,7 @@ nd6_timer(void *arg)
+             if(ln->ln_asked >= ND6_MAX_UNICAST_SOLICIT) {
+                 /* NUD failed */
+                 nd6stat.nd6s_nud_probe++;
+-                nd6_hold_free(ln, 0);
+-                ln->ln_state = ND6_LLINFO_NOSTATE;
+-                nd6_rtr_unreachable(ln);
++                nd6_nbr_unreachable(ln, 0);
+             } else
+                 nd6_solicit(ln, 1);
+             break;
+@@ -1011,172 +1088,27 @@ nd6_storelladdr(struct rtentry *rt)
+ /* ------------------------------------------------------------------
+  * nd6_rtrequest - called when a route entry changes.
+  *
+- * Manages neighbor cache (llinfo_nd6) entries attached to routing
+- * entries.  Based on FreeBSD 4.11 / KAME nd6_rtrequest().
+- *
+- * RTM_ADD with RTF_CLONING: convert gateway to AF_LINK (sockaddr_dl)
+- *   for the prefix route.  When cloned, children inherit AF_LINK.
+- *   Since AROSTCP lacks rt_setgate(), we convert in-place via
+- *   nd6_storelladdr() (buffer is large enough: ROUNDUP(28) = 32).
+- *
+- * RTM_ADD without RTF_CLONING: manually-added host route with
+- *   known link-layer address.  State = REACHABLE.
+- *
+- * RTM_RESOLVE: cloned route needing resolution.
+- *   State = NOSTATE (will become INCOMPLETE when NS is sent).
+- *
+- * RTM_DELETE: free held packet, unlink from list.
++ * Neighbours are not routes (the neighbour cache above): this only gives
++ * a route to a link (a prefix on it, or a host route made with no router)
++ * an AF_LINK gateway naming its interface, as FreeBSD 4.11's
++ *   rt_setgate(rt, rt_key(rt), &null_sdl);
++ * did. Since AROSTCP lacks rt_setgate(), it is converted in place by
++ * nd6_storelladdr() (the buffer is large enough: ROUNDUP(28) = 32). A
++ * route through a router (RTF_GATEWAY) keeps the router's address, and a
++ * loopback or point-to-point route its own.
+  * ------------------------------------------------------------------ */
+ void
+ nd6_rtrequest(int req, struct rtentry *rt, struct sockaddr *sa)
+ {
+-    struct sockaddr *gate;
+-    struct llinfo_nd6 *ln;
+-    struct ifnet *ifp;
+-    struct sockaddr_dl *sdl;
++    const struct ifnet *ifp;
+ 
+-    if(rt == NULL)
++    if(rt == NULL || req != RTM_ADD || (rt->rt_flags & RTF_GATEWAY) ||
++            rt->rt_gateway == NULL)
+         return;
+-    /*
+-     * A route through a router is not a neighbour: its gateway is the
+-     * router's address, resolved through the router's own neighbour entry
+-     * when a packet is sent (nd6_resolve()), and must be left alone - as
+-     * FreeBSD 4.11's nd6_rtrequest() does.
+-     */
+-    if(rt->rt_flags & RTF_GATEWAY)
+-        return;
+-    gate = rt->rt_gateway;
+-    ln = (struct llinfo_nd6 *)rt->rt_llinfo;
+     ifp = rt->rt_ifp;
+-
+-    switch(req) {
+-    case RTM_ADD:
+-        /*
+-         * For RTF_CLONING prefix routes (and RTF_LLINFO host
+-         * routes added directly), convert gateway to AF_LINK.
+-         * This matches FreeBSD 4.11's:
+-         *   rt_setgate(rt, rt_key(rt), &null_sdl);
+-         */
+-        if((rt->rt_flags & (RTF_CLONING | RTF_LLINFO)) != 0) {
+-            nd6_storelladdr(rt);
+-            gate = rt->rt_gateway;
+-            if(ln) {
+-                struct timeval _tv;
+-                GetUpTime(&_tv);
+-                ln->ln_expire = _tv.tv_sec ? _tv.tv_sec : 1;
+-            }
+-            if(rt->rt_flags & RTF_CLONING)
+-                break;	/* prefix route: no llinfo needed */
+-        }
+-    /* FALLTHROUGH */
+-
+-    case RTM_RESOLVE:
+-        if(ifp &&
+-                (ifp->if_flags & (IFF_POINTOPOINT | IFF_LOOPBACK)) == 0) {
+-            /*
+-             * Validate/convert gateway to AF_LINK.
+-             * For cloned routes the parent's AF_LINK gateway
+-             * was already copied; for manual routes or routes
+-             * from other paths, convert now.
+-             */
+-            if(gate->sa_family != AF_LINK) {
+-                nd6_storelladdr(rt);
+-                gate = rt->rt_gateway;
+-            }
+-            sdl = (struct sockaddr_dl *)gate;
+-            sdl->sdl_type = ifp->if_type;
+-            sdl->sdl_index = ifp->if_index;
+-        }
+-        if(ln != NULL)
+-            break;	/* already have neighbor entry (route change) */
+-
+-        /*
+-         * Allocate neighbor cache entry (llinfo_nd6).
+-         */
+-        MALLOC(ln, struct llinfo_nd6 *, sizeof(*ln), M_PCB, M_NOWAIT);
+-        if(ln == NULL) {
+-            log(LOG_DEBUG, "nd6_rtrequest: malloc failed\n");
+-            break;
+-        }
+-        nd6_inuse++;
+-        nd6_allocated++;
+-        bzero(ln, sizeof(*ln));
+-        rt->rt_llinfo = (caddr_t)ln;
+-        ln->ln_rt = rt;
+-
+-        if(req == RTM_ADD) {
+-            /*
+-             * Manually added route: gateway should already
+-             * contain a valid link-layer address.
+-             */
+-            ln->ln_state = ND6_LLINFO_REACHABLE;
+-        } else {
+-            /*
+-             * RTM_RESOLVE: cloned from prefix route.
+-             * rt_expire is 0 from rtrequest(), set a
+-             * non-zero expire so NUD timer can process it.
+-             */
+-            struct timeval _tv;
+-            ln->ln_state = ND6_LLINFO_NOSTATE;
+-            GetUpTime(&_tv);
+-            ln->ln_expire = _tv.tv_sec ? _tv.tv_sec : 1;
+-        }
+-        rt->rt_flags |= RTF_LLINFO;
+-
+-        /* insert into global list */
+-        ln->ln_next = llinfo_nd6.ln_next;
+-        ln->ln_prev = &llinfo_nd6;
+-        llinfo_nd6.ln_next->ln_prev = ln;
+-        llinfo_nd6.ln_next = ln;
+-
+-        /*
+-         * If rt_key(rt) is one of our own addresses on this
+-         * interface, mark permanently reachable and fill in
+-         * our own MAC.  (FreeBSD 4.11: in6ifa_ifpwithaddr check)
+-         */
+-        if(ifp && gate->sa_family == AF_LINK) {
+-            struct ifaddr *ifa;
+-            struct sockaddr_in6 *rt_sin6 =
+-                (struct sockaddr_in6 *)rt_key(rt);
+-
+-            for(ifa = ifp->if_addrlist; ifa;
+-                    ifa = ifa->ifa_next) {
+-                if(ifa->ifa_addr->sa_family != AF_INET6)
+-                    continue;
+-                if(IN6_ARE_ADDR_EQUAL(
+-                            &((struct sockaddr_in6 *)
+-                              ifa->ifa_addr)->sin6_addr,
+-                            &rt_sin6->sin6_addr))
+-                    break;
+-            }
+-            if(ifa) {
+-                caddr_t mac = nd6_ifptomac(ifp);
+-                ln->ln_expire = 0; /* permanent */
+-                ln->ln_state = ND6_LLINFO_REACHABLE;
+-                if(mac) {
+-                    sdl = (struct sockaddr_dl *)gate;
+-                    bcopy(mac, LLADDR(sdl),
+-                          ifp->if_addrlen);
+-                    sdl->sdl_alen = ifp->if_addrlen;
+-                }
+-            }
+-        }
+-        break;
+-
+-    case RTM_DELETE:
+-        if(ln == NULL)
+-            break;
+-        nd6_inuse--;
+-        /* free held packets */
+-        nd6_hold_free(ln, 0);
+-        /* unlink from list */
+-        ln->ln_prev->ln_next = ln->ln_next;
+-        ln->ln_next->ln_prev = ln->ln_prev;
+-        rt->rt_llinfo = NULL;
+-        rt->rt_flags &= ~RTF_LLINFO;
+-        FREE(ln, M_PCB);
+-        break;
+-    }
++    if(ifp == NULL || (ifp->if_flags & (IFF_POINTOPOINT | IFF_LOOPBACK)))
++        return;
++    nd6_storelladdr(rt);
+ }
+ 
+ /* ==================================================================
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+index d44200e41b477059c8290d50b082a5ef9dd1beef..71bc9a09c35e81dcd66492f438660c755d6f530e 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+@@ -54,27 +54,40 @@
+  */
+ 
+ /*
+- * Neighbor cache entry (llinfo_nd6).
+- * One per neighbor, linked in a doubly-linked list with sentinel.
++ * Neighbor cache entry (RFC 4861 section 5.1): one per neighbour, that is
++ * per (interface, IPv6 address) - fe80::1 on two links is two neighbours.
++ * The entries are kept apart from the routing table (nd6.c), in a hash
++ * table and in one list with a sentinel that the timer walks.
+  */
+ #define ND6_MAXQUEUELEN	16		/* packets queued per neighbour while resolving */
++#define ND6_LLADDRLEN	8		/* longest link-layer address kept (Ethernet: 6) */
++#define ND6_MAXNBRS	256		/* entries per interface (nd6_maxnbrs) */
++#define ND6_GCTIME	86400		/* an unused STALE entry is dropped after (s) */
+ 
+ struct llinfo_nd6 {
+-	struct llinfo_nd6 *ln_next;
++	struct llinfo_nd6 *ln_next;	/* the list of all entries */
+ 	struct llinfo_nd6 *ln_prev;
+-	struct rtentry *ln_rt;		/* back-pointer to routing entry */
++	struct llinfo_nd6 *ln_hnext;	/* the hash chain */
++	struct ifnet *ln_ifp;		/* the link the neighbour is on */
++	struct in6_addr ln_addr;	/* its address */
+ 	struct mbuf *ln_hold;		/* packets queued while resolving (m_nextpkt) */
+-	short ln_holdlen;		/* how many, at most ND6_MAXQUEUELEN */
+-	long ln_asked;			/* # of NS sent */
+-	short ln_state;			/* ND6_LLINFO_* */
+-	short ln_router;		/* neighbor is a router */
+ 	long ln_expire;			/* expiry time (seconds) */
+ 	long ln_ntick;			/* ticks for state transitions */
++	short ln_holdlen;		/* how many, at most ND6_MAXQUEUELEN */
++	short ln_asked;			/* # of NS sent */
++	short ln_state;			/* ND6_LLINFO_* */
++	u_char ln_router;		/* neighbor is a router */
++	u_char ln_flags;		/* ND6_LNF_* */
++	u_char ln_alen;			/* link-layer address length, 0 = none yet */
++	u_char ln_lladdr[ND6_LLADDRLEN];
+ };
++#define ND6_LNF_STATIC	0x01		/* set through the routing socket: kept as is */
++#define ND6_LNF_IFADDR	0x02		/* one of our own addresses: kept as is */
++#define ND6_LNF_KEEP	(ND6_LNF_STATIC | ND6_LNF_IFADDR)
+ 
+ void nd6_hold_add(struct llinfo_nd6 *, struct mbuf *);
+ void nd6_hold_free(struct llinfo_nd6 *, int);
+-void nd6_hold_send(struct llinfo_nd6 *, struct ifnet *, struct sockaddr *, struct rtentry *);
++void nd6_hold_send(struct llinfo_nd6 *, struct ifnet *, struct sockaddr *);
+ 
+ 
+ /*
+@@ -90,6 +103,7 @@ struct nd_ifinfo {
+ 	int recalctm;			/* RecalcReachable countdown */
+ 	u_int8_t chlim;			/* CurHopLimit */
+ 	int initialized;
++	int nbrs;			/* neighbour cache entries on the link */
+ 	int rtr_soliciting;		/* # RS sent so far */
+ 	long rtr_solicit_timer;		/* next RS time (seconds) */
+ };
+@@ -180,6 +194,9 @@ struct nd6stat {
+ 	u_long nd6s_nud_probe;		/* NUD: probe failures */
+ 	u_long nd6s_dad_dup;		/* DAD: duplicate detected */
+ 	u_long nd6s_res_holdq_full;	/* queued packet replaced */
++	u_long nd6s_nbr_reused;		/* cache full: an idle entry taken over */
++	u_long nd6s_nbr_full;		/* cache full: no entry made */
++	u_long nd6s_nbr_nomem;		/* no memory for an entry */
+ };
+ 
+ /* nd_opts union for option parsing (RFC 4861 §4.6) */
+@@ -210,10 +227,13 @@ union nd_opts {
+ 
+ #ifdef KERNEL
+ 
++struct sockaddr_dl;
++
+ /* --- Globals (nd6.c) --- */
+ extern struct llinfo_nd6 llinfo_nd6;
+ extern int nd6_maxndopt;
+ extern int nd6_maxqueuelen;
++extern int nd6_maxnbrs;
+ extern struct nd6stat nd6stat;
+ 
+ /* --- nd6.c: core neighbor cache and NUD --- */
+@@ -224,17 +244,21 @@ struct nd_ifinfo *nd6_ifinfo(struct ifnet *);
+ int  nd6_is_addr_neighbor(struct sockaddr_in6 *, struct ifnet *);
+ void nd6_option_init(void *, int, union nd_opts *);
+ int  nd6_options(union nd_opts *);
+-struct rtentry *nd6_lookup(struct in6_addr *, int, struct ifnet *);
+-void nd6_free(struct rtentry *);
++struct llinfo_nd6 *nd6_nbr_lookup(struct ifnet *, const struct in6_addr *, int);
++void nd6_nbr_free(struct llinfo_nd6 *);
++void nd6_nbr_stale(struct llinfo_nd6 *);
++int  nd6_nbr_set(struct ifnet *, const struct in6_addr *, const u_char *, int);
++void nd6_nbr_sdl(const struct llinfo_nd6 *, struct sockaddr_dl *);
++void nd6_purge_neighbors(const struct ifnet *);
++void nd6_ifaddr_gone(struct ifnet *, const struct in6_addr *);
+ void nd6_setmtu(struct ifnet *);
+ void nd6_timer(void *);
+-void nd6_nud_hint(struct rtentry *);
+-int  nd6_resolve(struct ifnet *, struct rtentry *, struct mbuf *,
+-	struct sockaddr *, u_char *);
++void nd6_nud_hint(struct ifnet *, const struct in6_addr *);
++int  nd6_resolve(struct ifnet *, struct mbuf *, struct sockaddr *, u_char *);
+ void nd6_rtrequest(int, struct rtentry *, struct sockaddr *);
+ void nd6_storelladdr(struct rtentry *);
+ int  nd6_ioctl(u_long, caddr_t, struct ifnet *);
+-int  nd6_cache_lladdr(struct ifnet *, struct in6_addr *,
++int  nd6_cache_lladdr(struct ifnet *, const struct in6_addr *,
+ 	char *, int, int, int);
+ caddr_t nd6_ifptomac(struct ifnet *);
+ 
+@@ -260,7 +284,7 @@ void defrouter_select(void);
+ void defrouter_unreachable(struct in6_addr *, struct ifnet *);
+ void defrouter_reachable(struct in6_addr *, struct ifnet *);
+ void defrouter_notrouter(struct in6_addr *, struct ifnet *);
+-void nd6_probe(struct ifnet *, struct in6_addr *);
++void nd6_probe(struct ifnet *, const struct in6_addr *);
+ struct nd_prefix *nd6_prefix_lookup(struct sockaddr_in6 *, int, const struct ifnet *);
+ void nd6_prefix_timer(void);
+ void nd6_defrouter_timer(void);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
+index 36467086354d4f5b3e44504b40a1773d2d54c89b..183893984a4a33ff6c20c67b11e97d17c7fe38c2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
+@@ -405,9 +405,7 @@ nd6_na_input(struct mbuf *m, int off, int icmp6len)
+     struct ip6_hdr *ip6 = mtod(m, struct ip6_hdr *);
+     struct nd_neighbor_advert *nd_na;
+     struct in6_addr tgt;
+-    struct rtentry *rt = NULL;
+     struct llinfo_nd6 *ln;
+-    struct sockaddr_dl *sdl;
+     struct ifnet *ifp = m->m_pkthdr.rcvif;
+     union nd_opts ndopts;
+     char *lladdr = NULL;
+@@ -481,128 +479,92 @@ nd6_na_input(struct mbuf *m, int off, int icmp6len)
+         goto bad;
+     }
+ 
+-    if(ndopts.nd_opts_tgt_lladdr) {
++    if(ndopts.nd_opts_tgt_lladdr && ifp->if_addrlen <= ND6_LLADDRLEN) {
+         lladdr = (char *)(ndopts.nd_opts_tgt_lladdr + 1);
+         lladdrlen = ifp->if_addrlen;
+     }
+ 
+-    /* look up neighbor cache entry */
+-    rt = nd6_lookup(&tgt, 0, ifp);
+-    if(rt == NULL || (ln = (struct llinfo_nd6 *)rt->rt_llinfo) == NULL) {
++    /* look up neighbor cache entry, the target's on this link */
++    ln = nd6_nbr_lookup(ifp, &tgt, 0);
++    if(ln == NULL) {
+         /* no existing entry — if this is a router, create one */
+-        if(is_router) {
+-            if(rt)
+-                rtfree(rt);         /* release ref before re-lookup */
+-            rt = nd6_lookup(&tgt, 1, ifp);
+-            if(rt && rt->rt_llinfo == NULL) {
+-                MALLOC(ln, struct llinfo_nd6 *, sizeof(*ln),
+-                       M_PCB, M_NOWAIT);
+-                if(ln) {
+-                    bzero(ln, sizeof(*ln));
+-                    rt->rt_llinfo = (caddr_t)ln;
+-                    ln->ln_rt = rt;
+-                    ln->ln_state = ND6_LLINFO_STALE;
+-                    ln->ln_router = 1;
+-                    ln->ln_next = llinfo_nd6.ln_next;
+-                    ln->ln_prev = &llinfo_nd6;
+-                    llinfo_nd6.ln_next->ln_prev = ln;
+-                    llinfo_nd6.ln_next = ln;
+-                    /* cache TLLA if present */
+-                    if(lladdr && lladdrlen > 0) {
+-                        if(rt->rt_gateway &&
+-                                rt->rt_gateway->sa_family
+-                                != AF_LINK)
+-                            nd6_storelladdr(rt);
+-                        sdl = (rt->rt_gateway &&
+-                               rt->rt_gateway->sa_family
+-                               == AF_LINK)
+-                              ? (struct sockaddr_dl *)
+-                              rt->rt_gateway : NULL;
+-                        if(sdl) {
+-                            bcopy(lladdr,
+-                                  LLADDR(sdl),
+-                                  lladdrlen);
+-                            sdl->sdl_alen =
+-                                lladdrlen;
+-                        }
+-                    }
+-                }
++        if(is_router && (ln = nd6_nbr_lookup(ifp, &tgt, 1)) != NULL) {
++            ln->ln_router = 1;
++            /* cache TLLA if present: STALE, as an unsolicited NA makes it */
++            if(lladdr && lladdrlen > 0) {
++                bcopy(lladdr, ln->ln_lladdr, lladdrlen);
++                ln->ln_alen = lladdrlen;
++                nd6_nbr_stale(ln);
+             }
+         }
+         goto bad;
+     }
+-
+-    /*
+-     * RFC 4861 §7.2.5 — update neighbor cache based on NA.
+-     * Ensure gateway is AF_LINK for MAC storage.
+-     */
+-    if(rt->rt_gateway && rt->rt_gateway->sa_family != AF_LINK)
+-        nd6_storelladdr(rt);
+-    sdl = (rt->rt_gateway && rt->rt_gateway->sa_family == AF_LINK)
+-          ? (struct sockaddr_dl *)rt->rt_gateway : NULL;
+-
+-    if(ln->ln_state == ND6_LLINFO_INCOMPLETE) {
++    /* RFC 4861 §7.2.5 — update neighbor cache based on NA; an entry set
++     * by hand, or one of ours, keeps its address and state, and only the
++     * Router flag is heeded (the second branch) */
++    if(ln->ln_state == ND6_LLINFO_INCOMPLETE && !(ln->ln_flags & ND6_LNF_KEEP)) {
+         /* entry was waiting for address resolution */
+         if(lladdr == NULL)
+             goto bad;	/* need TLLA for INCOMPLETE */
+ 
+-        if(sdl && lladdrlen > 0) {
+-            bcopy(lladdr, LLADDR(sdl), lladdrlen);
+-            sdl->sdl_alen = lladdrlen;
+-        }
+-        if(is_solicited)
+-            ln->ln_state = ND6_LLINFO_REACHABLE;
+-        else
+-            ln->ln_state = ND6_LLINFO_STALE;
+-
+-        {
++        bcopy(lladdr, ln->ln_lladdr, lladdrlen);
++        ln->ln_alen = lladdrlen;
++        if(is_solicited) {
+             struct timeval _tv;
++
+             GetUpTime(&_tv);
++            ln->ln_state  = ND6_LLINFO_REACHABLE;
+             ln->ln_expire = _tv.tv_sec + ND6_REACHABLE_TIME / 1000;
+-        }
++        } else
++            nd6_nbr_stale(ln);
++
+         if(ln->ln_router && !is_router)
+             defrouter_notrouter(&tgt, ifp);
+         ln->ln_router = is_router;
+ 
+-        /* if it is a router not in use, it may be the better one now */
+-        defrouter_reachable(&tgt, ifp);
+-
+         /* send the queued packets */
+-        if(ln->ln_hold && sdl && sdl->sdl_alen > 0) {
++        if(ln->ln_hold) {
+             struct sockaddr_in6 dst_sa;
+             bzero(&dst_sa, sizeof(dst_sa));
+             dst_sa.sin6_family = AF_INET6;
+             dst_sa.sin6_len    = sizeof(dst_sa);
+             dst_sa.sin6_addr   = tgt;
+-            nd6_hold_send(ln, ifp, (struct sockaddr *)&dst_sa, rt);
+-        } else
+-            nd6_hold_free(ln, 0);
++            nd6_hold_send(ln, ifp, (struct sockaddr *)&dst_sa);
++        }
++
++        /* if it is a router not in use, it may be the better one now (this
++         * may make or take over other entries, but frees none: ln is not
++         * used after it) */
++        defrouter_reachable(&tgt, ifp);
+     } else {
+         /* existing entry in REACHABLE/STALE/DELAY/PROBE */
+         int llchange = 0;
+ 
+-        if(lladdr && sdl && sdl->sdl_alen > 0)
+-            llchange = bcmp(lladdr, LLADDR(sdl), lladdrlen);
++        if(lladdr && ln->ln_alen > 0)
++            llchange = bcmp(lladdr, ln->ln_lladdr, lladdrlen);
+ 
+-        if(is_override || !llchange) {
++        if(ln->ln_flags & ND6_LNF_KEEP) {
++            /* left as it is */
++        } else if(is_override || !llchange) {
+             /* update link-layer address */
+-            if(lladdr && sdl && lladdrlen > 0) {
+-                bcopy(lladdr, LLADDR(sdl), lladdrlen);
+-                sdl->sdl_alen = lladdrlen;
++            if(lladdr) {
++                bcopy(lladdr, ln->ln_lladdr, lladdrlen);
++                ln->ln_alen = lladdrlen;
+             }
+             if(is_solicited) {
+-                ln->ln_state = ND6_LLINFO_REACHABLE;
+                 struct timeval _tv;
++
+                 GetUpTime(&_tv);
++                ln->ln_state = ND6_LLINFO_REACHABLE;
+                 ln->ln_expire = _tv.tv_sec +
+                                 ND6_REACHABLE_TIME / 1000;
+             } else if(llchange) {
+-                ln->ln_state = ND6_LLINFO_STALE;
++                nd6_nbr_stale(ln);
+             }
+         } else {
+             /* not override and address changed */
+             if(is_solicited && ln->ln_state == ND6_LLINFO_REACHABLE)
+-                ln->ln_state = ND6_LLINFO_STALE;
++                nd6_nbr_stale(ln);
+         }
+ 
+         /* router flag change handling (RFC 4861 §7.2.5 last para) */
+@@ -616,14 +578,10 @@ nd6_na_input(struct mbuf *m, int off, int icmp6len)
+         }
+     }
+ 
+-    if(rt)
+-        rtfree(rt);             /* release the ref held by nd6_lookup */
+     m_freem(m);
+     return;
+ 
+ bad:
+-    if(rt)
+-        rtfree(rt);             /* release the ref held by nd6_lookup */
+     m_freem(m);
+ }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
+index 05b0cdcad26ea8d9b9be3f6e0ca6aba6bac30a43..91956c4c943935dd6ec322858fbc012ea0593539 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
+@@ -278,17 +278,9 @@ defrouter_live(const struct nd_defrouter *dr)
+ static int
+ defrouter_isreachable(struct nd_defrouter *dr)
+ {
+-    struct rtentry *rt = nd6_lookup(&dr->rtaddr, 0, dr->ifp);
+-    int reach = 0;
++    const struct llinfo_nd6 *ln = nd6_nbr_lookup(dr->ifp, &dr->rtaddr, 0);
+ 
+-    if(rt) {
+-        const struct llinfo_nd6 *ln = (const struct llinfo_nd6 *)rt->rt_llinfo;
+-
+-        reach = (rt->rt_flags & RTF_LLINFO) && ln != NULL &&
+-                ln->ln_state > ND6_LLINFO_INCOMPLETE;
+-        rtfree(rt);
+-    }
+-    return reach;
++    return ln != NULL && ln->ln_state > ND6_LLINFO_INCOMPLETE;
+ }
+ 
+ /* ------------------------------------------------------------------
+@@ -773,18 +765,18 @@ nd6_prefix_onlink(struct nd_prefix *pr)
+      * The route is put on the prefix's interface: with a link-local address
+      * for gateway, rtrequest() would take whichever interface registered
+      * fe80::/64 first, as for the routes through a router (nd6_router_route()).
++     * Its neighbours are in the neighbour cache, not cloned from it.
+      */
+     if(rtrequest(RTM_ADD, (struct sockaddr *)&prefix,
+                  ifa->ifa_addr, (struct sockaddr *)&mask,
+-                 RTF_UP | RTF_CLONING, &rt) == 0) {
++                 RTF_UP, &rt) == 0) {
+         pr->ndpr_onlink = 1;
+         if(rt != NULL) {
+             if(rt->rt_ifp != pr->ndpr_ifp) {
+                 rt->rt_ifp = pr->ndpr_ifp;
+                 rt->rt_ifa = ifa;
+-                /* the link-layer gateway its neighbours are cloned with
+-                 * (nd6_rtrequest()) names the interface: edited in place,
+-                 * as nd6_lookup() does */
++                /* its link-layer gateway (nd6_rtrequest()) names the
++                 * interface: edited in place */
+                 if(rt->rt_gateway && rt->rt_gateway->sa_family == AF_LINK) {
+                     struct sockaddr_dl *sdl = (struct sockaddr_dl *)rt->rt_gateway;
+ 
+@@ -827,7 +819,7 @@ nd6_prefix_offlink(struct nd_prefix *pr)
+         prefix.sin6_addr.s6_addr[i] &= mask.sin6_addr.s6_addr[i];
+ 
+     rtrequest(RTM_DELETE, (struct sockaddr *)&prefix,
+-              NULL, (struct sockaddr *)&mask, RTF_UP | RTF_CLONING, NULL);
++              NULL, (struct sockaddr *)&mask, RTF_UP, NULL);
+     pr->ndpr_onlink = 0;
+ }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/route_protos.h b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/route_protos.h
+index 01be0371ede277be87a3c6eb6d240bc8c94da81e..1b43c873210410db2c33067f4ddc15e04bb66449 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/route_protos.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/route_protos.h
+@@ -1,7 +1,7 @@
+ void rtinitheads(void);
+ void rtalloc(struct route * ro);
+ struct rtentry * rtalloc1(struct sockaddr * dst, int report);
+-void rt_pmtu_update(struct sockaddr * dst, u_long mtu);
++void rt_pmtu_update(struct sockaddr * dst, u_long mtu, struct ifnet * ifp);
+ void rt_pmtu_timer(void);
+ u_long rt_expire_out(u_long expire);
+ u_long rt_expire_in(u_long expire);

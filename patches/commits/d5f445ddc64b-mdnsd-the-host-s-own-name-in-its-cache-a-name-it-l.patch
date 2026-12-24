@@ -1,0 +1,236 @@
+From d5f445ddc64b98d5478affa9bd4372cc94d85d91 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 14 Nov 2026 01:57:03 -0300
+Subject: mdnsd: the host's own name in its cache; a name it loses leaves it
+
+The host's own name was answered to other hosts but not to its own
+programs: its address records were not in its cache, so a lookup or a
+record question of "arosbox.local" on AROS found nothing - unless a service
+of its own had brought them along. bonami.library's query engine answered
+it; it went with D8. What the host announces of its name now goes into its
+cache too (mdnsReflectPacket()), as its services' records do, and its
+goodbye takes it out.
+
+The host's own records in its cache end only with their goodbye. A name
+the host loses to another host gets none - the records under it are the
+other host's - so they stayed for good: after a service was renamed
+"Name (2)", whoever asked about "Name" on AROS found this host's old SRV
+beside the other host's. mdnsCacheDropLocal() takes them out when the host
+no longer holds the name: a service renamed after a conflict (its records
+and the PTRs to it), one withdrawn without a goodbye, the host a service
+stood in for when another host has its name, and the host's own name when
+it loses it, when the system names itself otherwise, and at a restart,
+which announces its addresses afresh.
+
+aros-matter tests/mdns/review/dnssd_server_rfc.c (own-host, renamed) fails
+on the commit before and passes on this one; tests/mdns/tools.sh looks the
+host's own name up from AROS itself.
+---
+ workbench/network/mdns/mdns_cache.c | 34 ++++++++++++++++++++++++++---
+ workbench/network/mdns/mdns_host.c  | 23 +++++++++++++++++++
+ workbench/network/mdns/mdns_net.c   |  1 +
+ workbench/network/mdns/mdns_reg.c   | 23 +++++++++++++++++--
+ workbench/network/mdns/mdnsd.h      |  5 ++++-
+ 5 files changed, 80 insertions(+), 6 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_cache.c b/workbench/network/mdns/mdns_cache.c
+index 2a1c2876af6a451bb3bd851d516b01a5f7fcce43..b4f5c53cc63d9783bb8660c9da0116882b5c679d 100644
+--- a/workbench/network/mdns/mdns_cache.c
++++ b/workbench/network/mdns/mdns_cache.c
+@@ -16,9 +16,11 @@
+  * its life (section 5.2); one a cache-flush answer replaces, or a goodbye
+  * (TTL 0), goes a second later (sections 10.2, 10.1).
+  *
+- * The host's own records come in as they are announced (mdnsReflectPacket())
+- * and stay until their goodbye, which ends them a second later as any:
+- * nobody refreshes them.
++ * The host's own records - its name's addresses, its services' - come in
++ * as they are announced (mdnsReflectPacket()) and stay until their goodbye,
++ * which ends them a second later as any: nobody refreshes them. A name the
++ * host no longer holds - lost to another host, which gets no goodbye from
++ * it, or given up - has its own records dropped (mdnsCacheDropLocal()).
+  *
+  * Memory: each record is allocated by itself, within MDNS_CACHE_BYTES; when
+  * that is full, a record nobody watches goes first, the one nearest its end;
+@@ -569,6 +571,32 @@ mdnsCacheTick(struct MDNSDaemon *md)
+     }
+ }
+ 
++/* The host no longer holds a name (wire labels): its own records owned by
++ * owner, or its PTRs that name target, which would never end, go now - the
++ * watches told - and another host's, if any, stay. */
++void
++mdnsCacheDropLocal(struct MDNSDaemon *md, const UBYTE *owner,
++    const UBYTE *target)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct MDNSCacheEntry *e, *next;
++
++    if (c == NULL || (owner == NULL && target == NULL)) {
++        return;
++    }
++    for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++         (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
++        if (!(e->ce_Flags & MDNS_CACHE_LOCAL)) {
++            continue;
++        }
++        if ((owner != NULL && mdnsWireNameEqual(e->ce_Name, owner)) ||
++            (target != NULL && e->ce_Type == DNS_TYPE_PTR &&
++             mdnsWireNameEqual(e->ce_Data, target))) {
++            drop(c, e);
++        }
++    }
++}
++
+ APTR
+ mdnsCacheWatch(struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     ULONG link, MDNSCacheNotify notify, APTR data)
+diff --git a/workbench/network/mdns/mdns_host.c b/workbench/network/mdns/mdns_host.c
+index fe4acf0ce7e240f2b3527074b985dd3285476047..5f7400f426165acfafaf292e319ac7a6afba8136 100644
+--- a/workbench/network/mdns/mdns_host.c
++++ b/workbench/network/mdns/mdns_host.c
+@@ -181,6 +181,26 @@ host_send_addr(struct MDNSDaemon *md, BOOL goodbye, UWORD qtype)
+         if (!mdnsReplyIsUnicast(md) && !goodbye) {
+             md->md_HostMulticast = mdnsNow();
+         }
++        /* what the group has, the host's own cache has too: a lookup of
++         * its own name is answered as any other's */
++        if (!mdnsReplyIsUnicast(md)) {
++            mdnsReflectPacket(md, pkt, pos, i);
++        }
++    }
++}
++
++/* The host's records under the name it has now leave its cache: it gives
++ * the name up, loses it, or its addresses may have changed. */
++void
++mdnsHostForget(struct MDNSDaemon *md)
++{
++    char fqdn[256];
++    UBYTE wire[256];
++    LONG used;
++
++    mdnsHostFqdn(md, fqdn, (LONG)sizeof(fqdn));
++    if (mdnsNameToWire(fqdn, wire, (LONG)sizeof(wire), &used) == 0) {
++        mdnsCacheDropLocal(md, wire, NULL);
+     }
+ }
+ 
+@@ -198,6 +218,7 @@ host_probe_from(struct MDNSDaemon *md, ULONG ticks)
+ void
+ mdnsHostRestart(struct MDNSDaemon *md)
+ {
++    mdnsHostForget(md);            /* announced again, with what there is now */
+     host_probe_from(md, 0);
+ }
+ 
+@@ -425,6 +446,8 @@ mdnsHostHandleRecord(struct MDNSDaemon *md, const struct MDNSRecord *r)
+             return;
+         }
+     }
++    /* another host has the name: what this one said of it is no more */
++    mdnsHostForget(md);
+     md->md_HostSuffix = md->md_HostSuffix == 0 ? 2 : md->md_HostSuffix + 1;
+     mdnsNetNameHost(md);
+     host_probe_from(md, MDNS_PROBE_TICKS);
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index dd009fd0b06782f4f060e60f6c1e268fd567dd40..29356948449dc5b3e9101379476b9b16356c2a68 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -275,6 +275,7 @@ set_primary(struct Library *SocketBase, struct MDNSDaemon *md)
+         }
+         /* another name from the system starts without a number again */
+         if (strcmp(base, md->md_HostBase) != 0) {
++            mdnsHostForget(md);         /* the name it gives up */
+             mdnsTextCopy(md->md_HostBase, (LONG)sizeof(md->md_HostBase),
+                 base);
+             md->md_HostSuffix = 0;
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index 2c1a0dace0b8bf2725c41045e2bc1e21d2a31e37..e43db2e73791f5c778b2664b83fea4a8d6487e31 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -807,11 +807,21 @@ service_probe(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
+ 
+ /* The next name after a conflict ("Name (2)", dnssd_reg_rename()), not
+  * one another local service of the type already owns. */
++/* What this host said under a service's names it says no more: its own
++ * records in its cache go (those of a name lost get no goodbye). */
+ static void
+-service_rename(const struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
++service_forget(struct MDNSDaemon *md, const struct MDNSRegisteredService *rs)
++{
++    mdnsCacheDropLocal(md, rs->rs_Name, rs->rs_Name);
++}
++
++static void
++service_rename(struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+ {
+     BOOL used;
+ 
++    service_forget(md, rs);             /* the name is another host's now */
++
+     do {
+         struct Node *n;
+ 
+@@ -838,7 +848,7 @@ service_rename(const struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+  * for it: the records under that name now are the other host's.
+  */
+ void
+-mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r,
++mdnsRegHandleRecord(struct MDNSDaemon *md, const struct MDNSRecord *r,
+     const UBYTE *pkt, LONG pktlen)
+ {
+     struct Node *n;
+@@ -867,6 +877,9 @@ mdnsRegHandleRecord(const struct MDNSDaemon *md, const struct MDNSRecord *r,
+                 }
+             }
+             if (i == rs->rs_Reg.address_count) {
++                /* the host's name is another host's: what this one said
++                 * of it goes from its cache */
++                mdnsCacheDropLocal(md, rs->rs_HostName, NULL);
+                 rs->rs_State = MDNS_NAME_CONFLICT;
+                 rs->rs_Reg.state = DNSSD_REG_CONFLICT;
+                 rs->rs_NextTick = mdnsTicks();
+@@ -1633,6 +1646,12 @@ service_remove(struct MDNSDaemon *md, struct MDNSRegisteredService *rs)
+     Remove(&rs->rs_Node);
+     if (rs->rs_State == MDNS_NAME_ANNOUNCED) {
+         service_send(md, rs, TRUE, all_subtypes(rs));
++    } else {
++        /* no goodbye, which would end them: its own records go now */
++        service_forget(md, rs);
++        if (PROXY(rs)) {
++            mdnsCacheDropLocal(md, rs->rs_HostName, NULL);
++        }
+     }
+     rs->rs_Reg.state = DNSSD_REG_REMOVED;
+     txt_set(rs, NULL, 0);
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 7fa0c32d77492bb594792735900c93f3efcdfaeb..fbcb743dd25a4d719eedfe89970b87a129c7bc11 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -270,6 +270,8 @@ void mdnsCacheLinksChanged(struct MDNSDaemon *md);
+ APTR mdnsCacheWatch(struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     ULONG link, MDNSCacheNotify notify, APTR data);
+ void mdnsCacheUnwatch(struct MDNSDaemon *md, APTR watch);
++void mdnsCacheDropLocal(struct MDNSDaemon *md, const UBYTE *owner,
++    const UBYTE *target);
+ 
+ /* dnssd_server.c: dnssd.library's sessions and operations. */
+ BOOL dnssdServerInit(struct MDNSDaemon *md, ULONG gone);
+@@ -315,6 +317,7 @@ void mdnsNetNameHost(struct MDNSDaemon *md);
+ void mdnsHostRestart(struct MDNSDaemon *md);
+ BOOL mdnsHostTick(struct MDNSDaemon *md);
+ void mdnsHostGoodbye(struct MDNSDaemon *md);
++void mdnsHostForget(struct MDNSDaemon *md);
+ void mdnsHostHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q);
+ void mdnsHostHandleProbe(struct MDNSDaemon *md,
+     const struct MDNSRecord *theirs, LONG count);
+@@ -343,7 +346,7 @@ void mdnsRegHandleQuery(struct MDNSDaemon *md, struct MDNSQuestion *q,
+ void mdnsRegHandleProbe(const struct MDNSDaemon *md,
+     const struct MDNSRecord *theirs, LONG count, const UBYTE *pkt,
+     LONG pktlen);
+-void mdnsRegHandleRecord(const struct MDNSDaemon *md,
++void mdnsRegHandleRecord(struct MDNSDaemon *md,
+     const struct MDNSRecord *r, const UBYTE *pkt, LONG pktlen);
+ 
+ /* mdns_packet.c */

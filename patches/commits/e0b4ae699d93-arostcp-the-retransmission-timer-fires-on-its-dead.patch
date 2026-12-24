@@ -1,0 +1,264 @@
+From e0b4ae699d93b8237fb1cc9bdd0f923b6a413fdb Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 16:33:02 -0300
+Subject: AROSTCP: the retransmission timer fires on its deadline
+
+The retransmission deadline (t_rexmt_at, the RTO's and the loss
+probe's) was checked on the 50 ms fast tick only: an RTO fired up to
+50 ms late (0.20-0.23 s for a 200 ms one), and a loss probe of 2 * SRTT
+waited for the tick as well.
+
+A timer.device request of its own now waits for the earliest deadline
+of all connections (kern/amiga_time.c): tcp_timer_want(), called by
+TCPT_REXMT_ARM() and tcp_tlp_arm(), brings it forward when a sooner
+deadline is set (AbortIO() and sent again; a later one changes
+nothing); when it fires, tcp_rexmt_due() runs the connections whose
+deadline has come and gives the next, which the request is sent for
+(half a second when none is set). The fast tick still runs
+tcp_rexmt_due() and the delayed ACKs.
+
+Measured (aros-matter tests/tcp): the RTO after a lost tail is 0.200 s
+at RTTs of 0.4 and 50 ms (was 0.200-0.230), 0.25 s at 200 ms; a burst's
+lost tail comes back after a median 59 ms (was 134: the loss probe now
+fires at 2 * SRTT, not on the next tick). The loss bench is unchanged
+(several holes 0.29-0.35 s, a lost retransmission 0.16-0.20 s); on time,
+a timer may now fire while hosted AROS has ACKs still queued on the
+tap, and one run in four retransmitted a few segments the host had
+acknowledged. The 51 cunit-net suites pass.
+---
+ .../common/include/netinet/tcp_timer.h        | 10 +--
+ .../network/common/include/netinet/tcp_var.h  |  2 +
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  8 ++-
+ .../AROSTCP/bsdsocket/kern/amiga_time.c       | 62 ++++++++++++++++++-
+ .../AROSTCP/bsdsocket/netinet/tcp_timer.c     | 44 ++++++++++---
+ 5 files changed, 110 insertions(+), 16 deletions(-)
+
+diff --git a/workbench/network/common/include/netinet/tcp_timer.h b/workbench/network/common/include/netinet/tcp_timer.h
+index ed25618eee5374d29d30ada3768430e61da8e8e2..237a8351286f85306815b5eddbd3f8dd76cf5824 100644
+--- a/workbench/network/common/include/netinet/tcp_timer.h
++++ b/workbench/network/common/include/netinet/tcp_timer.h
+@@ -102,15 +102,17 @@
+ 
+ /*
+  * The retransmission timer is a deadline in milliseconds (t_rexmt_at, on
+- * tcp_ms()), checked on every fast timeout (PR_FASTHZ, 50 ms): it fires
+- * within a fast tick after the RTO, never before. t_timer[TCPT_REXMT] only says it
+- * is set; the other timers count slow ticks.
++ * tcp_ms()): a timer.device request of its own waits for the earliest of
++ * all connections' (tcp_timer_want(), kern/amiga_time.c), and the fast
++ * timeout (PR_FASTHZ, 50 ms) checks them too. t_timer[TCPT_REXMT] only
++ * says it is set; the other timers count slow ticks.
+  */
+ #define	TCP_FASTHZ_MS	(1000 / PR_FASTHZ)	/* 50 ms */
+ #define	TCP_SLOWHZ_MS	(1000 / PR_SLOWHZ)	/* 500 ms */
+ #define	TCP_MS_TO_STICKS(ms)	(((ms) + TCP_SLOWHZ_MS - 1) / TCP_SLOWHZ_MS)
+ /* t_timer[TCPT_REXMT] = TCPT_REXMT_ARM(tp): set it to t_rxtcur from now */
+-#define	TCPT_REXMT_ARM(tp)	((tp)->t_rexmt_at = tcp_ms() + (u_int32_t)(tp)->t_rxtcur, 1)
++#define	TCPT_REXMT_ARM(tp)	((tp)->t_rexmt_at = tcp_ms() + (u_int32_t)(tp)->t_rxtcur, \
++				 tcp_timer_want((tp)->t_rexmt_at), 1)
+ #define	TCPTV_REXMTMIN_MS	200		/* default tcp_rexmit_min, as FreeBSD's */
+ #define	TCPTV_REXMTMAX_MS	64000		/* max allowable REXMT value */
+ #define	TCPTV_RTOSYN_MS		3000		/* RTO once a SYN timed out (6298 5.7) */
+diff --git a/workbench/network/common/include/netinet/tcp_var.h b/workbench/network/common/include/netinet/tcp_var.h
+index bb970abc9b9b98b3cd81542099899b1a70cb922a..18a5abce4059cbd9aeda8fb433585a6bbf94b256 100644
+--- a/workbench/network/common/include/netinet/tcp_var.h
++++ b/workbench/network/common/include/netinet/tcp_var.h
+@@ -666,6 +666,8 @@ u_long	 tcp_ss_incr __P((struct tcpcb *, u_int));
+ void	 tcp_hystart_init __P((struct tcpcb *));
+ int	 tcp_autobuf_grow __P((struct tcpcb *, struct sockbuf *, u_long));
+ void	 tcp_tlp_arm __P((struct tcpcb *));
++void	 tcp_timer_want __P((u_int32_t));
++u_int32_t tcp_rexmt_due __P((int *));
+ int	 tcp_rack_on __P((const struct tcpcb *));
+ void	 tcp_rack_sent __P((struct tcpcb *, tcp_seq, tcp_seq, int));
+ void	 tcp_rack_ack __P((struct tcpcb *, const struct tcpopt *, tcp_seq));
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index e750bf7927411200a9ab6cafdb51864064999dc5..0357707852e38705d4e02bab1e62d8886471532f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -395,9 +395,11 @@ SHOULD be 1 s, FreeBSD and Linux use about 200 ms, and so does this stack) and 6
+ each timeout. Before the first sample it is `net.inet.tcp.rttdflt`, 1 s (section 2.1; 4.4BSD had
+ 6 s), and 3 s once a connection is established with no sample after its SYN or SYN-ACK was
+ retransmitted (section 5.7); the SYN cache resends a SYN-ACK after 1, 2, 4 and 8 s. The
+-retransmission timer is a deadline (`t_rexmt_at`) checked on every fast tick, so it fires within
+-50 ms after the RTO, never before. On the bench (`tests/tcp/rto_probe.py` in aros-matter) the RTO
+-after a lost tail is 0.20-0.24 s at an RTT of 0.4 ms, 0.26 s at 200 ms and 0.56 s at 500 ms, where
++retransmission timer is a deadline (`t_rexmt_at`, also the loss probe's): a timer.device request
++of its own waits for the earliest deadline of all connections (`tcp_timer_want()`,
++`kern/amiga_time.c`, brought forward when a sooner one is set) and runs the due ones
++(`tcp_rexmt_due()`), so it fires on time, not on the next 50 ms tick; the fast tick checks them too. On the bench (`tests/tcp/rto_probe.py` in aros-matter) the RTO
++after a lost tail is 0.200 s at an RTT of 0.4 ms and at 50 ms, 0.25 s at 200 ms and 0.55 s at 500 ms, where
+ the 500 ms clock gave 1.2-2.4 s.
+ 
+ The retransmission timer also detects a path MTU black hole (RFC 2923 section 2.1): a path that
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c b/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
+index f0aff326e6f9694faf49486623bb4d60ea1b8b04..6ff4f10911a3304d38de080405b1e848a5da345c 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/kern/amiga_time.c
+@@ -69,6 +69,57 @@ static struct timeoutRequest *ifTimer = NULL,
+ 
+ static BOOL can_send_timeouts = FALSE;
+ 
++/*
++ * The TCP retransmission deadlines (t_rexmt_at: RTO, loss probe) on a
++ * request of their own, so that they do not wait for the next 50 ms tick:
++ * it waits for the earliest of all connections'. tcp_timer_want() brings
++ * it forward when a deadline comes before it; when it fires,
++ * tcp_rexmt_due() runs the due ones and gives the next deadline, which it
++ * is sent again for (timer_poll()), or half a second when none is set.
++ */
++extern u_int32_t tcp_ms(void);
++extern u_int32_t tcp_rexmt_due(int *);
++static struct timeoutRequest *tcpTimer = NULL;
++static u_int32_t tcp_timer_at;          /* when it is due (tcp_ms()) */
++static BOOL tcp_timer_out = FALSE;      /* sent and not back yet */
++
++static void
++tcp_timer_set(u_int32_t at)
++{
++    long d = (long)(at - tcp_ms());
++
++    if(d < 1)
++        d = 1;
++    tcpTimer->timeout_timeval.tv_sec = d / 1000;
++    tcpTimer->timeout_timeval.tv_usec = (d % 1000) * 1000;
++    tcp_timer_at = at;
++}
++
++/* timer_poll() calls it, then sends the request again */
++static void
++tcp_timer_fire(void)
++{
++    u_int32_t next;
++    int any;
++
++    tcp_timer_out = FALSE;
++    next = tcp_rexmt_due(&any);
++    tcp_timer_set(any ? next : tcp_ms() + 500);
++    tcp_timer_out = TRUE;
++}
++
++/* A retransmission deadline was set: bring the request forward to it. */
++void
++tcp_timer_want(u_int32_t at)
++{
++    if(tcpTimer == NULL || !tcp_timer_out || (int)(at - tcp_timer_at) >= 0)
++        return;
++    AbortIO((struct IORequest *)tcpTimer);
++    WaitIO((struct IORequest *)tcpTimer);
++    tcp_timer_set(at);
++    sendTimeoutRequest(tcpTimer);
++}
++
+ /*
+  * Initialize the timer. This MUST be called before any Timer functions are
+  * used (including get_time() and microtime() which use GetSysTime())
+@@ -147,7 +198,9 @@ timer_init(void)
+                     deferTimer = createTimeoutRequest(netdb_defer_timer, NETDB_DEFER_SECS, 0);
+                     protoSlowTimer = createTimeoutRequest(pfslowtimo, 0, 1000000 / PR_SLOWHZ);
+                     protoFastTimer = createTimeoutRequest(pffasttimo, 0, 1000000 / PR_FASTHZ);
+-                    if(protoFastTimer && protoSlowTimer && arpTimer && ifTimer && autoipTimer && deferTimer) {
++                    tcpTimer = createTimeoutRequest(tcp_timer_fire, 0, 500000);
++                    if(protoFastTimer && protoSlowTimer && arpTimer && ifTimer && autoipTimer && deferTimer &&
++                            tcpTimer) {
+                         can_send_timeouts = TRUE;
+                         return (ULONG)(1 << timerport->mp_SigBit);
+                     }
+@@ -175,6 +228,10 @@ timer_deinit(void)
+ #endif
+     can_send_timeouts = FALSE;
+ 
++    tcp_timer_out = FALSE;
++    if(tcpTimer)
++        deleteTimeoutRequest(tcpTimer);
++    tcpTimer = NULL;
+     if(protoFastTimer)
+         deleteTimeoutRequest(protoFastTimer);
+     if(protoSlowTimer)
+@@ -221,6 +278,9 @@ timer_send(void)
+         sendTimeoutRequest(deferTimer);
+         sendTimeoutRequest(protoSlowTimer);
+         sendTimeoutRequest(protoFastTimer);
++        tcp_timer_set(tcp_ms() + 500);
++        sendTimeoutRequest(tcpTimer);
++        tcp_timer_out = TRUE;
+ 
+         can_send_timeouts = FALSE;
+     }
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+index 994c7d67510c3fe05df33a01b31b1cdfa88fa1e2..5459c36352bdf7e6af2d4ee9c449d62a4cbdefdf 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+@@ -92,22 +92,21 @@ tcp_ms(void)
+ }
+ 
+ /*
+- * Fast timeout routine, every fast tick: the retransmission timers whose
+- * deadline has come (so that the RTO is not rounded to the 500 ms of the
+- * slow one), then the delayed ACKs.
++ * The connections whose retransmission deadline (RTO or loss probe) has
++ * come, from the deadline timer (kern/amiga_time.c) or the fast tick. The
++ * earliest deadline still set, *any set if there is one.
+  */
+-void
+-tcp_fasttimo()
++u_int32_t
++tcp_rexmt_due(int *any)
+ {
+     register struct inpcb *inp, *inpnxt;
+     register struct tcpcb *tp;
++    u_int32_t now, next = 0;
+     int s;
+ 
+-    u_int32_t now;
+-
++    *any = 0;
+     s = splnet();
+     now = tcp_ms();
+-
+     for(inp = tcb.lh_first; inp != NULL; inp = inpnxt) {
+         inpnxt = inp->inp_list.le_next;
+         if((tp = (struct tcpcb *)inp->inp_ppcb) == NULL)
+@@ -117,6 +116,34 @@ tcp_fasttimo()
+             if((tp = tcp_timers(tp, TCPT_REXMT)) == NULL)
+                 continue;       /* dropped */
+         }
++        if(tp->t_timer[TCPT_REXMT] && (!*any || (int)(tp->t_rexmt_at - next) < 0)) {
++            next = tp->t_rexmt_at;
++            *any = 1;
++        }
++    }
++    splx(s);
++    return next;
++}
++
++/*
++ * Fast timeout routine, every fast tick: the retransmission deadlines
++ * that have come (should the deadline timer be late), then the delayed
++ * ACKs.
++ */
++void
++tcp_fasttimo()
++{
++    register struct inpcb *inp, *inpnxt;
++    int s, any;
++
++    (void) tcp_rexmt_due(&any);
++    s = splnet();
++    for(inp = tcb.lh_first; inp != NULL; inp = inpnxt) {
++        register struct tcpcb *tp;
++
++        inpnxt = inp->inp_list.le_next;
++        if((tp = (struct tcpcb *)inp->inp_ppcb) == NULL)
++            continue;
+         if(tp->t_flags & TF_DELACK) {
+             tp->t_flags &= ~TF_DELACK;
+             tp->t_flags |= TF_ACKNOW;
+@@ -254,6 +281,7 @@ tcp_tlp_arm(struct tcpcb *tp)
+         pto = tp->t_rxtcur;             /* the probe takes the RTO's place */
+     tp->t_rexmt_at = tcp_ms() + pto;
+     tp->t_flagsext |= TF_PTO;
++    tcp_timer_want(tp->t_rexmt_at);
+ }
+ 
+ /*

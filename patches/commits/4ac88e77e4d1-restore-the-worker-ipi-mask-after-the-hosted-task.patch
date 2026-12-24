@@ -1,0 +1,26 @@
+From 4ac88e77e4d194a66b32856296f29c9844d1f139 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 08:53:06 -0300
+Subject: Restore the worker IPI mask after the hosted task returns
+
+---
+ arch/all-unix/bootstrap/h1_worker.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/arch/all-unix/bootstrap/h1_worker.c b/arch/all-unix/bootstrap/h1_worker.c
+index d9beb6f1c6b99e1959563d2da58c9abf60528bc5..89310c41aa9d3a52c3b597c0f9b0ee73ec2ca711 100644
+--- a/arch/all-unix/bootstrap/h1_worker.c
++++ b/arch/all-unix/bootstrap/h1_worker.c
+@@ -373,7 +373,12 @@ static int h1_worker(void *arg)
+             {
+                 if (atomic_load_explicit(&secondary_request, memory_order_acquire) == SECONDARY_RUN)
+                 {
++                    sigset_t saved;
++                    if (state->mask(SIG_SETMASK, NULL, &saved) != 0)
++                        _Exit(EXIT_FAILURE);
+                     secondary_entry(secondary_arg);
++                    if (state->mask(SIG_SETMASK, &saved, NULL) != 0)
++                        _Exit(EXIT_FAILURE);
+                     atomic_store_explicit(&secondary_request, SECONDARY_IDLE, memory_order_release);
+                 }
+                 if (!ipi_participant)

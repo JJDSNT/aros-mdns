@@ -1,0 +1,99 @@
+# What export.py takes out of an AROS clone: GROUP NAME [REF, if not NAME]
+#
+# arostcp    the corrections of 2026-12-23, on upstream aae1127b75 (send-iovec: d02e9b6ff6), and their sums
+# evidence   commits no branch has, that a stack or a test of the evidence was built from
+# earlier-*  AROSTCP and mDNS/DNS-SD work of earlier sessions, as it was left: drafts, backups, superseded versions
+# host-smp   not AROSTCP: the hosted SMP kernel the SMP runs were made on
+arostcp claude/arostcp-at-m01
+arostcp claude/arostcp-integration
+arostcp claude/arostcp-integration-2
+arostcp claude/arostcp-integration-3
+arostcp claude/arostcp-integration-4
+arostcp claude/arostcp-integration-5
+arostcp claude/arostcp-m03-m14-m18-m20
+arostcp claude/arostcp-m03-to-m20
+arostcp claude/arostcp-send-iovec
+arostcp claude/at-m01-1-prefix6
+arostcp claude/at-m01-2-ifconf
+arostcp claude/at-m01-3-inventory
+arostcp claude/at-m02-getifaddrs
+arostcp claude/at-m03-ifname
+arostcp claude/at-m05-iflist
+arostcp claude/at-m06-ioctl
+arostcp claude/at-m14-iflookup
+arostcp claude/at-m18-sysctl-length
+arostcp claude/at-m20-onoffline
+arostcp claude/at-m21-ifindex
+arostcp claude/at-m22-ndstate
+arostcp claude/at-m23-linkmtu
+arostcp claude/at-m24-solicit
+arostcp claude/at-m25-getifaddrs-guard
+arostcp claude/at-m27-perlink
+arostcp claude/at-m28-reassembly
+arostcp claude/at-m29-ndoptions
+arostcp claude/at-m32-fragdup
+arostcp claude/at-m33-linkparams
+arostcp claude/at-m34-resolicit
+arostcp claude/at-m35-reasshdr
+arostcp claude/at-m36-rtobackoff
+arostcp claude/at-p01-tcp-header
+arostcp claude/at-t11-tcpinfo-acks
+arostcp claude/at-t12-sockwait
+arostcp review/arostcp-iovec
+arostcp review/cunit-net-skip
+evidence loose/17437be325 17437be325e6a37611a2b447ad06bddb7f2c5730
+evidence loose/1fd6bc3e1e 1fd6bc3e1e4e6b60a663f6463dd76cb195f029d3
+evidence loose/53087c9b30 53087c9b304fca5e5802499b0315bdbad96ee46c
+evidence loose/8f72665697 8f726656977e0139531096cdd225d72849059a5c
+evidence loose/93db48408b 93db48408be29939ccac8a08b78738d7af9538c1
+evidence loose/b3703bcdd2 b3703bcdd287342829050c73c4b06469ca589a36
+evidence loose/d42eeaebdc d42eeaebdcfd73318e2e2d5f48c08048ca447dfb
+evidence loose/d467a046e0 d467a046e02bba948845710e317630bb7a8de60c
+evidence loose/e4bf992e3e e4bf992e3ea61f0dbd42db3811abc7191cc79c36
+host-smp claude/hosted-smp-m4
+earlier-arostcp archive/arostcp-random-age origin/archive/arostcp-random-age
+earlier-arostcp archive/arostcp-random-nopool origin/archive/arostcp-random-nopool
+earlier-arostcp backup/arostcp-recovery-preA
+earlier-arostcp backup/arostcp-throughput-2194v1
+earlier-arostcp proto/random-age
+earlier-arostcp proto/random-nopool
+earlier-arostcp proto/tcp-keys
+earlier-arostcp review/arostcp-dns-answer
+earlier-arostcp review/arostcp-hostname-change
+earlier-arostcp review/arostcp-ipv4-iface
+earlier-arostcp review/arostcp-ipv6-fixes origin/review/arostcp-ipv6-fixes
+earlier-arostcp review/arostcp-ipv6-rfc4191
+earlier-arostcp review/arostcp-nd6-ifcache
+earlier-arostcp review/arostcp-robust origin/review/arostcp-robust
+earlier-arostcp review/arostcp-tcp-keys
+earlier-arostcp review/arostcp-tcp-keys-per-use
+earlier-arostcp review/arostcp-tcp6-mtudisc
+earlier-arostcp review/network-c-ipv4-aliases
+earlier-arostcp review/tcp-timewait
+earlier-mdns archive/dnssd2-pr2447
+earlier-mdns archive/dnssd2-wip-20261130
+earlier-mdns archive/mdns-tools-v2
+earlier-mdns archive/netservices-852fd73a46
+earlier-mdns archive/netservices-pr2364
+earlier-mdns backup/b-wip
+earlier-mdns backup/b58-wip-20261130
+earlier-mdns backup/b79-pre-rebase
+earlier-mdns backup/b81-pre-rebase
+earlier-mdns backup/mdns-before-rebase-283
+earlier-mdns backup/mdns-commodity-852fd73a46
+earlier-mdns backup/mdnsd-canonical-links-pre-rebase-1115
+earlier-mdns backup/pending-before-bump-move
+earlier-mdns backup/pending-before-master-rebase
+earlier-mdns backup/pending-before-review3b
+earlier-mdns backup/pr2304-pre-review2
+earlier-mdns backup/pr2307-pre-rebase
+earlier-mdns backup/pr2332-pre-review
+earlier-mdns proposal/dnssd-canonical-model origin/proposal/dnssd-canonical-model
+earlier-mdns review/dnssd-find
+earlier-mdns review/mdns-commodity
+earlier-mdns review/mdns-tools-v2
+earlier-mdns review/mdnsd-canonical-links-pre-pktinfo
+earlier-mdns review/mdnsd-canonical-links-precleanup
+earlier-mdns review/mdnsd-own-any-link
+earlier-mdns review/mdnsd-record-lifecycle
+earlier-mdns review/resolver-mdns-local

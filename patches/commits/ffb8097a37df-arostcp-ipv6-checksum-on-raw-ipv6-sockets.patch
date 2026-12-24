@@ -1,0 +1,318 @@
+From ffb8097a37dfc7ed38d3ce92a820d14d4cf357e9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 16:43:14 -0300
+Subject: AROSTCP: IPV6_CHECKSUM on raw IPv6 sockets
+
+RFC 3542 section 3.1: a raw IPv6 socket of a protocol other than
+ICMPv6 (OSPFv3, PIM, ...) asks with IPV6_CHECKSUM for the kernel to fill
+in a 16-bit checksum at an offset in its data on output, and to check it
+on input. The stack had only the ICMPv6 one, and the option's number in
+<netinet/in.h>, 26 (FreeBSD's), was IPV6_V6ONLY's (Linux's): setting it
+made a socket IPv6-only.
+
+IPV6_CHECKSUM is now 7 (Linux's, free here). rip6_ctloutput() takes an
+even offset or -1 (the default, none), refuses an odd one (as FreeBSD)
+and refuses it on an ICMPv6 socket, which reads 2; rip6_output() fills
+the checksum in over the pseudo-header and the data; rip6_input() does
+not deliver a datagram with a wrong one to a socket that set it. The
+checksum is written with m_copyback() (net/rtsock.c, where 4.4BSD has
+it; now declared in <sys/mbuf.h>), so the offset may lie in any mbuf of
+the chain; the ICMPv6 one uses it too, instead of a pullup.
+
+cunit-net-raw6: the option's values and errors; a datagram sent with the
+option arrives with its checksum filled in and right; one with a wrong
+checksum reaches a socket without the option and not one with it.
+---
+ .../debug/test/net/socket/cunit-net-raw6.c    | 89 +++++++++++++++++++
+ workbench/network/common/include/netinet/in.h |  2 +-
+ workbench/network/common/include/sys/mbuf.h   |  1 +
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  6 +-
+ .../AROSTCP/bsdsocket/netinet6/raw_ip6.c      | 75 ++++++++++++++--
+ 5 files changed, 164 insertions(+), 9 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-raw6.c b/developer/debug/test/net/socket/cunit-net-raw6.c
+index d12817c1e414fe2de492c03538aab608d23985c5..a759e1f401234654102a577a0dfece52cb8e2730 100644
+--- a/developer/debug/test/net/socket/cunit-net-raw6.c
++++ b/developer/debug/test/net/socket/cunit-net-raw6.c
+@@ -234,6 +234,93 @@ void testRAW6_NO_IPV6_HEADER(void)
+     CloseSocket(s);
+ }
+ 
++/* IPV6_CHECKSUM (RFC 3542 section 3.1): -1 by default; an even offset or
++ * -1; not on an ICMPv6 socket, which reads 2; a number of its own (it was
++ * IPV6_V6ONLY's). */
++void testRAW6_CHECKSUM_OPTION(void)
++{
++    int s = socket(AF_INET6, SOCK_RAW, PROTO_EXP), i = icmp6_socket(), v = 0;
++    socklen_t l = sizeof(v);
++
++    CU_ASSERT_FATAL(s >= 0 && i >= 0);
++    CU_ASSERT_NOT_EQUAL(IPV6_CHECKSUM, IPV6_V6ONLY);
++    CU_ASSERT_EQUAL(getsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, &l), 0);
++    CU_ASSERT_EQUAL(v, -1);
++    v = 4;
++    CU_ASSERT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, sizeof(v)), 0);
++    v = 0;
++    l = sizeof(v);
++    CU_ASSERT_EQUAL(getsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, &l), 0);
++    CU_ASSERT_EQUAL(v, 4);
++    v = 3;
++    CU_ASSERT_NOT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, sizeof(v)), 0);
++    v = -2;
++    CU_ASSERT_NOT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, sizeof(v)), 0);
++    v = -1;
++    CU_ASSERT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &v, sizeof(v)), 0);
++    v = 2;
++    CU_ASSERT_NOT_EQUAL(setsockopt(i, IPPROTO_IPV6, IPV6_CHECKSUM, &v, sizeof(v)), 0);
++    v = 0;
++    l = sizeof(v);
++    CU_ASSERT_EQUAL(getsockopt(i, IPPROTO_IPV6, IPV6_CHECKSUM, &v, &l), 0);
++    CU_ASSERT_EQUAL(v, 2);
++    CloseSocket(s);
++    CloseSocket(i);
++}
++
++/* The one's complement sum, over the IPv6 pseudo-header (::1 both ways,
++ * PROTO_EXP) and the data, of a datagram whose checksum is right: 0xffff. */
++static unsigned rawsum(const unsigned char *d, int n)
++{
++    unsigned long sum = 1 + 1;          /* ::1 as source and destination */
++    int k;
++
++    sum += n + PROTO_EXP;
++    for (k = 0; k < n; k += 2)
++        sum += (d[k] << 8) | (k + 1 < n ? d[k + 1] : 0);
++    while (sum >> 16)
++        sum = (sum & 0xffff) + (sum >> 16);
++    return (unsigned)sum;
++}
++
++/* With IPV6_CHECKSUM the kernel fills the checksum in on output and checks
++ * it on input: a socket that set it receives the datagram whole, its sum
++ * right; one sent with a wrong checksum (by a socket without the option)
++ * does not reach it, and does reach a socket without the option. */
++void testRAW6_CHECKSUM_IO(void)
++{
++    int r = socket(AF_INET6, SOCK_RAW, PROTO_EXP), plain = socket(AF_INET6, SOCK_RAW, PROTO_EXP);
++    int s = socket(AF_INET6, SOCK_RAW, PROTO_EXP), off = 4, n;
++    unsigned char out[12] = { 'c', 'k', 's', 'm', 0, 0, 1, 2, 3, 4, 5, 6 }, in[64];
++    struct sockaddr_in6 d;
++
++    CU_ASSERT_FATAL(r >= 0 && plain >= 0 && s >= 0);
++    sa6(&d, "::1");
++    CU_ASSERT_EQUAL(setsockopt(r, IPPROTO_IPV6, IPV6_CHECKSUM, &off, sizeof(off)), 0);
++    CU_ASSERT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &off, sizeof(off)), 0);
++    CU_ASSERT_EQUAL(sendto(s, out, sizeof(out), 0, (struct sockaddr *)&d, sizeof(d)), sizeof(out));
++    CU_ASSERT(sock_wait(r, 0, 2) > 0);
++    n = recv(r, in, sizeof(in), 0);
++    CU_ASSERT_EQUAL(n, sizeof(out));
++    printf("\n    checksum filled in: 0x%02x%02x, sum 0x%04x\n", in[4], in[5], rawsum(in, n));
++    CU_ASSERT(in[4] != 0 || in[5] != 0);
++    CU_ASSERT_EQUAL(rawsum(in, n), 0xffff);
++    while (sock_wait(plain, 0, 0) > 0 && recv(plain, in, sizeof(in), 0) > 0)
++        ;
++    /* a wrong checksum, from a socket that does not compute it */
++    off = -1;
++    CU_ASSERT_EQUAL(setsockopt(s, IPPROTO_IPV6, IPV6_CHECKSUM, &off, sizeof(off)), 0);
++    out[4] = 0x12;
++    out[5] = 0x34;
++    CU_ASSERT_EQUAL(sendto(s, out, sizeof(out), 0, (struct sockaddr *)&d, sizeof(d)), sizeof(out));
++    CU_ASSERT(sock_wait(plain, 0, 2) > 0);
++    CU_ASSERT_EQUAL(recv(plain, in, sizeof(in), 0), sizeof(out));
++    CU_ASSERT_EQUAL(sock_wait(r, 0, 1), 0);
++    CloseSocket(r);
++    CloseSocket(plain);
++    CloseSocket(s);
++}
++
+ /* IPV6_RECVHOPLIMIT gives the hop limit the packet came with. */
+ void testRAW6_RECVHOPLIMIT(void)
+ {
+@@ -367,6 +454,8 @@ int main(int argc, char **argv)
+         !CU_add_test(p, "an ICMPv6 socket sees Echo Request and Reply", testRAW6_ECHO_REQUEST_AND_REPLY) ||
+         !CU_add_test(p, "ICMP6_FILTER keeps blocked types away", testRAW6_FILTER) ||
+         !CU_add_test(p, "data arrives without the IPv6 header", testRAW6_NO_IPV6_HEADER) ||
++        !CU_add_test(p, "IPV6_CHECKSUM takes even offsets, not on ICMPv6", testRAW6_CHECKSUM_OPTION) ||
++        !CU_add_test(p, "IPV6_CHECKSUM: filled in on output, checked on input", testRAW6_CHECKSUM_IO) ||
+         !CU_add_test(p, "IPV6_RECVHOPLIMIT gives the hop limit", testRAW6_RECVHOPLIMIT) ||
+         !CU_add_test(p, "IPV6_MULTICAST_HOPS applies on the wire", testRAW6_MULTICAST_HOPS) ||
+         !CU_add_test(p, "multicast hop limit defaults to 1", testRAW6_MULTICAST_DEFAULT_HOPS) ||
+diff --git a/workbench/network/common/include/netinet/in.h b/workbench/network/common/include/netinet/in.h
+index b35269f18609d2b803fa4fbd5cfbe4bb32340e72..d8da8db4b6378c8d4e0d033b26d5658e222a9f52 100644
+--- a/workbench/network/common/include/netinet/in.h
++++ b/workbench/network/common/include/netinet/in.h
+@@ -515,7 +515,7 @@ struct sockaddr_in6 {
+ #define IPV6_RTHDR		51	/* get/set IPv6 routing header */
+ #define IPV6_RECVPKTINFO	61	/* bool; recv if, dst addr */
+ #define IPV6_RECVHOPLIMIT	37	/* bool; recv hop limit */
+-#define IPV6_CHECKSUM		26	/* int; checksum offset for raw socket */
++#define IPV6_CHECKSUM		7	/* int; checksum offset for raw socket (Linux's number; 26 is IPV6_V6ONLY) */
+ #define IPV6_TCLASS		36	/* int; traffic class */
+ /* path MTU (RFC 3542 section 11), numbered as in FreeBSD */
+ #define IPV6_USE_MIN_MTU	42	/* int; -1: 1280 for multicast, 0: path MTU, 1: 1280 */
+diff --git a/workbench/network/common/include/sys/mbuf.h b/workbench/network/common/include/sys/mbuf.h
+index 0d35db3dae832858385faa92e4ca5712e4f516f4..9891b501506ec7eee1d5c973c29e0991a13600a1 100644
+--- a/workbench/network/common/include/sys/mbuf.h
++++ b/workbench/network/common/include/sys/mbuf.h
+@@ -429,6 +429,7 @@ void m_freem(struct mbuf * m);
+ struct mbuf * m_prepend(struct mbuf * m, int len, int canwait);
+ struct mbuf * m_copym(struct mbuf * m, int off0, int len, int wait);
+ void m_copydata(struct mbuf * m, int off, int len, caddr_t cp);
++void m_copyback(struct mbuf * m0, int off, int len, caddr_t cp);	/* net/rtsock.c */
+ void m_cat(struct mbuf * m, struct mbuf * n);
+ void m_adj(struct mbuf * mp, int req_len);
+ struct mbuf * m_pullup(struct mbuf * n, int len);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 0357707852e38705d4e02bab1e62d8886471532f..8c3ffa8b0565991e3ac189d196a8debddf1540bf 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -552,7 +552,11 @@ is bound for good. An `IPV6_PKTINFO` source that is not a usable address of ours
+   (`icmp6_echo_copy()`), because `m_copym()` shares clusters. On output the kernel computes the ICMPv6
+   checksum; `IPV6_PKTINFO` and `IPV6_HOPLIMIT` may come as ancillary data, and the hop limit is
+   `IPV6_HOPLIMIT`, else `IPV6_MULTICAST_HOPS` (default 1) or `IPV6_UNICAST_HOPS`, else the system
+-  default. `IPV6_CHECKSUM` for other protocols is not implemented (its number is `IPV6_V6ONLY`'s).
++  default. For other protocols `IPV6_CHECKSUM` (RFC 3542 section 3.1; number 7, Linux's - it was 26,
++`IPV6_V6ONLY`'s) gives the offset of a 16-bit checksum over the data and the pseudo-header that the
++kernel fills in on output (`m_copyback()`) and checks on input, where a socket that set it does not
++get a datagram whose checksum is wrong; -1 (default) is none, an odd offset is refused, and an
++ICMPv6 socket cannot set it (it reads 2).
+ - **Control messages.** Protocols build each one with `sbcreatecontrol()` (`kern/uipc_socket2.c`,
+   4.4BSD-Lite): one `cmsghdr` per mbuf, `cmsg_len` = `CMSG_LEN(size)` and the mbuf `CMSG_SPACE(size)`
+   long. On LP64 `CMSG_DATA()` starts past padding after the 12-byte header, which a length of
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/raw_ip6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/raw_ip6.c
+index cc36d29a7efbd968fec1a68e4cc71c9eea2590ed..4a6262a8ae39d57e1ac31d8c645c585ad6320a25 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/raw_ip6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/raw_ip6.c
+@@ -92,6 +92,7 @@ extern int  ip6_defhlim;
+ struct rip6pcb {
+     int                 rp_proto;   /* protocol; 0 takes every protocol */
+     struct icmp6_filter rp_filter;  /* ICMPv6 types it receives (ICMP6_FILTER) */
++    int                 rp_cksum;   /* IPV6_CHECKSUM offset, -1: none */
+ };
+ #define intorip6(inp)	((struct rip6pcb *)(inp)->inp_ppcb)
+ 
+@@ -207,6 +208,7 @@ rip6_input(void *args, ...)
+     struct sockaddr_in6 from;
+     int off, nxt;
+     u_int8_t type = 0;
++    int csum = -1;              /* IPV6_CHECKSUM verified: -1 not yet, 1 good, 0 bad */
+     va_list va;
+ 
+     va_start(va, args);
+@@ -252,6 +254,15 @@ rip6_input(void *args, ...)
+             continue;
+         if(nxt == IPPROTO_ICMPV6 && ICMP6_FILTER_WILLBLOCK(type, &rp->rp_filter))
+             continue;
++        if(nxt != IPPROTO_ICMPV6 && rp->rp_cksum >= 0) {
++            /* IPV6_CHECKSUM: one with a wrong checksum is not for it */
++            if(m->m_pkthdr.len - off < rp->rp_cksum + 2)
++                continue;
++            if(csum < 0)
++                csum = in6_cksum(m, nxt, off, m->m_pkthdr.len - off) == 0;
++            if(!csum)
++                continue;
++        }
+         if(last != NULL) {
+             struct mbuf *n = m_copym(m, 0, M_COPYALL, M_DONTWAIT);
+ 
+@@ -468,6 +479,10 @@ rip6_send(struct inpcb *inp, struct mbuf *m, struct mbuf *nam,
+         error = EINVAL;     /* no room for the checksum */
+         goto bad;
+     }
++    if(rp->rp_proto != IPPROTO_ICMPV6 && rp->rp_cksum >= 0 && plen < rp->rp_cksum + 2) {
++        error = EINVAL;     /* no room for the IPV6_CHECKSUM one */
++        goto bad;
++    }
+ 
+     M_PREPEND(m, sizeof(struct ip6_hdr), M_DONTWAIT);
+     if(m == NULL)
+@@ -498,15 +513,14 @@ rip6_send(struct inpcb *inp, struct mbuf *m, struct mbuf *nam,
+         ip6->ip6_hlim = (inp->in6p_hops >= 0) ? (u_int8_t)inp->in6p_hops
+                         : (u_int8_t)ip6_defhlim;
+ 
+-    if(rp->rp_proto == IPPROTO_ICMPV6) {
++    if(rp->rp_proto == IPPROTO_ICMPV6 || rp->rp_cksum >= 0) {
+         u_int16_t sum = 0;
+-        int coff = sizeof(struct ip6_hdr) + 2;
++        int coff = sizeof(struct ip6_hdr) +
++                   (rp->rp_proto == IPPROTO_ICMPV6 ? 2 : rp->rp_cksum);
+ 
+-        if(m->m_len < coff + 2 && (m = m_pullup(m, coff + 2)) == NULL)
+-            return ENOBUFS;
+-        bcopy((caddr_t)&sum, mtod(m, caddr_t) + coff, sizeof(sum));
+-        sum = in6_cksum(m, IPPROTO_ICMPV6, sizeof(struct ip6_hdr), plen);
+-        bcopy((caddr_t)&sum, mtod(m, caddr_t) + coff, sizeof(sum));
++        m_copyback(m, coff, sizeof(sum), (caddr_t)&sum);
++        sum = in6_cksum(m, rp->rp_proto, sizeof(struct ip6_hdr), plen);
++        m_copyback(m, coff, sizeof(sum), (caddr_t)&sum);
+     }
+ 
+     if(oifp != NULL) {
+@@ -564,6 +578,50 @@ rip6_output(void *args, ...)
+ /* ------------------------------------------------------------------
+  * Socket options: ICMP6_FILTER here, everything else ip6_ctloutput().
+  * ------------------------------------------------------------------ */
++/*
++ * IPV6_CHECKSUM (RFC 3542 section 3.1): the offset, in the data, of a
++ * 16-bit checksum over the data and the pseudo-header (RFC 8200 section
++ * 8.1) that the kernel computes on output and checks on input; -1, the
++ * default, is none. An ICMPv6 socket has its checksum computed and checked
++ * always, and cannot set it (EINVAL; it reads 2, its offset); an odd offset
++ * is refused, as FreeBSD does.
++ */
++static int
++rip6_cksumopt(int op, struct inpcb *inp, struct mbuf **m)
++{
++    struct rip6pcb *rp;
++    int error = 0, v;
++
++    if(inp == NULL || (rp = intorip6(inp)) == NULL)
++        error = EINVAL;
++    else if(op == PRCO_SETOPT) {
++        if(*m == NULL || (*m)->m_len != sizeof(int))
++            error = EINVAL;
++        else if(rp->rp_proto == IPPROTO_ICMPV6)
++            error = EINVAL;
++        else {
++            v = *mtod(*m, int *);
++            if(v < -1 || (v >= 0 && (v & 1)))
++                error = EINVAL;
++            else
++                rp->rp_cksum = v;
++        }
++    } else {
++        *m = m_get(M_WAIT, MT_SOOPTS);
++        if(*m == NULL)
++            error = ENOBUFS;
++        else {
++            (*m)->m_len = sizeof(int);
++            *mtod(*m, int *) = rp->rp_proto == IPPROTO_ICMPV6 ? 2 : rp->rp_cksum;
++        }
++    }
++    if(op == PRCO_SETOPT && *m) {
++        m_freem(*m);
++        *m = NULL;
++    }
++    return error;
++}
++
+ int
+ rip6_ctloutput(int op, struct socket *so, int level, int optname,
+                struct mbuf **m)
+@@ -572,6 +630,8 @@ rip6_ctloutput(int op, struct socket *so, int level, int optname,
+     struct rip6pcb *rp;
+     int error = 0;
+ 
++    if(level == IPPROTO_IPV6 && optname == IPV6_CHECKSUM)
++        return rip6_cksumopt(op, inp, m);
+     if(level != IPPROTO_ICMPV6)
+         return ip6_ctloutput(op, so, level, optname, m);
+ 
+@@ -660,6 +720,7 @@ rip6_usrreq(struct socket *so, int req, struct mbuf *m,
+             break;
+         }
+         rp->rp_proto = (int)(long)nam;
++        rp->rp_cksum = -1;
+         ICMP6_FILTER_SETPASSALL(&rp->rp_filter);
+         error = soreserve(so, rip6_sendspace, rip6_recvspace);
+         if(error == 0) {

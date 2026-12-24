@@ -1,0 +1,42 @@
+From 2a18957b80c6f4968bc26e6dbc1ccb933197ec40 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 09:58:54 -0300
+Subject: tap.device: report a link speed a host tap can deliver
+
+tap.device reported 10 Mbit/s in S2_DEVICEQUERY. A stack sizes its read
+requests by it: AROSTCP posts 16 per protocol up to 10 Mbit/s, 128 from
+100 Mbit/s. A host tap delivers as fast as the host does, so a burst of
+more frames than there were requests pending found none, and
+tap_receive() dropped them (an orphan). Now 1 Gbit/s.
+
+AROS receiving 20 MB from the Linux host over IPv4 (ack_probe.py in
+aros-matter), netem delay on the host's side:
+  20 ms:   8.4 Mbit/s, 139 segments resent by the host
+       ->  44.7 Mbit/s, none
+  100 ms:  1.8 Mbit/s -> 10.0 Mbit/s, none
+The same as with IPREQ=128 in the interface's configuration; the
+receive window (128 KB / RTT) is now the limit, as for sending.
+---
+ arch/all-unix/devs/networks/tap/init.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/arch/all-unix/devs/networks/tap/init.c b/arch/all-unix/devs/networks/tap/init.c
+index c77b8e395130048dbd1e7e999acd887f7f9e8d26..bbe3f676e962139ef07389f8c68e73b9976c72e8 100644
+--- a/arch/all-unix/devs/networks/tap/init.c
++++ b/arch/all-unix/devs/networks/tap/init.c
+@@ -215,7 +215,14 @@ static int GM_UNIQUENAME(open)(LIBBASETYPEPTR LIBBASE, struct IOSana2Req *req, U
+             unit->info.DeviceLevel = 0;
+             unit->info.AddrFieldSize = 48;
+             unit->info.MTU = unit->mtu;
+-            unit->info.BPS = 10000000;
++            /*
++             * A host tap is no 10 Mbit/s wire: it delivers as fast as the host
++             * does. A stack sizes its read requests by this (AROSTCP posts 16
++             * per protocol up to 10 Mbit/s, 128 from 100 Mbit/s), and a burst
++             * from the host larger than that found no request and was dropped
++             * here (tap_receive(): an orphan).
++             */
++            unit->info.BPS = 1000000000;
+             unit->info.HardwareType = S2WireType_Ethernet;
+ 
+             /* create a random hardware address */

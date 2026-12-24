@@ -1,0 +1,4 @@
+# backup/mdns-commodity-852fd73a46, on upstream b6dcaeeaa2724bbe4f6d9510c1ada4b8f69789fb
+898f18a539d3-mdns-tools-the-large-buffers-off-the-stack.patch
+73f4f61bef2e-mdns-tools-in-the-user-s-language-one-catalog-for.patch
+852fd73a4631-netservices-a-commodity-to-find-reach-and-share-se.patch

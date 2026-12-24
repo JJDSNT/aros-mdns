@@ -1,0 +1,254 @@
+From a2fa8c3d522da8654efaaba24bb3c92a215aa167 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 17:31:05 -0300
+Subject: AROSTCP: struct ip_mreqn, IPv4 multicast by interface index
+
+IPv4 multicast named an interface only by an address of it
+(IP_MULTICAST_IF's in_addr, ip_mreq's imr_interface): one with no IPv4
+address, or two sharing one, could not be chosen, while IPv6 names
+interfaces by index.
+
+IP_ADD_MEMBERSHIP, IP_DROP_MEMBERSHIP and IP_MULTICAST_IF now also take
+struct ip_mreqn (FreeBSD's and Linux's): the interface by imr_ifindex,
+else by imr_address, else (both 0) as before; an index no interface has
+gives EADDRNOTAVAIL. ip_mreq and in_addr keep working.
+
+cunit-net-cmsg: a group joined, and the sending interface chosen, by
+IFNAME's index; the datagram looped back arrives (master: EINVAL on
+both); an unknown index is refused.
+---
+ .../debug/test/net/socket/cunit-net-cmsg.c    | 56 +++++++++++++++-
+ workbench/network/common/include/netinet/in.h | 11 ++++
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  4 +-
+ .../AROSTCP/bsdsocket/netinet/ip_output.c     | 66 +++++++++++++++----
+ 4 files changed, 122 insertions(+), 15 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-cmsg.c b/developer/debug/test/net/socket/cunit-net-cmsg.c
+index 052c1b85346d94d01eb29a352aa3c0735670cf8b..adeb724496946510ba3b36c1bc4ee32bf6715300 100644
+--- a/developer/debug/test/net/socket/cunit-net-cmsg.c
++++ b/developer/debug/test/net/socket/cunit-net-cmsg.c
+@@ -574,6 +574,59 @@ void testCMSG_V4_SENDSRCADDR(void)
+     CloseSocket(r);
+ }
+ 
++/* struct ip_mreqn (FreeBSD's, Linux's): a group joined, and the multicast
++ * interface chosen, by IFNAME's index rather than an address of it. */
++void testCMSG_V4_MREQN(void)
++{
++    ctlbuf ctl;
++    struct sockaddr_in a, g;
++    struct ip_mreqn mr;
++    struct ifreq ifr;
++    struct msghdr mh;
++    socklen_t l = sizeof(a);
++    unsigned char ttl = 1, loop = 1;
++    int r, s;
++
++    s = socket(AF_INET, SOCK_DGRAM, 0);
++    CU_ASSERT_FATAL(s >= 0);
++    ifr_of(&ifr);
++    if (IoctlSocket(s, SIOCGIFADDR, (char *)&ifr) != 0 ||
++            ((struct sockaddr_in *)&ifr.ifr_addr)->sin_family != AF_INET) {
++        CloseSocket(s);
++        CU_PASS("no IPv4 address on the interface - skipping");
++        return;
++    }
++    ifr_of(&ifr);
++    CU_ASSERT_FATAL(IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0);
++    r = socket(AF_INET, SOCK_DGRAM, 0);
++    CU_ASSERT_FATAL(r >= 0);
++    bzero(&a, sizeof(a));
++    a.sin_len = sizeof(a);
++    a.sin_family = AF_INET;
++    CU_ASSERT_EQUAL(bind(r, (struct sockaddr *)&a, sizeof(a)), 0);
++    CU_ASSERT_EQUAL(getsockname(r, (struct sockaddr *)&a, &l), 0);
++    bzero(&mr, sizeof(mr));
++    mr.imr_multiaddr.s_addr = htonl(0xef4d0102);    /* 239.77.1.2 */
++    mr.imr_ifindex = ifr.ifr_index;
++    CU_ASSERT_EQUAL(setsockopt(r, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mr, sizeof(mr)), 0);
++    CU_ASSERT_EQUAL(setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, &mr, sizeof(mr)), 0);
++    setsockopt(s, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
++    setsockopt(s, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
++    bzero(&g, sizeof(g));
++    g.sin_len = sizeof(g);
++    g.sin_family = AF_INET;
++    g.sin_port = a.sin_port;
++    g.sin_addr = mr.imr_multiaddr;
++    CU_ASSERT_EQUAL(sendto(s, "mn", 2, 0, (struct sockaddr *)&g, sizeof(g)), 2);
++    CU_ASSERT_EQUAL(recv_ctl(r, &ctl, sizeof(ctl), &mh), 2);
++    mr.imr_ifindex = 9999;                          /* no such interface */
++    CU_ASSERT_NOT_EQUAL(setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, &mr, sizeof(mr)), 0);
++    mr.imr_ifindex = ifr.ifr_index;
++    CU_ASSERT_EQUAL(setsockopt(r, IPPROTO_IP, IP_DROP_MEMBERSHIP, &mr, sizeof(mr)), 0);
++    CloseSocket(s);
++    CloseSocket(r);
++}
++
+ int main(int argc, char **argv)
+ {
+     CU_pSuite p;
+@@ -604,7 +657,8 @@ int main(int argc, char **argv)
+         !CU_add_test(p, "IP_RECVTTL and a short control buffer", testCMSG_V4_TTL_CTRUNC) ||
+         !CU_add_test(p, "a multicast datagram has its ancillary data", testCMSG_V4_MCAST) ||
+         !CU_add_test(p, "IP_RECVIF gives the interface", testCMSG_V4_RECVIF) ||
+-        !CU_add_test(p, "IP_SENDSRCADDR sets the source of one datagram", testCMSG_V4_SENDSRCADDR))
++        !CU_add_test(p, "IP_SENDSRCADDR sets the source of one datagram", testCMSG_V4_SENDSRCADDR) ||
++        !CU_add_test(p, "ip_mreqn joins and chooses by interface index", testCMSG_V4_MREQN))
+     {
+         CU_cleanup_registry();
+         CloseLibrary(SocketBase);
+diff --git a/workbench/network/common/include/netinet/in.h b/workbench/network/common/include/netinet/in.h
+index dac9b0355af55003303265156ed45aaf23cddd9b..220026ee5d88964d73faec3c87480e358f5c2eef 100644
+--- a/workbench/network/common/include/netinet/in.h
++++ b/workbench/network/common/include/netinet/in.h
+@@ -349,6 +349,17 @@ struct ip_mreq {
+ 	struct in_addr	imr_interface;	/* local IP address of interface */
+ };
+ 
++/*
++ * IP_ADD_MEMBERSHIP, IP_DROP_MEMBERSHIP and IP_MULTICAST_IF also take this
++ * (FreeBSD's, Linux's): the interface by its index, else by an address of
++ * it, else (both 0) chosen by the route.
++ */
++struct ip_mreqn {
++	struct in_addr	imr_multiaddr;	/* IP multicast address of group */
++	struct in_addr	imr_address;	/* local IP address of interface */
++	int		imr_ifindex;	/* interface index, 0: by imr_address */
++};
++
+ /*
+  * Argument structure for IP_ADD_SOURCE_MEMBERSHIP et al.
+  */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 89ba29a449f640e238c7d1b06ba1376499d19466..50c5b10e870420f6d5af5a1daed09d2cb61f8edc 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -987,7 +987,9 @@ protocols keep up, and a device with no read request posted holds what follows.
+   unsolicited Reports on join, jittered responses to general/group-specific Queries, report
+   suppression, Leave on last-reporter drop, and a Router Alert (RFC 2113) option on output; it is
+   wired into `inetsw` as `IPPROTO_IGMP` with fast/slow timers. There is no querier/router role and
+-  no multicast routing.
++  no multicast routing. A group is joined, and the sending interface chosen, by an address of the
++  interface (`ip_mreq`, an `in_addr` for `IP_MULTICAST_IF`) or by its index (`struct ip_mreqn`,
++  FreeBSD's and Linux's: `imr_ifindex`, else `imr_address`), as IPv6 names interfaces.
+ 
+ ---
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
+index 460ba4286746b2c1f53d1822e27dc67011470772..3b3efe78e60ea4c3fc01d993446c858822a7b6d2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
+@@ -623,6 +623,19 @@ struct ip *ip, *jp;
+     return (optlen);
+ }
+ 
++/* The interface of index idx, or NULL. */
++static struct ifnet *
++ip_ifbyindex(int idx)
++{
++    extern struct ifnet *ifnet;
++    struct ifnet *ifp;
++
++    for(ifp = ifnet; ifp; ifp = ifp->if_next)
++        if(ifp->if_index == idx)
++            return ifp;
++    return NULL;
++}
++
+ /*
+  * IP socket option processing.
+  */
+@@ -969,13 +982,28 @@ struct mbuf *m;
+ 
+     case IP_MULTICAST_IF:
+         /*
+-         * Select the interface for outgoing multicast packets.
++         * Select the interface for outgoing multicast packets: by an
++         * address of it (in_addr), or by its index (ip_mreqn, as FreeBSD
++         * and Linux take it; the address if the index is 0).
+          */
+-        if(m == NULL || m->m_len != sizeof(struct in_addr)) {
++        if(m != NULL && m->m_len == sizeof(struct ip_mreqn)) {
++            struct ip_mreqn *mr = mtod(m, struct ip_mreqn *);
++
++            if(mr->imr_ifindex != 0) {
++                ifp = ip_ifbyindex(mr->imr_ifindex);
++                if(ifp == NULL || (ifp->if_flags & IFF_MULTICAST) == 0) {
++                    error = EADDRNOTAVAIL;
++                    break;
++                }
++                imo->imo_multicast_ifp = ifp;
++                break;
++            }
++            addr = mr->imr_address;
++        } else if(m == NULL || m->m_len != sizeof(struct in_addr)) {
+             error = EINVAL;
+             break;
+-        }
+-        addr = *(mtod(m, struct in_addr *));
++        } else
++            addr = *(mtod(m, struct in_addr *));
+         /*
+          * INADDR_ANY is used to remove a previous selection.
+          * When no interface is selected, a default one is
+@@ -1027,20 +1055,24 @@ struct mbuf *m;
+          * Add a multicast group membership.
+          * Group must be a valid IP multicast address.
+          */
+-        if(m == NULL || m->m_len != sizeof(struct ip_mreq)) {
++        if(m == NULL || (m->m_len != sizeof(struct ip_mreq) &&
++                         m->m_len != sizeof(struct ip_mreqn))) {
+             error = EINVAL;
+             break;
+         }
+-        mreq = mtod(m, struct ip_mreq *);
++        mreq = mtod(m, struct ip_mreq *);   /* ip_mreqn begins as ip_mreq */
+         if(!IN_MULTICAST(ntohl(mreq->imr_multiaddr.s_addr))) {
+             error = EINVAL;
+             break;
+         }
+         /*
+-         * If no interface address was provided, use the interface of
+-         * the route to the given multicast address.
++         * The interface by its index (ip_mreqn), else by an address of
++         * it; with neither, the interface of the route to the group.
+          */
+-        if(mreq->imr_interface.s_addr == INADDR_ANY) {
++        if(m->m_len == sizeof(struct ip_mreqn) &&
++                mtod(m, struct ip_mreqn *)->imr_ifindex != 0) {
++            ifp = ip_ifbyindex(mtod(m, struct ip_mreqn *)->imr_ifindex);
++        } else if(mreq->imr_interface.s_addr == INADDR_ANY) {
+             ro.ro_rt = NULL;
+             dst = (struct sockaddr_in *)&ro.ro_dst;
+             dst->sin_len = sizeof(*dst);
+@@ -1099,7 +1131,8 @@ struct mbuf *m;
+          * Drop a multicast group membership.
+          * Group must be a valid IP multicast address.
+          */
+-        if(m == NULL || m->m_len != sizeof(struct ip_mreq)) {
++        if(m == NULL || (m->m_len != sizeof(struct ip_mreq) &&
++                         m->m_len != sizeof(struct ip_mreqn))) {
+             error = EINVAL;
+             break;
+         }
+@@ -1109,10 +1142,17 @@ struct mbuf *m;
+             break;
+         }
+         /*
+-         * If an interface address was specified, get a pointer
+-         * to its ifnet structure.
++         * If an interface was specified - by index (ip_mreqn) or by an
++         * address of it - get a pointer to its ifnet structure.
+          */
+-        if(mreq->imr_interface.s_addr == INADDR_ANY)
++        if(m->m_len == sizeof(struct ip_mreqn) &&
++                mtod(m, struct ip_mreqn *)->imr_ifindex != 0) {
++            ifp = ip_ifbyindex(mtod(m, struct ip_mreqn *)->imr_ifindex);
++            if(ifp == NULL) {
++                error = EADDRNOTAVAIL;
++                break;
++            }
++        } else if(mreq->imr_interface.s_addr == INADDR_ANY)
+             ifp = NULL;
+         else {
+             INADDR_TO_IFP(mreq->imr_interface, ifp);

@@ -1,0 +1,197 @@
+From 4bb7fcfd3e513cadf362984ee29a08df7e6f46e9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 15 Nov 2026 12:51:08 -0300
+Subject: mdnsd: its own packets heard by another of its interfaces
+
+A packet that came in from one of the host's addresses on the link it came
+in by was taken for its own, which the group brings back to it; one from
+an address the host has on another link was not. With two interfaces on
+one segment each hears what the other sends: the host's probe, heard by
+its other interface, was taken for another host's and won the tie-break
+against it, every round - the host never ended probing, never announced
+its name, its own name did not resolve on it, and no service could be
+registered (Kal on #2264 saw it rename itself, the same fault).
+
+By address alone such a packet cannot be told from one of a host on a
+separate network that has an address this host has on another link,
+which must still be heard, and must still be a conflict if it claims this
+host's name. So by content: mdnsd keeps a signature (FNV-1a hash and
+length) of each of the last 32 packets it sent, for two seconds, and a
+packet from one of its addresses on another link is its own only if it is
+one of them, byte for byte (mdnsNetIsOwnPacket()). Whether a record of the
+host's name with some address is the host's stays a question of the link
+it was heard on (mdnsNetIsOwn()): its own packets from the other interface
+no longer get that far.
+
+aros-matter tests/mdns/samesegment.sh, hosted AROS with eth0 and eth1 on
+one Linux bridge: before, 216 probes and no announcement, the name not
+found, the service not registered; after, 6 probes, the name announced and
+resolved, a service registered once IPv4 is up announced under its name.
+tests/mdns/foreignaddr.sh, separate segments, another host on eth0's with
+the address of AROS's eth1: its foreign.local resolves, and its claim of
+arosbox.local makes AROS take arosbox-2.local - as before this change,
+and not with a check by address alone.
+---
+ workbench/network/mdns/mdns_net.c    | 103 ++++++++++++++++++++++++++-
+ workbench/network/mdns/mdns_packet.c |   6 +-
+ workbench/network/mdns/mdnsd.h       |   2 +
+ 3 files changed, 107 insertions(+), 4 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index 7e8f2aec5928c25c1b02a75422dfe926235f105a..8d0514b27aecf396184a8139aa4ad6458f12a1bc 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -358,7 +358,12 @@ mdnsNetClose(struct MDNSDaemon *md)
+     md->md_HostAddr = 0;
+ }
+ 
+-/* Is this one of the host's own addresses? */
++/*
++ * Is this one of the host's own addresses on the link a packet came in by
++ * (md_SendIf; any link when none)? A record of the host's name with
++ * another address there is another host's - even if that address is one
++ * this host has on another link, as a host on a separate network may have.
++ */
+ BOOL
+ mdnsNetIsOwn(struct MDNSDaemon *md, ULONG addr)
+ {
+@@ -402,6 +407,101 @@ mdnsNetIsOwn6(struct MDNSDaemon *md, const struct in6_addr *addr)
+     return FALSE;
+ }
+ 
++/*
++ * What the host sent lately, to know its own packets heard by another of
++ * its interfaces on the same segment: each interface hears what the other
++ * sends. By address alone that cannot be told from a host on a separate
++ * network that has an address this host has on another link; by content
++ * it can - a packet is the host's own only if it sent those very bytes.
++ * A signature (hash and length) of each packet sent, kept SENT_KEPT ticks.
++ */
++#define SENT_SIGNATURES 32
++#define SENT_KEPT       100             /* mdnsTicks(): two seconds */
++
++static struct {
++    ULONG   ss_Hash;
++    ULONG   ss_When;                    /* mdnsTicks(); 0: none */
++    UWORD   ss_Length;
++} sent[SENT_SIGNATURES];
++static ULONG sentNext;
++
++static ULONG
++packet_hash(const UBYTE *pkt, LONG length)
++{
++    ULONG hash = 2166136261UL;          /* FNV-1a */
++    LONG i;
++
++    for (i = 0; i < length; i++)
++        hash = (hash ^ pkt[i]) * 16777619UL;
++    return hash;
++}
++
++static void
++sent_remember(const UBYTE *pkt, LONG length)
++{
++    ULONG now = mdnsTicks();
++
++    sent[sentNext].ss_Hash = packet_hash(pkt, length);
++    sent[sentNext].ss_Length = (UWORD)length;
++    sent[sentNext].ss_When = now != 0 ? now : 1;
++    sentNext = (sentNext + 1) % SENT_SIGNATURES;
++}
++
++static BOOL
++sent_lately(const UBYTE *pkt, LONG length)
++{
++    ULONG now = mdnsTicks(), hash = packet_hash(pkt, length);
++    LONG i;
++
++    for (i = 0; i < SENT_SIGNATURES; i++)
++        if (sent[i].ss_When != 0 && sent[i].ss_Length == (UWORD)length &&
++            sent[i].ss_Hash == hash &&
++            (LONG)(now - sent[i].ss_When) <= (LONG)SENT_KEPT)
++            return TRUE;
++    return FALSE;
++}
++
++/* Is the address the host's, on any of its links? */
++static BOOL
++own_anywhere(struct MDNSDaemon *md, UWORD family, ULONG addr,
++    const struct in6_addr *addr6)
++{
++    size_t i;
++
++    for (i = 0; i < md->md_LinkInventory.address_count; ++i) {
++        const struct dnssd_address_entry *address =
++            &md->md_LinkInventory.addresses[i];
++
++        if (family == AF_INET && address->value.family == DNSSD_ADDRESS_IPV4) {
++            ULONG network;
++
++            memcpy(&network, address->value.bytes, sizeof(network));
++            if ((ULONG)ntohl((unsigned long)network) == addr)
++                return TRUE;
++        } else if (family == AF_INET6 &&
++                   address->value.family == DNSSD_ADDRESS_IPV6 &&
++                   memcmp(address->value.bytes, addr6, sizeof(*addr6)) == 0) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/*
++ * A packet that came in by md_SendIf from addr (or addr6): one the host
++ * sent? From one of its addresses on that link it is - the group brings it
++ * back; from one of its addresses on another link only if it is a packet
++ * the host sent lately, byte for byte.
++ */
++BOOL
++mdnsNetIsOwnPacket(struct MDNSDaemon *md, UWORD family, ULONG addr,
++    const struct in6_addr *addr6, const UBYTE *pkt, LONG length)
++{
++    if (family == AF_INET ? mdnsNetIsOwn(md, addr) : mdnsNetIsOwn6(md, addr6))
++        return TRUE;
++    return own_anywhere(md, family, addr, addr6) && sent_lately(pkt, length);
++}
++
+ /* Sends pkt to sa with one ancillary message of the given level and type. */
+ static BOOL
+ send_with(struct Library *SocketBase, LONG sock, struct sockaddr *sa,
+@@ -521,6 +621,7 @@ mdnsNetSendOn(struct MDNSDaemon *md, LONG index, const UBYTE *pkt,
+         pktlen <= 0 || index < 0 || index >= md->md_IfCount) {
+         return FALSE;
+     }
++    sent_remember(pkt, pktlen);
+     {
+         BOOL sent4 = send_on4(md->md_SocketBase, md, index, pkt, pktlen);
+         BOOL sent6 = send_on6(md->md_SocketBase, md, index, pkt, pktlen);
+diff --git a/workbench/network/mdns/mdns_packet.c b/workbench/network/mdns/mdns_packet.c
+index a855254bfdfe5b785e7fcebd4841bb51d43f31eb..ea6253386ee577c3f481097f6e9b2b9c9b23083f 100644
+--- a/workbench/network/mdns/mdns_packet.c
++++ b/workbench/network/mdns/mdns_packet.c
+@@ -38,9 +38,9 @@ handle_packet(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+     if (pktlen < (LONG)sizeof(struct MDNSHeader)) {
+         return;
+     }
+-    /* The group's traffic may be looped back to the sender. */
+-    if ((family == AF_INET && mdnsNetIsOwn(md, srcaddr)) ||
+-        (family == AF_INET6 && mdnsNetIsOwn6(md, srcaddr6))) {
++    /* The group's traffic comes back to the sender, and to its other
++     * interfaces on the same segment. */
++    if (mdnsNetIsOwnPacket(md, family, srcaddr, srcaddr6, pkt, pktlen)) {
+         return;
+     }
+ 
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 411652d4eec97b4b62d394d9e6070affb7e3497e..213b4d5ae4e618773deca0b09c1580b1e05afdea 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -314,6 +314,8 @@ BOOL mdnsNetRescan(struct MDNSDaemon *md);
+ void mdnsNetClose(struct MDNSDaemon *md);
+ BOOL mdnsNetIsOwn(struct MDNSDaemon *md, ULONG addr);
+ BOOL mdnsNetIsOwn6(struct MDNSDaemon *md, const struct in6_addr *addr);
++BOOL mdnsNetIsOwnPacket(struct MDNSDaemon *md, UWORD family, ULONG addr,
++    const struct in6_addr *addr6, const UBYTE *pkt, LONG length);
+ const struct dnssd_address_entry *mdnsNetAddressAt(
+     const struct MDNSDaemon *md, LONG index, UWORD family, size_t ordinal);
+ ULONG mdnsNetAddress4(const struct MDNSDaemon *md, LONG index);

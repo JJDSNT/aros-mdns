@@ -1,0 +1,245 @@
+From 9aaea4a3ff460513d0ceff5a0077a16e62d153a2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 17 Nov 2026 00:21:39 -0300
+Subject: mdnsd: the echo journal lets go sooner and keeps less
+
+The journal of what went to the group kept each signature until the
+receiving socket was seen with nothing to read a second after its packet
+went. In a burst - the echoes themselves keep the sockets busy - that
+came seldom: with 50 services on two links it held 512 signatures it
+could have let go, in a ring doubled to 1024.
+
+The socket gives what came in order, so reading the echo of a packet sent
+at t means everything that came before it has been read: the echo of
+whatever went a second or more before t too. A matched echo moves the
+family's mark to t, as an empty socket moves it to now. The matched
+signature stays: a copy of the frame is still the host's. The ring grows
+by half rather than doubling, and shrinks when a quarter of it is used;
+a signature is 18 bytes on the 68000 (the family in the length's top
+bit), and each packet sent has one of its own, with the time it went,
+which the mark relies on.
+
+hosted, aros-matter tests/mdns/samesegment.sh, 50 services on two links:
+819 signatures at most (was 1024), none after; 0, 20, 50 services, echoes
+300 and 900 ms late, a conflict on one link, another host probing: as
+before. 68000: +4 bytes of text; 14.7 KB at most where 20 KB were.
+---
+ workbench/network/mdns/mdns_net.c | 127 +++++++++++++++++-------------
+ workbench/network/mdns/mdnsd.h    |   5 +-
+ 2 files changed, 77 insertions(+), 55 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index af231b603372c66964b1ec78d0d1f650767e85a2..8d2f4787466ee58bf8911041f08be38094086c55 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -458,10 +458,13 @@ mdnsNetIsOwn6(struct MDNSDaemon *md, const struct in6_addr *addr)
+  *
+  * How long a signature is kept is not a count or a time of the clock alone:
+  * an echo is on the receiving socket within a second of its sending, so a
+- * signature goes once that socket has been seen with nothing to read a
+- * second or more after it was sent (mdnsNetIdle()) - however slowly mdnsd
+- * gets to reading. The ring grows when it is full of signatures still
+- * waiting; past MDNS_ECHO_KEEP_TICKS one goes whatever happens. With one
++ * signature goes once that socket has been read past what was there a
++ * second or more after it was sent - seen with nothing to read
++ * (mdnsNetIdle()), or the echo of a packet sent a second or more later
++ * read from it (the socket gives what came in order) - however slowly
++ * mdnsd gets to reading. The ring grows by half when it is full of
++ * signatures still waiting, and shrinks when a quarter of it is used;
++ * past MDNS_ECHO_KEEP_TICKS a signature goes whatever happens. With one
+  * link nothing is kept: nothing can come back by another.
+  */
+ #define MDNS_SENT_MIN           32
+@@ -492,13 +495,45 @@ sent_at(const struct MDNSDaemon *md, UWORD k)
+     return &md->md_Sent[(md->md_SentFirst + k) % md->md_SentMax];
+ }
+ 
++static UWORD
++sent_length(UWORD af, LONG pktlen)
++{
++    return (UWORD)(pktlen | (af == AF_INET6 ? MDNS_SENT_IPV6 : 0));
++}
++
++/* The ring with room for max signatures, the waiting ones kept in order;
++ * FALSE with no memory for it. */
++static BOOL
++sent_resize(struct MDNSDaemon *md, UWORD max)
++{
++    struct MDNSSent *ring = AllocVec((ULONG)max * sizeof(*ring), MEMF_ANY);
++    UWORD k;
++
++    if (ring == NULL) {
++        return FALSE;
++    }
++    for (k = 0; k < md->md_SentCount; k++) {
++        ring[k] = *sent_at(md, k);
++    }
++    if (md->md_Sent != NULL) {
++        FreeVec(md->md_Sent);
++    }
++    md->md_Sent = ring;
++    md->md_SentMax = max;
++    md->md_SentFirst = 0;
++    D(bug("[mdnsd] echo journal: %u signatures (%u waiting)\n", max,
++        md->md_SentCount));
++    return TRUE;
++}
++
+ /* Drops the signatures whose echo cannot come any more. */
+ static void
+ sent_purge(struct MDNSDaemon *md, ULONG now)
+ {
+     while (md->md_SentCount > 0) {
+         const struct MDNSSent *s = sent_at(md, 0);
+-        ULONG idle = s->s_Family == AF_INET6 ? md->md_Idle6 : md->md_Idle4;
++        ULONG idle = (s->s_Length & MDNS_SENT_IPV6) ? md->md_Idle6 :
++            md->md_Idle4;
+ 
+         if ((LONG)(idle - (s->s_Tick + MDNS_ECHO_TICKS)) < 0 &&
+             (LONG)(now - (s->s_Tick + MDNS_ECHO_KEEP_TICKS)) < 0) {
+@@ -513,83 +548,63 @@ sent_purge(struct MDNSDaemon *md, ULONG now)
+         FreeVec(md->md_Sent);           /* back to the least, when needed */
+         md->md_Sent = NULL;
+         md->md_SentMax = 0;
++    } else if (md->md_SentMax > MDNS_SENT_MIN &&
++               md->md_SentCount <= md->md_SentMax / 4) {
++        UWORD half = (UWORD)(md->md_SentMax / 2);
++
++        sent_resize(md, half > MDNS_SENT_MIN ? half : MDNS_SENT_MIN);
+     }
+ }
+ 
+-/* Room for one more signature: a bigger ring when this one is full of
+- * signatures still waiting for their echo; with no memory, the oldest. */
++/* Room for one more signature: a ring half as big again when this one is
++ * full of signatures still waiting for their echo; with no memory, the
++ * oldest goes. */
+ static BOOL
+ sent_room(struct MDNSDaemon *md)
+ {
+-    UWORD max = md->md_SentMax != 0 ? (UWORD)(md->md_SentMax * 2) :
+-        MDNS_SENT_MIN < MDNS_SENT_CAP ? MDNS_SENT_MIN : MDNS_SENT_CAP;
+-    struct MDNSSent *ring;
+-    UWORD k;
++    ULONG max = md->md_SentMax != 0 ?
++        (ULONG)md->md_SentMax + md->md_SentMax / 2 :
++        (MDNS_SENT_MIN < MDNS_SENT_CAP ? MDNS_SENT_MIN : MDNS_SENT_CAP);
+ 
+     if (md->md_Sent != NULL && md->md_SentCount < md->md_SentMax) {
+         return TRUE;
+     }
+-    ring = max > md->md_SentMax && max <= MDNS_SENT_CAP ?
+-        AllocVec((ULONG)max * sizeof(*ring), MEMF_ANY) : NULL;
+-    if (ring == NULL) {
+-        if (md->md_Sent == NULL) {
+-            return FALSE;
+-        }
+-        D(bug("[mdnsd] echo journal: full at %u, the oldest dropped\n",
+-            md->md_SentMax));
+-        md->md_SentFirst = (UWORD)((md->md_SentFirst + 1) % md->md_SentMax);
+-        md->md_SentCount--;
+-        return TRUE;
++    if (max > MDNS_SENT_CAP) {
++        max = MDNS_SENT_CAP;
+     }
+-    for (k = 0; k < md->md_SentCount; k++) {
+-        ring[k] = *sent_at(md, k);
++    if (max > md->md_SentMax && sent_resize(md, (UWORD)max)) {
++        return TRUE;
+     }
+-    if (md->md_Sent != NULL) {
+-        FreeVec(md->md_Sent);
++    if (md->md_Sent == NULL) {
++        return FALSE;
+     }
+-    md->md_Sent = ring;
+-    md->md_SentMax = max;
+-    md->md_SentFirst = 0;
+-    D(bug("[mdnsd] echo journal: %u signatures (%u waiting)\n", max,
+-        md->md_SentCount));
++    D(bug("[mdnsd] echo journal: full at %u, the oldest dropped\n",
++        md->md_SentMax));
++    md->md_SentFirst = (UWORD)((md->md_SentFirst + 1) % md->md_SentMax);
++    md->md_SentCount--;
+     return TRUE;
+ }
+ 
+-/* A packet that went to the group by af: kept until its echo cannot come.
+- * The same packet out by a link again is kept once, from the last time it
+- * went. */
++/* A packet that went to the group by af: kept until its echo cannot come. */
+ static void
+ sent_keep(struct MDNSDaemon *md, LONG slot, UWORD af, const UBYTE *pkt,
+     LONG pktlen)
+ {
+-    ULONG now = mdnsTicks(), hash, sum, link;
++    ULONG now = mdnsTicks();
+     struct MDNSSent *s;
+-    UWORD k;
+ 
+     if (md->md_IfCount < 2 || mdnsReplyIsUnicast(md)) {
+         return;
+     }
+-    link = md->md_Ifs[slot].mi_Index;
+     sent_purge(md, now);
+-    sent_sign(pkt, pktlen, &hash, &sum);
+-    for (k = md->md_SentCount; k > 0 && k + 4 > md->md_SentCount; k--) {
+-        s = sent_at(md, (UWORD)(k - 1));
+-        if (s->s_Hash == hash && s->s_Sum == sum && s->s_Link == link &&
+-            s->s_Length == (UWORD)pktlen && s->s_Family == af) {
+-            s->s_Tick = now;
+-            return;
+-        }
+-    }
+     if (!sent_room(md)) {
+         return;
+     }
+     s = sent_at(md, md->md_SentCount++);
+-    s->s_Link = link;
++    s->s_Link = md->md_Ifs[slot].mi_Index;
+     s->s_Tick = now;
+-    s->s_Hash = hash;
+-    s->s_Sum = sum;
+-    s->s_Length = (UWORD)pktlen;
+-    s->s_Family = af;
++    sent_sign(pkt, pktlen, &s->s_Hash, &s->s_Sum);
++    s->s_Length = sent_length(af, pktlen);
+ }
+ 
+ /* The socket of af was seen with nothing to read: whatever this host sent
+@@ -656,10 +671,16 @@ mdnsNetIsOwnPacket(struct MDNSDaemon *md, LONG slot, UWORD af,
+         const struct MDNSSent *s = sent_at(md, k);
+ 
+         if (s->s_Hash == hash && s->s_Sum == sum &&
+-            s->s_Length == (UWORD)pktlen && s->s_Family == af &&
+-            s->s_Link != link &&
++            s->s_Length == sent_length(af, pktlen) && s->s_Link != link &&
+             own_address(md, s->s_Link, FALSE, af, source)) {
++            ULONG *mark = af == AF_INET6 ? &md->md_Idle6 : &md->md_Idle4;
++
++            /* read past what came a second before it went (above) */
++            if ((LONG)(s->s_Tick - *mark) > 0) {
++                *mark = s->s_Tick;
++            }
+             md->md_RxEchoes++;
++            sent_purge(md, mdnsTicks());
+             return TRUE;
+         }
+     }
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index b2456691a797739a55845c55a3d422c56fc44937..585c618b5899f3f3ca75e086f22651cff3a60a26 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -108,9 +108,10 @@ struct MDNSSent
+     ULONG   s_Tick;             /* mdnsTicks() it went */
+     ULONG   s_Hash;             /* FNV-1a of its bytes */
+     ULONG   s_Sum;              /* Fletcher-like sum of them */
+-    UWORD   s_Length;
+-    UWORD   s_Family;           /* AF_INET or AF_INET6: the socket it comes back to */
++    UWORD   s_Length;           /* its length; MDNS_SENT_IPV6 for the socket
++                                 * it comes back to, else IPv4 */
+ };
++#define MDNS_SENT_IPV6          0x8000
+ 
+ 
+ 

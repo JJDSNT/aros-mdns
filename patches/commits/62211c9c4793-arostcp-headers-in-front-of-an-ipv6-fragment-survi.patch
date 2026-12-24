@@ -1,0 +1,196 @@
+From 62211c9c4793e43de6a2953021926d8bea284a6a Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 20:58:43 -0300
+Subject: AROSTCP: headers in front of an IPv6 fragment survive reassembly
+
+When a datagram was whole, the protocol of its contents was written into the
+IPv6 header, also when extension headers came before the Fragment header: a
+Hop-by-Hop Options header was then read as UDP or TCP. It is the last of
+those headers that names what follows.
+
+The length of what is in front, and the protocol, were taken from the
+fragment that arrived first. They are those of the first fragment of the
+datagram (RFC 8200 section 4.5), and each one has its own length to take off.
+
+cunit-net-reass6 sends fragments behind such a header, of the same length
+and of different ones.
+---
+ .../debug/test/net/socket/cunit-net-reass6.c  | 48 ++++++++++++++++++-
+ .../AROSTCP/bsdsocket/netinet6/ip6_input.c    | 37 ++++++++++----
+ 2 files changed, 75 insertions(+), 10 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-reass6.c b/developer/debug/test/net/socket/cunit-net-reass6.c
+index efad99473b2b70889ae6d85d7e459e91e9cde90e..71c205aea5cfdd9d3a1394cf91c96c079f46f281 100644
+--- a/developer/debug/test/net/socket/cunit-net-reass6.c
++++ b/developer/debug/test/net/socket/cunit-net-reass6.c
+@@ -9,7 +9,8 @@
+ 
+     A fragment that comes twice changes nothing; fragments that overlap, or
+     disagree about the end, make the datagram invalid, as does an end past
+-    what a packet can have.
++    what a packet can have. Headers in front of the fragment (a Hop-by-Hop
++    Options header) stay, each fragment having its own.
+ 
+     The fragments are sent from raw sockets to ::1.
+     Usage:  cunit-net-reass6
+@@ -175,6 +176,26 @@ static void cut(int off, int len, int more)
+                     (int)sizeof(p.f) + len);
+ }
+ 
++/* The same behind a Hop-by-Hop Options header of n * 8 bytes of padding. */
++static void cut_hbh(int n, int off, int len, int more)
++{
++    struct { unsigned char hbh[16]; struct ip6_frag f; unsigned char data[24]; } p;
++    unsigned char *q = (unsigned char *)&p + 16 - n * 8;
++    int s = socket(AF_INET6, SOCK_RAW, IPPROTO_HOPOPTS), size = n * 8 + sizeof(p.f) + len;
++
++    bzero(&p, sizeof(p));
++    q[0] = IPPROTO_FRAGMENT;
++    q[1] = n - 1;
++    q[2] = 1;                           /* PadN */
++    q[3] = n * 8 - 4;
++    p.f.ip6f_nxt = IPPROTO_UDP;
++    p.f.ip6f_offlg = htons(off) | (more ? IP6F_MORE_FRAG : 0);
++    p.f.ip6f_ident = htonl(id);
++    memcpy(p.data, dgram + off, len);
++    CU_ASSERT_EQUAL(sendto(s, (char *)q, size, 0, (struct sockaddr *)&lo, sizeof(lo)), size);
++    CloseSocket(s);
++}
++
+ /* 1 if it arrived as it is, 0 if nothing did within a second, else -1. */
+ static int arrived(void)
+ {
+@@ -262,6 +283,27 @@ void testREASS6_TOO_LONG(void)
+     CU_ASSERT(whole());
+ }
+ 
++void testREASS6_HEADERS(void)
++{
++    CU_ASSERT_FATAL(cut_open());
++    cut_hbh(1, 0, 8, 1), cut_hbh(1, 8, 16, 0);
++    CU_ASSERT_EQUAL(arrived(), 1);
++    cut_close();
++    CU_ASSERT_FATAL(cut_open());
++    cut_hbh(2, 8, 16, 0), cut_hbh(2, 0, 8, 1);
++    CU_ASSERT_EQUAL(arrived(), 1);
++    cut_close();
++}
++
++/* The length of each is its own; the first one's are the datagram's. */
++void testREASS6_HEADERS_DIFFER(void)
++{
++    CU_ASSERT_FATAL(cut_open());
++    cut(16, 8, 0), cut_hbh(1, 0, 8, 1), cut_hbh(2, 8, 8, 1);
++    CU_ASSERT_EQUAL(arrived(), 1);
++    cut_close();
++}
++
+ int main(void)
+ {
+     CU_pSuite p;
+@@ -289,7 +331,9 @@ int main(void)
+         !CU_add_test(p, "a fragment that comes twice", testREASS6_TWICE) ||
+         !CU_add_test(p, "fragments that overlap", testREASS6_OVERLAP) ||
+         !CU_add_test(p, "fragments that disagree about the end", testREASS6_ENDS) ||
+-        !CU_add_test(p, "an end past what a packet can have", testREASS6_TOO_LONG))
++        !CU_add_test(p, "an end past what a packet can have", testREASS6_TOO_LONG) ||
++        !CU_add_test(p, "a header in front of the fragments", testREASS6_HEADERS) ||
++        !CU_add_test(p, "headers that differ in length", testREASS6_HEADERS_DIFFER))
+     {
+         CU_cleanup_registry();
+         CloseLibrary(SocketBase);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
+index cda577198779f9e4778a09b97047d80f64f41b75..0ec6601ef8931e736ecf6ee0597a5fd58862087b 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_input.c
+@@ -88,12 +88,12 @@ struct ip6q {
+     struct ip6q  *prev;
+     struct ip6asfrag *ip6q_down;  /* fragment chain */
+     u_int32_t     ip6q_ident;     /* fragment identification */
+-    u_int8_t      ip6q_nxt;       /* next header of original */
++    u_int8_t      ip6q_nxt;       /* next header of original: the first fragment's */
+     struct in6_addr ip6q_src;
+     struct in6_addr ip6q_dst;
+     int           ip6q_ttl;       /* time to live (ticks) */
+     int           ip6q_nfrag;     /* # fragments received */
+-    int           ip6q_unfrglen;  /* unfragmentable part length */
++    int           ip6q_unfrglen;  /* the first fragment's unfragmentable part length */
+     int           ip6q_dead;      /* its fragments were at odds: takes no more */
+ };
+ 
+@@ -103,6 +103,7 @@ struct ip6asfrag {
+     struct mbuf      *m;
+     int               off;       /* offset in original datagram */
+     int               frglen;    /* fragment payload length */
++    int               hdrlen;    /* what is in front of the payload in m */
+     int               mff;       /* more fragments flag */
+ };
+ 
+@@ -283,9 +284,7 @@ frag6_input(struct mbuf *m, int off)
+         q6->ip6q_ident = fh->ip6f_ident;
+         q6->ip6q_src   = ip6->ip6_src;
+         q6->ip6q_dst   = ip6->ip6_dst;
+-        q6->ip6q_nxt   = fh->ip6f_nxt;
+         q6->ip6q_ttl   = IP6_FRAGTTL;
+-        q6->ip6q_unfrglen = off - sizeof(struct ip6_hdr);
+ 
+         /* insert at head of queue list */
+         q6->next = ip6q.next;
+@@ -305,6 +304,12 @@ frag6_input(struct mbuf *m, int off)
+     af6->m      = m;
+     af6->off    = fragoff;
+     af6->frglen = frglen;
++    af6->hdrlen = off + sizeof(struct ip6_frag);
++    if(fragoff == 0) {
++        /* the headers are those of the first fragment, whichever came first */
++        q6->ip6q_nxt = fh->ip6f_nxt;
++        q6->ip6q_unfrglen = off - sizeof(struct ip6_hdr);
++    }
+     af6->mff    = mff ? 1 : 0;
+ 
+     /* insert in offset-sorted order */
+@@ -337,6 +342,12 @@ frag6_input(struct mbuf *m, int off)
+             splx(s);
+             return NULL;  /* haven't seen last fragment */
+         }
++        if(q6->ip6q_unfrglen + next_expected > IPV6_MAXPACKET) {
++            /* with the first one's headers it is too long after all */
++            frag6_kill(q6);
++            splx(s);
++            return NULL;
++        }
+     }
+ 
+     /* reassembly complete - concatenate fragments */
+@@ -373,9 +384,7 @@ frag6_input(struct mbuf *m, int off)
+             while(naf6) {
+                 struct ip6asfrag *next = naf6->next;
+                 struct mbuf *fm = naf6->m;
+-                int strip = sizeof(struct ip6_hdr) + q6->ip6q_unfrglen
+-                            + sizeof(struct ip6_frag);
+-                m_adj(fm, strip);
++                m_adj(fm, naf6->hdrlen);
+                 result->m_pkthdr.len += fm->m_pkthdr.len;
+                 tail->m_next = fm;
+                 while(tail->m_next)
+@@ -389,7 +398,19 @@ frag6_input(struct mbuf *m, int off)
+         /* fix up the IPv6 header */
+         rip6 = mtod(result, struct ip6_hdr *);
+         rip6->ip6_plen = htons(result->m_pkthdr.len - sizeof(struct ip6_hdr));
+-        rip6->ip6_nxt  = q6->ip6q_nxt;
++        if(q6->ip6q_unfrglen == 0)
++            rip6->ip6_nxt = q6->ip6q_nxt;
++        else {
++            /* the header in front of the Fragment header names what follows;
++             * ip6_input() has been through all of them, so they are whole
++             * and in one piece */
++            u_int8_t *p = (u_int8_t *)(rip6 + 1);
++            u_int8_t *end = p + q6->ip6q_unfrglen;
++
++            while(p + (((struct ip6_ext *)p)->ip6e_len + 1) * 8 < end)
++                p += (((struct ip6_ext *)p)->ip6e_len + 1) * 8;
++            ((struct ip6_ext *)p)->ip6e_nxt = q6->ip6q_nxt;
++        }
+ 
+         /* free the first fragment descriptor (mbuf is now result) */
+         bsd_free(af6, M_FTABLE);

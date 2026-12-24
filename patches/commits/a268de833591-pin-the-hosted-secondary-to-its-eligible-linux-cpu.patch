@@ -1,0 +1,124 @@
+From a268de833591c02771b1b2414dae9a31b9bd03a9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 09:00:17 -0300
+Subject: Pin the hosted secondary to its eligible Linux CPU
+
+---
+ arch/all-unix/bootstrap/h1_worker.c         | 17 +++++++-
+ arch/all-unix/bootstrap/host_cpu_affinity.h | 44 +++++++++++++++++++++
+ 2 files changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/arch/all-unix/bootstrap/h1_worker.c b/arch/all-unix/bootstrap/h1_worker.c
+index 89310c41aa9d3a52c3b597c0f9b0ee73ec2ca711..f94a292b71b16d0565262c668e760e8ac88ff294 100644
+--- a/arch/all-unix/bootstrap/h1_worker.c
++++ b/arch/all-unix/bootstrap/h1_worker.c
+@@ -54,6 +54,7 @@ struct H1Worker
+     int readiness[2];
+     int stop[2];
+     int *boot_errno;
++    unsigned int host_cpu;
+     int inject_failure;
+     int started;
+     pid_t tid;
+@@ -336,7 +337,12 @@ static int h1_worker(void *arg)
+     int mapped = map_signal_stack(&stack);
+     int stack_active = mapped && sigaltstack(&stack.stack, NULL) == 0;
+ 
+-    if (stack_active && (!ipi_drain || (gs_active && local_cpu() == &cpu)) &&
++    int placed = !ipi_drain || (host_cpu_pin(state->host_cpu) &&
++        host_cpu_running_on(state->host_cpu));
++    if (!placed)
++        report.state = 'A';
++
++    if (placed && stack_active && (!ipi_drain || (gs_active && local_cpu() == &cpu)) &&
+         cpu.host_errno != state->boot_errno &&
+         state->mask(SIG_SETMASK, NULL, &mask) == 0 &&
+         sigismember(&mask, SIGALRM) == 1 && sigismember(&mask, SIGVTALRM) == 1 &&
+@@ -377,6 +383,8 @@ static int h1_worker(void *arg)
+                     if (state->mask(SIG_SETMASK, NULL, &saved) != 0)
+                         _Exit(EXIT_FAILURE);
+                     secondary_entry(secondary_arg);
++                    if (!host_cpu_running_on(state->host_cpu))
++                        _Exit(EXIT_FAILURE);
+                     if (state->mask(SIG_SETMASK, &saved, NULL) != 0)
+                         _Exit(EXIT_FAILURE);
+                     atomic_store_explicit(&secondary_request, SECONDARY_IDLE, memory_order_release);
+@@ -573,10 +581,14 @@ static int start_worker(void)
+         worker.tid = report.tid;
+         fprintf(stderr, "[H1] local cpu=%u supervisor=%u\n", report.cpu, report.supervisor_depth);
+         fputs("[H1] cpu=1 parked; host errno and signal mask checked\n", stderr);
++        if (ipi_drain)
++            fprintf(stderr, "[SMP] secondary guest CPU 1 pinned to Linux CPU %u\n", worker.host_cpu);
+         return 1;
+     }
+ 
+     int stopped = stop_worker();
++    if (stopped && count == sizeof(report) && report.state == 'A')
++        fputs("[SMP] secondary CPU placement failed; worker joined\n", stderr);
+     if (stopped && count == sizeof(report) && report.state == 'F')
+         fputs("[H1] injected startup failure; cpu=1 joined without publishing readiness\n", stderr);
+     return 0;
+@@ -620,7 +632,10 @@ static int h2_start(void (*drain)(void))
+     }
+     eligible_cpus = affinity.count;
+     fprintf(stderr, "[SMP] available host logical CPUs=%u\n", eligible_cpus);
++    int mapped = host_cpu_at(&affinity, eligible_cpus > 1 ? 1 : 0, &worker.host_cpu);
+     host_cpu_affinity_release(&affinity);
++    if (!mapped)
++        return -1;
+     if (directed && !install_ipi_signal())
+         return -1;
+ 
+diff --git a/arch/all-unix/bootstrap/host_cpu_affinity.h b/arch/all-unix/bootstrap/host_cpu_affinity.h
+index 8107cf9cfae2c221c2dc1c07c51dd93aeb991602..29824251a39c6ac226ea7548509d312b6c3696ed 100644
+--- a/arch/all-unix/bootstrap/host_cpu_affinity.h
++++ b/arch/all-unix/bootstrap/host_cpu_affinity.h
+@@ -58,4 +58,48 @@ static inline int host_cpu_affinity(struct HostCpuAffinity *affinity)
+     return 0;
+ }
+ 
++/* Map a dense guest index to an eligible Linux CPU in ascending order. */
++static inline int host_cpu_at(const struct HostCpuAffinity *affinity,
++                              unsigned int guest, unsigned int *cpu)
++{
++    const size_t bits = sizeof(unsigned long) * CHAR_BIT;
++    for (size_t i = 0; i < affinity->word_count; i++)
++    {
++        unsigned long word = affinity->words[i];
++        unsigned int count = __builtin_popcountl(word);
++        if (guest < count)
++        {
++            while (guest--)
++                word &= word - 1;
++            *cpu = i * bits + __builtin_ctzl(word);
++            return 1;
++        }
++        guest -= count;
++    }
++    return 0;
++}
++
++/* Linux accepts a word-aligned short mask for sched_setaffinity. */
++static inline int host_cpu_pin(unsigned int cpu)
++{
++    const size_t bits = sizeof(unsigned long) * CHAR_BIT;
++    const size_t word = cpu / bits;
++    const size_t size = (word + 1) * sizeof(unsigned long);
++    unsigned long *mask = mmap(NULL, size, PROT_READ | PROT_WRITE,
++                               MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (mask == MAP_FAILED)
++        return 0;
++
++    mask[word] = 1UL << (cpu % bits);
++    int pinned = syscall(SYS_sched_setaffinity, 0, size, mask) == 0;
++    munmap(mask, size);
++    return pinned;
++}
++
++static inline int host_cpu_running_on(unsigned int cpu)
++{
++    unsigned int running;
++    return syscall(SYS_getcpu, &running, NULL, NULL) == 0 && running == cpu;
++}
++
+ #endif

@@ -1,0 +1,27 @@
+# backup/mdns-before-rebase-283, on upstream 64d00bf2daa56870b93f7daa1c0e28d35a701c12
+2cab546b25ef-arostcp-ipv4-address-conflict-detection-rfc-5227-i.patch
+45414d3107ee-dhclient-decline-an-address-another-host-uses-rfc.patch
+8bf3e05929db-arostcp-ipv4-neighbour-reachability-as-ipv6-s-nud.patch
+413e5b0c0668-arostcp-ip-recvif-on-ipv4-datagram-sockets.patch
+644d5d0b2151-arostcp-leave-a-socket-s-groups-on-an-interface-th.patch
+9967f4dbb834-arostcp-give-an-interface-s-receive-buffers-back-w.patch
+dd235746f8fe-arostcp-ipv6-neighbour-cache-per-interface-address.patch
+67f7666bfd7b-arostcp-ip-pktinfo-on-ipv4-datagram-sockets.patch
+ff14f07a659c-mdnsd-add-a-native-dns-sd-model-canary.patch
+225938c6d755-mdnsd-add-canonical-link-inventory-canary.patch
+9c5e3e87e6d7-mdnsd-collect-complete-arostcp-link-snapshots.patch
+7b5a06fbb4d6-mdnsd-make-canonical-links-authoritative.patch
+edaf5b904771-mdnsd-publish-canonical-link-addresses.patch
+b6fcfca067dc-fixup-mdnsd-collect-complete-arostcp-link-snapshot.patch
+6d8fb8ca6223-mdnsd-let-a-query-feed-its-answers-to-a-sink.patch
+927e394738ec-mdnsd-serve-sessions-on-the-dnssd-port.patch
+d824bd7203d8-dnssd-library-sessions-events-and-address-lookup.patch
+8914972cb40c-mdnsd-one-socket-per-family-for-every-link.patch
+38ec81c0f9d6-mdnsd-dnssd-library-a-record-cache-browse-resolve.patch
+46482c84a4d0-mdnsd-dnssd-library-register-services.patch
+ae13ec2844ba-mdnsd-dnssd-library-browse-the-service-types-regis.patch
+2cc21a5c60de-mdnsd-dnssd-library-register-for-another-host-in-b.patch
+f1accc9ebc36-mdnsd-dnssd-library-every-event-is-the-canonical-m.patch
+cff8996a8d27-mdnsd-answer-on-the-link-asked-from-its-address-ip.patch
+ec347cac90da-mdnsd-dnssd-library-requests-in-a-sized-envelope-c.patch
+68b0ef59b37d-mdnsd-let-a-session-go-when-its-task-goes-tna-remo.patch

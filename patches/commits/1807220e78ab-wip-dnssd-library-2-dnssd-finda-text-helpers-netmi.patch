@@ -1,0 +1,4153 @@
+From 1807220e78abf1e2b837fa07f5a6cdb8cdfe3c8c Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 30 Nov 2026 11:40:15 -0300
+Subject: WIP dnssd.library 2: DNSSD_FindA, text helpers; netmidid and the mDNS
+ tools on it (with B81 mixed in, to be split)
+
+---
+ developer/debug/test/dnssd/dnssd_text_test.c | 194 +++++
+ developer/debug/test/dnssd/mmakefile.src     |  13 +-
+ workbench/network/mdns/commodity/discovery.c |   6 +-
+ workbench/network/mdns/dnssd/dnssd.conf      |   7 +-
+ workbench/network/mdns/dnssd/dnssd_api.c     | 536 +++++++++++---
+ workbench/network/mdns/dnssd/dnssd_find.c    | 719 +++++++++++++++++++
+ workbench/network/mdns/dnssd/dnssd_intern.h  |  84 ++-
+ workbench/network/mdns/dnssd/dnssd_text.c    | 428 +++++++++++
+ workbench/network/mdns/dnssd/mmakefile.src   |   2 +-
+ workbench/network/mdns/dnssd_server.c        |  34 +-
+ workbench/network/mdns/include/dnssd/dnssd.h |   8 +-
+ workbench/network/mdns/mdns_cache.c          | 138 +++-
+ workbench/network/mdns/mdnsd.h               |   9 +
+ workbench/network/mdns/tools/dnssd.c         |  16 +-
+ workbench/network/mdns/tools/handshake.c     |   2 +-
+ workbench/network/mdns/tools/nearby.c        |   2 +-
+ workbench/network/mdns/tools/sd_common.c     | 554 +++-----------
+ workbench/network/mdns/tools/sd_common.h     |  52 +-
+ workbench/network/netmidid/discovery.c       | 419 +++--------
+ workbench/network/netmidid/discovery.h       |  82 +--
+ workbench/network/netmidid/transport_midi2.c |  14 +-
+ 21 files changed, 2300 insertions(+), 1019 deletions(-)
+ create mode 100644 developer/debug/test/dnssd/dnssd_text_test.c
+ create mode 100644 workbench/network/mdns/dnssd/dnssd_find.c
+ create mode 100644 workbench/network/mdns/dnssd/dnssd_text.c
+
+diff --git a/developer/debug/test/dnssd/dnssd_text_test.c b/developer/debug/test/dnssd/dnssd_text_test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b75914f6be732ad48395c6fedab08cffd34fefa6
+--- /dev/null
++++ b/developer/debug/test/dnssd/dnssd_text_test.c
+@@ -0,0 +1,194 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_text_test - dnssd.library's helpers for what its events carry: an
++ * address as text and back (RFC 5952), TXT data made and read item by item
++ * (RFC 6763 section 6). They need no session, nor mdnsd.
++ */
++
++#include <exec/types.h>
++#include <proto/exec.h>
++#include <proto/dnssd.h>
++
++#include <stdio.h>
++#include <string.h>
++
++struct Library *DNSSDBase;
++
++static int failures;
++
++#define CHECK(condition, text) do { \
++    if (!(condition)) { \
++        ++failures; \
++        fprintf(stderr, "FAIL %s\n", text); \
++    } \
++} while (0)
++
++static struct DNSSDAddress
++v6(const char *bytes16, ULONG link)
++{
++    struct DNSSDAddress a;
++
++    memset(&a, 0, sizeof(a));
++    a.da_Family = DNSSD_FAMILY_IPV6;
++    a.da_Length = 16;
++    a.da_Interface = link;
++    memcpy(a.da_Bytes, bytes16, 16);
++    return a;
++}
++
++/* text as an address and back is text again */
++static void
++round_trip(const char *text)
++{
++    struct DNSSDAddress a;
++    char back[64];
++    char what[128];
++
++    snprintf(what, sizeof(what), "\"%s\" read and written back", text);
++    CHECK(DNSSD_TextToAddress((CONST_STRPTR)text, &a) == DNSSD_OK &&
++          DNSSD_AddressToText(&a, (STRPTR)back, sizeof(back)) == (LONG)strlen(text) &&
++          strcmp(back, text) == 0, what);
++}
++
++static void
++refused(const char *text)
++{
++    struct DNSSDAddress a;
++    char what[128];
++
++    snprintf(what, sizeof(what), "\"%s\" is not an address", text);
++    CHECK(DNSSD_TextToAddress((CONST_STRPTR)text, &a) == DNSSD_ERR_BADPARAM, what);
++}
++
++static void
++addresses(void)
++{
++    struct DNSSDAddress a;
++    char text[64];
++
++    memset(&a, 0, sizeof(a));
++    a.da_Family = DNSSD_FAMILY_IPV4;
++    a.da_Length = 4;
++    a.da_Bytes[0] = 192; a.da_Bytes[1] = 168; a.da_Bytes[2] = 1; a.da_Bytes[3] = 2;
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) == 11 &&
++          strcmp(text, "192.168.1.2") == 0, "IPv4");
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, 11) == -1 && text[0] == '\0',
++          "IPv4 one byte too small: -1, empty");
++    a = v6("\x20\x01\x0d\xb8\0\0\0\0\0\0\0\0\0\0\0\x01", 0);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) >= 0 &&
++          strcmp(text, "2001:db8::1") == 0, "IPv6, the zeros as ::");
++    a = v6("\x20\x01\x0d\xb8\0\0\0\0\0\x01\0\0\0\0\0\x01", 0);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) >= 0 &&
++          strcmp(text, "2001:db8::1:0:0:1") == 0, "the first of two equal runs as ::");
++    a = v6("\x20\x01\x0d\xb8\0\0\0\x01\0\x01\0\x01\0\x01\0\x01", 0);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) >= 0 &&
++          strcmp(text, "2001:db8:0:1:1:1:1:1") == 0, "one zero group is not ::");
++    a = v6("\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 0);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) == 2 &&
++          strcmp(text, "::") == 0, "all zeros");
++    a = v6("\xfe\x80\0\0\0\0\0\0\0\0\0\0\0\0\0\x01", 2);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) >= 0 &&
++          strcmp(text, "fe80::1%2") == 0, "link-local with its interface");
++    a = v6("\x20\x01\x0d\xb8\0\0\0\0\0\0\0\0\0\0\0\x01", 2);
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) >= 0 &&
++          strcmp(text, "2001:db8::1") == 0, "global: no interface");
++    a.da_Family = 5;
++    CHECK(DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text)) == -1 && text[0] == '\0',
++          "no family: -1, empty");
++
++    round_trip("10.0.0.1");
++    round_trip("255.255.255.255");
++    round_trip("2001:db8::1");
++    round_trip("::1");
++    round_trip("fe80::1%2");
++    round_trip("2001:db8:0:1:1:1:1:1");
++    CHECK(DNSSD_TextToAddress((CONST_STRPTR)"FE80::A%3", &a) == DNSSD_OK &&
++          a.da_Interface == 3 && a.da_Bytes[15] == 0x0a, "upper case hex");
++    refused("1.2.3");
++    refused("256.1.1.1");
++    refused("1.2.3.4.5");
++    refused("1:2:3");
++    refused("1::2::3");
++    refused("fe80::1%");
++    refused("fe80::1%x");
++    refused("12345::1");
++    refused("");
++}
++
++static void
++txt(void)
++{
++    UBYTE data[64], big[300], value[16];
++    ULONG length = 0;
++
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"path",
++              "/x", 2) == DNSSD_OK && length == 8 &&
++          memcmp(data, "\x07path=/x", 8) == 0, "key=value");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"ro",
++              NULL, 0) == DNSSD_OK && length == 11 &&
++          memcmp(data + 8, "\x02ro", 3) == 0, "a key alone");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"e",
++              "", 0) == DNSSD_OK && length == 14 &&
++          memcmp(data + 11, "\x02" "e=", 3) == 0, "an empty value");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"bin",
++              "\0\xff", 2) == DNSSD_OK && length == 21 &&
++          memcmp(data + 14, "\x06" "bin=\0\xff", 7) == 0, "a binary value");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"a=b",
++              "c", 1) == DNSSD_ERR_BADPARAM && length == 21, "a key with =");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"a\tb",
++              "c", 1) == DNSSD_ERR_BADPARAM && length == 21, "a key not printable");
++    CHECK(DNSSD_TXTAddItem(data, &length, sizeof(data), (CONST_STRPTR)"",
++              "c", 1) == DNSSD_ERR_BADPARAM && length == 21, "no key");
++    CHECK(DNSSD_TXTAddItem(data, &length, 30, (CONST_STRPTR)"long",
++              "0123456789", 10) == DNSSD_ERR_TOOSMALL && length == 21,
++          "no room: unchanged");
++    {
++        ULONG n = 0;
++        static UBYTE many[300];
++
++        memset(many, 'v', sizeof(many));
++        CHECK(DNSSD_TXTAddItem(big, &n, sizeof(big), (CONST_STRPTR)"k",
++                  many, 253) == DNSSD_OK && n == 256 && big[0] == 255,
++              "an item of 255 bytes");
++        n = 0;
++        CHECK(DNSSD_TXTAddItem(big, &n, sizeof(big), (CONST_STRPTR)"k",
++                  many, 254) == DNSSD_ERR_TOOSMALL && n == 0,
++              "an item of 256 bytes");
++    }
++
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"PATH", value,
++              sizeof(value)) == 2 && memcmp(value, "/x", 2) == 0,
++          "a value, the key in another case");
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"ro", value,
++              sizeof(value)) == DNSSD_ERR_EMPTY, "a key alone: EMPTY");
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"e", value,
++              sizeof(value)) == 0, "an empty value: 0");
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"bin", value,
++              sizeof(value)) == 2 && value[0] == 0 && value[1] == 0xff,
++          "a binary value");
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"pat", value,
++              sizeof(value)) == DNSSD_ERR_NOTFOUND, "a key that is only the start of one");
++    CHECK(DNSSD_TXTValue(data, length, (CONST_STRPTR)"path", value, 1) == 2 &&
++          value[0] == '/', "cut to max, its whole length said");
++    CHECK(DNSSD_TXTValue((const UBYTE *)"\x09k=1", 5, (CONST_STRPTR)"k", value,
++              sizeof(value)) == DNSSD_ERR_NOTFOUND, "a string longer than the data");
++    CHECK(DNSSD_TXTValue((const UBYTE *)"\x03k=1\x03k=2", 8, (CONST_STRPTR)"k",
++              value, sizeof(value)) == 1 && value[0] == '1', "the first of a key");
++}
++
++int
++main(void)
++{
++    DNSSDBase = OpenLibrary((CONST_STRPTR)DNSSDNAME, 2);
++    if (DNSSDBase == NULL) {
++        fprintf(stderr, "FAIL cannot open %s 2\n", DNSSDNAME);
++        return 20;
++    }
++    addresses();
++    txt();
++    CloseLibrary(DNSSDBase);
++    printf("dnssd_text_test: %d failed\n", failures);
++    return failures ? 20 : 0;
++}
+diff --git a/developer/debug/test/dnssd/mmakefile.src b/developer/debug/test/dnssd/mmakefile.src
+index 1102f5e737ba13de4e34a3aebf219ba92637cce2..4b6cefcc2ecb7c30728a603eb8d85c549a469fd0 100644
+--- a/developer/debug/test/dnssd/mmakefile.src
++++ b/developer/debug/test/dnssd/mmakefile.src
+@@ -5,8 +5,10 @@ include $(SRCDIR)/config/aros.cfg
+ USER_CFLAGS := $(CFLAGS_GNU99) -Wall -Wextra -Werror
+ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+ 
+-#MM- test : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg
+-#MM- test-quick : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg
++#MM- test : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg \
++#MM      test-dnssd-text
++#MM- test-quick : test-dnssd-model test-dnssd-ipc test-dnssd-link test-dnssd-link-aros test-dnssd-reg \
++#MM      test-dnssd-text
+ #MM test-dnssd-model : includes linklibs
+ #MM test-dnssd-model-quick : test-dnssd-model
+ #MM test-dnssd-ipc : includes linklibs
+@@ -17,6 +19,8 @@ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+ #MM test-dnssd-link-aros-quick : test-dnssd-link-aros
+ #MM test-dnssd-reg : includes linklibs
+ #MM test-dnssd-reg-quick : test-dnssd-reg
++#MM test-dnssd-text : includes linklibs workbench-network-mdns-dnssd-includes
++#MM test-dnssd-text-quick : test-dnssd-text
+ 
+ %build_prog mmake=test-dnssd-model \
+     progname=dnssdmodeltest \
+@@ -45,4 +49,9 @@ USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
+     files="dnssd_reg_test $(SRCDIR)/workbench/network/mdns/dnssd_reg" \
+     targetdir=$(AROS_TESTS)/dnssd
+ 
++%build_prog mmake=test-dnssd-text \
++    progname=dnssdtexttest \
++    files="dnssd_text_test" \
++    targetdir=$(AROS_TESTS)/dnssd
++
+ %common
+diff --git a/workbench/network/mdns/commodity/discovery.c b/workbench/network/mdns/commodity/discovery.c
+index 82d9dd985ab4b82f317ddb652bc58e81e21f57fc..423cf0d0376f0d15c5840facb089ac3fa947f2b8 100644
+--- a/workbench/network/mdns/commodity/discovery.c
++++ b/workbench/network/mdns/commodity/discovery.c
+@@ -374,7 +374,7 @@ ns_reached(const struct DNSSDEvent *e)
+     SDFormat(text, (LONG)sizeof(text), SDMsg(MSG_NS_HOST), part);
+     ns_line((CONST_STRPTR)text);
+     for (i = 0; i < count; i++) {
+-        SDAddressText(&addresses[i], part, (LONG)sizeof(part));
++        DNSSD_AddressToText(&addresses[i], (STRPTR)part, sizeof(part));
+         SDFormat(text, (LONG)sizeof(text), SDMsg(MSG_NS_ADDRESS), part);
+         ns_line((CONST_STRPTR)text);
+     }
+@@ -428,6 +428,10 @@ NSShare(CONST_STRPTR name, CONST_STRPTR type, LONG port, CONST_STRPTR info)
+     LONG n = 0, i, length, rc;
+ 
+     NSUnshare();
++    if (DNSSDBase == NULL) {
++        ns_status_error(SDMsg(MSG_NS_SHARE_FAILED), DNSSD_ERR_NOENGINE);
++        return NS_CHANGED_STATUS;
++    }
+     if (port < 1 || port > 65535) {
+         ns_status(SDMsg(MSG_NS_BAD_PORT));
+         return NS_CHANGED_STATUS;
+diff --git a/workbench/network/mdns/dnssd/dnssd.conf b/workbench/network/mdns/dnssd/dnssd.conf
+index d3c8589a693a1810b13f5b7dddad63c355b8c93a..be3b7995e5c7961f3e0f0eafb23d97a3a398fb8a 100644
+--- a/workbench/network/mdns/dnssd/dnssd.conf
++++ b/workbench/network/mdns/dnssd/dnssd.conf
+@@ -3,7 +3,7 @@ basename DNSSD
+ libbase DNSSDBase
+ libbasetype struct DNSSDIntern
+ libbasetypeextern struct Library
+-version 1.0
++version 2.0
+ ##end config
+ 
+ ##begin cdef
+@@ -31,4 +31,9 @@ LONG DNSSD_RegisterA(DNSSDSessionRef session, CONST_STRPTR instance, CONST_STRPT
+ LONG DNSSD_UpdateA(DNSSDOperationRef operation, struct TagItem *tags) (A0,A1)
+ LONG DNSSD_NameToText(CONST_APTR name, ULONG size, STRPTR text, ULONG max) (A0,D0,A1,D1)
+ ULONG DNSSD_OperationID(DNSSDOperationRef operation) (A0)
++LONG DNSSD_FindA(DNSSDSessionRef session, CONST_STRPTR type, DNSSDOperationRef *operation, struct TagItem *tags) (A0,A1,A2,A3)
++LONG DNSSD_AddressToText(const struct DNSSDAddress *address, STRPTR text, ULONG max) (A0,A1,D0)
++LONG DNSSD_TextToAddress(CONST_STRPTR text, struct DNSSDAddress *address) (A0,A1)
++LONG DNSSD_TXTAddItem(APTR txt, ULONG *length, ULONG max, CONST_STRPTR key, CONST_APTR value, ULONG valueLength) (A0,A1,D0,A2,A3,D1)
++LONG DNSSD_TXTValue(CONST_APTR txt, ULONG length, CONST_STRPTR key, APTR value, ULONG max) (A0,D0,A1,A2,D1)
+ ##end functionlist
+diff --git a/workbench/network/mdns/dnssd/dnssd_api.c b/workbench/network/mdns/dnssd/dnssd_api.c
+index c4f09ce62414cbb421dc4c65370d68a83369c390..4095fd2b735cfd7749e7db03c4ccf334aedbe0d8 100644
+--- a/workbench/network/mdns/dnssd/dnssd_api.c
++++ b/workbench/network/mdns/dnssd/dnssd_api.c
+@@ -112,6 +112,9 @@ free_session(struct DNSSDSession *ds)
+         DeleteMsgPort(ds->ds_ClosePort);
+     }
+     FreeVec(ds->ds_Close);
++    FreeVec(ds->ds_Raw);
++    FreeVec(ds->ds_Scratch);
++    FreeVec(ds->ds_Addresses);
+     FreeVec(ds);
+ }
+ 
+@@ -213,10 +216,10 @@ host_addresses(struct TagItem *tags, struct DNSSDAddress *addresses)
+ }
+ 
+ /* An operation of session from msg (NULL: rc says why it was not made),
+- * which names it and is freed here; the tags every one takes. */
++ * which names it and is freed here, on link (0: every one). */
+ static LONG
+ start(struct DNSSDSession *session, struct DNSSDIPCMsg *msg, LONG rc,
+-    struct TagItem *tags, DNSSDOperationRef *operation)
++    ULONG link, DNSSDOperationRef *operation)
+ {
+     struct DNSSDOperation *op;
+     ULONG id;
+@@ -229,7 +232,7 @@ start(struct DNSSDSession *session, struct DNSSDIPCMsg *msg, LONG rc,
+         FreeVec(msg);
+         return DNSSD_ERR_NOMEM;
+     }
+-    msg->dm_Request.interface_index = GetTagData(DNSSD_Interface, 0, tags);
++    msg->dm_Request.interface_index = link;
+     rc = dnssdSend(msg);
+     id = msg->dm_Request.operation;
+     FreeVec(msg);
+@@ -285,6 +288,292 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+     return DNSSD_OK;
+ }
+ 
++/* A browse of session: type and domain as text, subtype a label or NULL,
++ * on link (0: every one). */
++static LONG
++browse(struct DNSSDSession *session, CONST_STRPTR type, CONST_STRPTR domain,
++    CONST_STRPTR sub, ULONG link, DNSSDOperationRef *operation)
++{
++    struct dnssd_ipc_parts parts;
++    struct DNSSDIPCMsg *msg;
++    UBYTE typeWire[256], domainWire[256], subtype[64];
++    LONG rc;
++
++    memset(&parts, 0, sizeof(parts));
++    rc = service_parts(type, domain, typeWire, domainWire, &parts);
++    if (rc != DNSSD_OK) {
++        return rc;
++    }
++    if (sub != NULL) {
++        LONG length = label_to_wire(sub, subtype, 0);
++
++        if (length < 0) {
++            return DNSSD_ERR_BADNAME;
++        }
++        parts.subtypes = subtype;
++        parts.subtypes_size = (ULONG)length;
++    }
++    msg = dnssdNewMsg(DNSSD_IPC_BROWSE, &parts, session, &rc);
++    return start(session, msg, rc, link, operation);
++}
++
++/* A resolve of session; timeout seconds, 0 until it is cancelled. */
++static LONG
++resolve(struct DNSSDSession *session, CONST_STRPTR instance, CONST_STRPTR type,
++    CONST_STRPTR domain, ULONG link, ULONG timeout, DNSSDOperationRef *operation)
++{
++    struct dnssd_ipc_parts parts;
++    struct DNSSDIPCMsg *msg;
++    UBYTE typeWire[256], domainWire[256];
++    LONG rc;
++
++    memset(&parts, 0, sizeof(parts));
++    if ((rc = instance_part(instance, &parts)) != DNSSD_OK ||
++        (rc = service_parts(type, domain, typeWire, domainWire, &parts)) != DNSSD_OK) {
++        return rc;
++    }
++    msg = dnssdNewMsg(DNSSD_IPC_RESOLVE, &parts, session, &rc);
++    if (msg != NULL) {
++        msg->dm_Request.timeout = timeout;
++        if (timeout == 0) {
++            msg->dm_Request.flags = DNSSD_IPC_FLAG_UNTIL_CANCELLED;
++        }
++    }
++    return start(session, msg, rc, link, operation);
++}
++
++/* An operation of a find, marked as the find's. */
++static LONG
++inner(struct DNSSDFind *df, LONG rc, struct DNSSDOperation **op)
++{
++    if (rc == DNSSD_OK) {
++        (*op)->do_Kind = DNSSD_OP_INNER;
++        (*op)->do_Find = df;
++    }
++    return rc;
++}
++
++LONG
++dnssdBrowseInner(struct DNSSDFind *df, struct DNSSDOperation **op)
++{
++    return inner(df, browse(df->df_Session, (CONST_STRPTR)df->df_Type,
++        (CONST_STRPTR)df->df_Domain,
++        df->df_Subtype[0] != '\0' ? (CONST_STRPTR)df->df_Subtype : NULL,
++        df->df_Interface, op), op);
++}
++
++LONG
++dnssdResolveInner(struct DNSSDFind *df, const char *instance, ULONG link,
++    ULONG timeout, struct DNSSDOperation **op)
++{
++    return inner(df, resolve(df->df_Session, (CONST_STRPTR)instance,
++        (CONST_STRPTR)df->df_Type, (CONST_STRPTR)df->df_Domain, link, timeout,
++        op), op);
++}
++
++/* Ends an operation of a find; events of it still queued are dropped
++ * as they are read (live()). */
++void
++dnssdCancelInner(struct DNSSDOperation *op)
++{
++    struct DNSSDSession *ds = op->do_Session;
++    struct DNSSDIPCMsg *msg;
++    LONG rc;
++
++    msg = dnssdNewMsg(DNSSD_IPC_CANCEL, NULL, ds, &rc);
++    if (msg != NULL) {
++        msg->dm_Request.operation = op->do_ID;
++        dnssdSend(msg);
++        FreeVec(msg);
++    }
++    Remove((struct Node *)op);
++    FreeVec(op);
++}
++
++/* Is an event's operation one of the session's still? A cancelled one's
++ * events, queued before the cancel, are never read (LOST is the session's,
++ * of no operation). */
++static BOOL
++live(const struct DNSSDSession *ds, const struct DNSSDEvent *e)
++{
++    const struct DNSSDOperation *op;
++
++    if (e->de_Kind == DNSSD_EVENT_LOST) {
++        return TRUE;
++    }
++    for (op = (const struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (const struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        if (op->do_ID == e->de_Operation) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/* Has the session operations of the caller's own other than finds? */
++static BOOL
++has_plain(const struct DNSSDSession *ds)
++{
++    const struct DNSSDOperation *op;
++
++    for (op = (const struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (const struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        if (op->do_Kind == DNSSD_OP_PLAIN) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++static BOOL
++has_finds(const struct DNSSDSession *ds)
++{
++    const struct DNSSDOperation *op;
++
++    for (op = (const struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (const struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        if (op->do_Kind == DNSSD_OP_FIND) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/*
++ * One event from mdnsd into event (*size bytes), as DNSSD_ReadEvent()
++ * gives it without finds.
++ */
++static LONG
++read_raw(struct DNSSDSession *session, struct DNSSDEvent *event, ULONG *size)
++{
++    struct dnssd_ipc_parts parts;
++    struct DNSSDIPCMsg *msg;
++    ULONG room;
++    LONG rc;
++
++    /* mdnsd writes the event into the request's block, then it is copied
++     * out. The room is never more than the caller has: an event that does
++     * not fit stays mdnsd's, and the reply says its size (a caller with no
++     * buffer asks just that) */
++    room = event != NULL ? (*size & ~3UL) : 0;
++    if (room > DNSSD_IPC_MAX_SIZE - 512) {
++        room = DNSSD_IPC_MAX_SIZE - 512;
++    }
++    memset(&parts, 0, sizeof(parts));
++    parts.reply_room = room != 0 ? room : 4;
++    msg = dnssdNewMsg(DNSSD_IPC_READ, &parts, session, &rc);
++    if (msg == NULL) {
++        return rc;
++    }
++    /* lent again only if mdnsd finds nothing to read */
++    if (notify_back(session)) {
++        msg->dm_Notify = &session->ds_Notify;
++    }
++    /* mdnsd marks the notification lent when it keeps it */
++    rc = dnssdSend(msg);
++    if (rc == DNSSD_OK) {
++        CopyMem((UBYTE *)&msg->dm_Request + msg->dm_Request.reply.offset, event,
++            msg->dm_Request.reply.size);
++    }
++    if (rc == DNSSD_OK || rc == DNSSD_ERR_TOOSMALL) {
++        *size = msg->dm_Request.reply.size;
++    }
++    FreeVec(msg);
++    return rc;
++}
++
++/* The event read into ds_Raw, for the caller: kept there while it does not
++ * fit. */
++static LONG
++give_raw(struct DNSSDSession *ds, struct DNSSDEvent *event, ULONG *size)
++{
++    const struct DNSSDEvent *raw = (const struct DNSSDEvent *)ds->ds_Raw;
++
++    if (event == NULL || *size < raw->de_Size) {
++        *size = raw->de_Size;
++        ds->ds_Pending = TRUE;
++        return DNSSD_ERR_TOOSMALL;
++    }
++    CopyMem((APTR)raw, event, raw->de_Size);
++    *size = raw->de_Size;
++    ds->ds_Pending = FALSE;
++    return DNSSD_OK;
++}
++
++/* The session's next event when it has finds: theirs are taken, what they
++ * have to tell comes first, and what is the caller's is given as it is. */
++static LONG
++read_with_finds(struct DNSSDSession *ds, struct DNSSDEvent *event, ULONG *size)
++{
++    for (;;) {
++        ULONG got;
++        LONG rc;
++
++        if (ds->ds_Pending) {
++            return give_raw(ds, event, size);
++        }
++        if ((rc = dnssdFindNext(ds, event, size)) != DNSSD_ERR_EMPTY) {
++            return rc;
++        }
++        if (ds->ds_Raw == NULL) {
++            ds->ds_RawSize = sizeof(struct DNSSDEvent) + 2048;
++            if ((ds->ds_Raw = AllocVec(ds->ds_RawSize, MEMF_ANY)) == NULL) {
++                ds->ds_RawSize = 0;
++                return DNSSD_ERR_NOMEM;
++            }
++        }
++        got = ds->ds_RawSize;
++        rc = read_raw(ds, (struct DNSSDEvent *)ds->ds_Raw, &got);
++        if (rc == DNSSD_ERR_TOOSMALL) {
++            /* a larger event (a TXT of up to 8900 bytes): a larger buffer */
++            UBYTE *bigger = AllocVec((got + 3) & ~3UL, MEMF_ANY);
++
++            if (bigger == NULL) {
++                return DNSSD_ERR_NOMEM;
++            }
++            FreeVec(ds->ds_Raw);
++            ds->ds_Raw = bigger;
++            ds->ds_RawSize = (got + 3) & ~3UL;
++            continue;
++        }
++        if (rc == DNSSD_ERR_EMPTY) {
++            /* read to the end: a browse begun again has found what it
++             * will; what it did not is told gone now */
++            dnssdFindSettled(ds);
++            return dnssdFindNext(ds, event, size);
++        }
++        if (rc == DNSSD_ERR_STALE || rc == DNSSD_ERR_NOENGINE) {
++            /* mdnsd ended: what was told reachable is told gone, then the
++             * end */
++            LONG told;
++
++            dnssdFindEnded(ds);
++            told = dnssdFindNext(ds, event, size);
++            return told != DNSSD_ERR_EMPTY ? told : rc;
++        }
++        if (rc != DNSSD_OK) {
++            return rc;
++        }
++        if (((struct DNSSDEvent *)ds->ds_Raw)->de_Kind == DNSSD_EVENT_LOST) {
++            /* the finds begin their browses again (dnssdFindLost); the
++             * caller is told only of what it began itself */
++            dnssdFindLost(ds);
++            if (has_plain(ds)) {
++                return give_raw(ds, event, size);
++            }
++            continue;
++        }
++        if (!live(ds, (const struct DNSSDEvent *)ds->ds_Raw) ||
++            dnssdFindTake(ds, (const struct DNSSDEvent *)ds->ds_Raw)) {
++            continue;
++        }
++        return give_raw(ds, event, size);
++    }
++}
++
+ /*****************************************************************************
+ 
+     NAME */
+@@ -412,6 +701,9 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+     notify_back(session);
+     while ((op = (struct DNSSDOperation *)RemHead(
+             (struct List *)&session->ds_Operations)) != NULL) {
++        if (op->do_Kind == DNSSD_OP_FIND) {
++            dnssdFindFree(op->do_Find, FALSE);
++        }
+         FreeVec(op);
+     }
+     free_session(session);
+@@ -438,50 +730,37 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+         it needs. With none left the call says DNSSD_ERR_EMPTY, and the
+         session's port is told when the next one comes.
+ 
++        A find's operations (DNSSD_FindA()) are taken here: its events are
++        made from them. Before DNSSD_ERR_STALE or DNSSD_ERR_NOENGINE the
++        session's finds tell every instance they told reachable as gone.
++
+     RESULT
+         DNSSD_OK, DNSSD_ERR_EMPTY, DNSSD_ERR_TOOSMALL, DNSSD_ERR_STALE (mdnsd
+-        restarted: the session is no more) or DNSSD_ERR_NOENGINE.
++        restarted: the session is no more), DNSSD_ERR_NOENGINE or
++        DNSSD_ERR_NOMEM.
+ 
+ *****************************************************************************/
+ {
+     AROS_LIBFUNC_INIT
+-    struct dnssd_ipc_parts parts;
+-    struct DNSSDIPCMsg *msg;
+-    ULONG room;
+-    LONG rc;
+-
+     if (session == NULL || size == NULL) {
+         return DNSSD_ERR_BADPARAM;
+     }
+-    /* mdnsd writes the event into the request's block, then it is copied
+-     * out. The room is never more than the caller has: an event that does
+-     * not fit stays mdnsd's, and the reply says its size (a caller with no
+-     * buffer asks just that) */
+-    room = event != NULL ? (*size & ~3UL) : 0;
+-    if (room > DNSSD_IPC_MAX_SIZE - 512) {
+-        room = DNSSD_IPC_MAX_SIZE - 512;
+-    }
+-    memset(&parts, 0, sizeof(parts));
+-    parts.reply_room = room != 0 ? room : 4;
+-    msg = dnssdNewMsg(DNSSD_IPC_READ, &parts, session, &rc);
+-    if (msg == NULL) {
+-        return rc;
+-    }
+-    /* lent again only if mdnsd finds nothing to read */
+-    if (notify_back(session)) {
+-        msg->dm_Notify = &session->ds_Notify;
+-    }
+-    /* mdnsd marks the notification lent when it keeps it */
+-    rc = dnssdSend(msg);
+-    if (rc == DNSSD_OK) {
+-        CopyMem((UBYTE *)&msg->dm_Request + msg->dm_Request.reply.offset, event,
+-            msg->dm_Request.reply.size);
+-    }
+-    if (rc == DNSSD_OK || rc == DNSSD_ERR_TOOSMALL) {
+-        *size = msg->dm_Request.reply.size;
++    /* without finds, straight from mdnsd into the caller's buffer - but
++     * never an event of a find's operation, cancelled before its events
++     * were read */
++    if (!has_finds(session) && !session->ds_Pending) {
++        for (;;) {
++            ULONG given = *size;
++            LONG rc = read_raw(session, event, &given);
++
++            if (rc == DNSSD_OK && !live(session, event)) {
++                continue;
++            }
++            *size = given;
++            return rc;
++        }
+     }
+-    FreeVec(msg);
+-    return rc;
++    return read_with_finds(session, event, size);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -497,10 +776,10 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+         struct DNSSDIntern *, DNSSDBase, 8, DNSSD)
+ 
+ /*  FUNCTION
+-        Ends the operation, if it has not ended, and frees its handle.
+-        Events of it already queued may still be read; none comes after.
+-        Every operation's handle is freed this way, ended or not (or by
+-        DNSSD_CloseSession()).
++        Ends the operation, if it has not ended, and frees its handle. No
++        event of it is read afterwards, not even one mdnsd queued before
++        the cancel. Every operation's handle is freed this way, ended or
++        not (or by DNSSD_CloseSession()).
+ 
+ *****************************************************************************/
+ {
+@@ -511,6 +790,13 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+     if (operation == NULL) {
+         return DNSSD_ERR_BADPARAM;
+     }
++    if (operation->do_Kind == DNSSD_OP_FIND) {
++        /* its browse and resolves end; what it had to tell is not told */
++        dnssdFindFree(operation->do_Find, TRUE);
++        Remove((struct Node *)operation);
++        FreeVec(operation);
++        return DNSSD_OK;
++    }
+     msg = dnssdNewMsg(DNSSD_IPC_CANCEL, NULL, operation->do_Session, &rc);
+     if (msg != NULL) {
+         msg->dm_Request.operation = operation->do_ID;
+@@ -579,7 +865,7 @@ instance_part(CONST_STRPTR instance, struct dnssd_ipc_parts *parts)
+         msg->dm_Request.family = GetTagData(DNSSD_Family, DNSSD_FAMILY_ANY, tags);
+         msg->dm_Request.timeout = timeout;
+     }
+-    return start(session, msg, rc, tags, operation);
++    return start(session, msg, rc, GetTagData(DNSSD_Interface, 0, tags), operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -838,33 +1124,14 @@ out:
+ *****************************************************************************/
+ {
+     AROS_LIBFUNC_INIT
+-    struct dnssd_ipc_parts parts;
+-    struct DNSSDIPCMsg *msg;
+-    UBYTE typeWire[256], domainWire[256], subtype[64];
+-    CONST_STRPTR sub = (CONST_STRPTR)GetTagData(DNSSD_Subtype, 0, tags);
+-    LONG rc;
+-
+     if (session == NULL || type == NULL || operation == NULL) {
+         return DNSSD_ERR_BADPARAM;
+     }
+     *operation = NULL;
+-    memset(&parts, 0, sizeof(parts));
+-    rc = service_parts(type, (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
+-        typeWire, domainWire, &parts);
+-    if (rc != DNSSD_OK) {
+-        return rc;
+-    }
+-    if (sub != NULL) {
+-        LONG length = label_to_wire(sub, subtype, 0);
+-
+-        if (length < 0) {
+-            return DNSSD_ERR_BADNAME;
+-        }
+-        parts.subtypes = subtype;
+-        parts.subtypes_size = (ULONG)length;
+-    }
+-    msg = dnssdNewMsg(DNSSD_IPC_BROWSE, &parts, session, &rc);
+-    return start(session, msg, rc, tags, operation);
++    return browse(session, type,
++        (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
++        (CONST_STRPTR)GetTagData(DNSSD_Subtype, 0, tags),
++        GetTagData(DNSSD_Interface, 0, tags), operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -901,32 +1168,16 @@ out:
+ *****************************************************************************/
+ {
+     AROS_LIBFUNC_INIT
+-    struct dnssd_ipc_parts parts;
+-    struct DNSSDIPCMsg *msg;
+-    UBYTE typeWire[256], domainWire[256];
+     ULONG timeout = GetTagData(DNSSD_Timeout, 5, tags);
+-    LONG rc;
+ 
+     if (session == NULL || instance == NULL || type == NULL ||
+         operation == NULL || timeout > 60) {
+         return DNSSD_ERR_BADPARAM;
+     }
+     *operation = NULL;
+-    memset(&parts, 0, sizeof(parts));
+-    if ((rc = instance_part(instance, &parts)) != DNSSD_OK ||
+-        (rc = service_parts(type,
+-            (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
+-            typeWire, domainWire, &parts)) != DNSSD_OK) {
+-        return rc;
+-    }
+-    msg = dnssdNewMsg(DNSSD_IPC_RESOLVE, &parts, session, &rc);
+-    if (msg != NULL) {
+-        msg->dm_Request.timeout = timeout;
+-        if (timeout == 0) {
+-            msg->dm_Request.flags = DNSSD_IPC_FLAG_UNTIL_CANCELLED;
+-        }
+-    }
+-    return start(session, msg, rc, tags, operation);
++    return resolve(session, instance, type,
++        (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
++        GetTagData(DNSSD_Interface, 0, tags), timeout, operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -982,7 +1233,7 @@ out:
+         msg->dm_Request.rrtype = (UWORD)rrtype;
+         msg->dm_Request.timeout = timeout;
+     }
+-    return start(session, msg, rc, tags, operation);
++    return start(session, msg, rc, GetTagData(DNSSD_Interface, 0, tags), operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -1112,7 +1363,7 @@ out:
+         msg->dm_Request.port = (UWORD)port;
+         msg->dm_Request.ttl = ttl;
+     }
+-    return start(session, msg, rc, tags, operation);
++    return start(session, msg, rc, GetTagData(DNSSD_Interface, 0, tags), operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -1277,3 +1528,116 @@ out:
+     return operation != NULL ? operation->do_ID : 0;
+     AROS_LIBFUNC_EXIT
+ }
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH4(LONG, DNSSD_FindA,
++
++/*  SYNOPSIS */
++        AROS_LHA(DNSSDSessionRef, session, A0),
++        AROS_LHA(CONST_STRPTR, type, A1),
++        AROS_LHA(DNSSDOperationRef *, operation, A2),
++        AROS_LHA(struct TagItem *, tags, A3),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 19, DNSSD)
++
++/*  FUNCTION
++        Finds the instances of a service type ("_ipp._tcp"), resolves them
++        and follows them, until cancelled: what DNSSD_BrowseA() and
++        DNSSD_ResolveA() do together, told one event per instance, whatever
++        the links it is on.
++
++        DNSSD_EVENT_FOUND tells an instance (de_Instance, de_Type,
++        de_Domain) once it is reachable - its port and an address are
++        known on a link - again with DNSSD_EVENTF_CHANGED when it says
++        something else (its addresses, port, host or TXT), and with
++        DNSSD_EVENTF_REMOVED when it is reachable on no link any more,
++        saying what it was. de_Target, de_Port, de_Priority, de_Weight,
++        de_TXT, de_TTL and de_Interface are those of one link it is on, one
++        with an IPv4 address if any; de_Addresses holds every address of
++        every link, each with its interface. de_Sequence is 0.
++
++        A find follows DNSSD_FindFollow instances at a time; the others
++        are resolved once, DNSSD_FindResolve at a time, and followed when a
++        followed one goes - what changed meanwhile is told then. When mdnsd
++        drops the session's events (DNSSD_EVENT_LOST) the find begins its
++        browse again by itself: what it does not find again is told
++        removed. DNSSD_EVENT_LOST reaches the caller only when the session
++        has operations other than finds. A LOST again before that browse
++        has found what it will (mdnsd gives a new browse all it knows at
++        once, and more instances than a session's queue holds overflow it)
++        is not begun again: the find keeps what it has told and goes on
++        with the events that come.
++
++        A find uses 1 + DNSSD_FindFollow + DNSSD_FindResolve of the
++        session's operations.
++
++    INPUTS
++        DNSSD_Domain - default "local"
++        DNSSD_Subtype - only the instances of this subtype ("_printer")
++        DNSSD_Interface - only this interface index
++        DNSSD_FindFollow - instances followed at a time, default 16
++        DNSSD_FindResolve - others resolved once at a time, default 4
++
++    RESULT
++        DNSSD_OK, DNSSD_ERR_BADPARAM, DNSSD_ERR_BADNAME, DNSSD_ERR_NOMEM,
++        DNSSD_ERR_BUSY, DNSSD_ERR_STALE or DNSSD_ERR_NOENGINE.
++
++    SEE ALSO
++        DNSSD_BrowseA(), DNSSD_ResolveA(), DNSSD_ReadEvent()
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    CONST_STRPTR domain = (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags);
++    CONST_STRPTR sub = (CONST_STRPTR)GetTagData(DNSSD_Subtype, 0, tags);
++    ULONG follow = GetTagData(DNSSD_FindFollow, 16, tags);
++    ULONG once = GetTagData(DNSSD_FindResolve, 4, tags);
++    struct DNSSDOperation *op;
++    struct DNSSDFind *df;
++    LONG rc;
++
++    if (session == NULL || type == NULL || operation == NULL || follow == 0 ||
++        follow + once + 1 > DNSSD_SESSION_OPERATIONS ||
++        strlen(type) > 255 || strlen(domain) > 255 ||
++        (sub != NULL && strlen(sub) > 63)) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    *operation = NULL;
++    df = AllocVec(sizeof(*df), MEMF_PUBLIC | MEMF_CLEAR);
++    op = AllocVec(sizeof(*op), MEMF_PUBLIC | MEMF_CLEAR);
++    if (df == NULL || op == NULL) {
++        FreeVec(df);
++        FreeVec(op);
++        return DNSSD_ERR_NOMEM;
++    }
++    df->df_Session = session;
++    df->df_Follow = follow;
++    df->df_Resolve = once;
++    df->df_Interface = GetTagData(DNSSD_Interface, 0, tags);
++    strcpy(df->df_Type, type);
++    strcpy(df->df_Domain, domain);
++    if (sub != NULL) {
++        strcpy(df->df_Subtype, sub);
++    }
++    NEWLIST((struct List *)&df->df_Instances);
++    /* the browse names the find: its events carry the browse's number */
++    rc = dnssdBrowseInner(df, &df->df_Browse);
++    if (rc != DNSSD_OK) {
++        FreeVec(df);
++        FreeVec(op);
++        return rc;
++    }
++    df->df_ID = df->df_Browse->do_ID;
++    op->do_Session = session;
++    op->do_ID = df->df_ID;
++    op->do_Kind = DNSSD_OP_FIND;
++    op->do_Find = df;
++    AddTail((struct List *)&session->ds_Operations, (struct Node *)op);
++    *operation = op;
++    return DNSSD_OK;
++    AROS_LIBFUNC_EXIT
++}
++
+diff --git a/workbench/network/mdns/dnssd/dnssd_find.c b/workbench/network/mdns/dnssd/dnssd_find.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..af37e74034b4bd1257f7ba73509d1a0263eacf87
+--- /dev/null
++++ b/workbench/network/mdns/dnssd/dnssd_find.c
+@@ -0,0 +1,719 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_find.c - DNSSD_FindA(): a browse whose instances are resolved and
++ * followed, told to the caller one event per instance, whatever the links
++ * it is on.
++ *
++ * It runs in the caller's task, in its session: a find is a browse and the
++ * resolves of what it finds, operations of the session marked as the
++ * find's. DNSSD_ReadEvent() hands their events here (dnssdFindTake()), and
++ * what the caller is told is made from what is known now
++ * (dnssdFindNext()): each instance keeps the event it was last told, so
++ * that an instance newly reachable, reachable as something else, or
++ * reachable no more is told once, and never lost to a buffer too small.
++ *
++ * An instance is one name; on each link it is found on it has a link
++ * entry, resolved there. A link entry is followed (a resolve with no time
++ * limit) while there is room - df_Follow at a time - or else resolved
++ * once (df_Resolve at a time) and followed when a followed one goes.
++ */
++#include <exec/types.h>
++#include <exec/memory.h>
++#include <exec/lists.h>
++#include <string.h>
++
++#include <proto/exec.h>
++
++#include "dnssd_intern.h"
++
++
++/*------------------------------------------------------------------------*/
++/* Memory and lists */
++
++static APTR
++find_alloc(ULONG size)
++{
++    return AllocVec(size, MEMF_PUBLIC | MEMF_CLEAR);
++}
++
++static void
++link_free(struct DNSSDFindLink *fl)
++{
++    if (fl->fl_Last != NULL) {
++        FreeVec(fl->fl_Last);
++    }
++    FreeVec(fl);
++}
++
++static void
++instance_free(struct DNSSDFindInstance *fi)
++{
++    struct DNSSDFindLink *fl;
++
++    while ((fl = (struct DNSSDFindLink *)RemHead((struct List *)&fi->fi_Links)) != NULL) {
++        link_free(fl);
++    }
++    if (fi->fi_Told != NULL) {
++        FreeVec(fi->fi_Told);
++    }
++    FreeVec(fi);
++}
++
++/* The resolve of a link entry ends, its handle with it. */
++static void
++link_stop(struct DNSSDFind *df, struct DNSSDFindLink *fl)
++{
++    if (fl->fl_Resolve != NULL) {
++        dnssdCancelInner(fl->fl_Resolve);
++        fl->fl_Resolve = NULL;
++        if (fl->fl_Following) {
++            df->df_Following--;
++        } else {
++            df->df_Once--;
++        }
++    }
++}
++
++static BOOL
++reachable(const struct DNSSDFindLink *fl)
++{
++    return fl->fl_Last != NULL && fl->fl_Last->de_AddressCount != 0 &&
++        fl->fl_Last->de_Port != 0;
++}
++
++static const UBYTE *
++part(const struct DNSSDEvent *e, const struct DNSSDRef *r)
++{
++    return (const UBYTE *)e + r->dr_Offset;
++}
++
++/*------------------------------------------------------------------------*/
++/* Following and resolving */
++
++/* While there is room, link entries not followed are followed - those
++ * never resolved first; past it, those never resolved are resolved once,
++ * df_Resolve at a time. One mdnsd has no room for waits for the next turn. */
++static void
++schedule(struct DNSSDFind *df)
++{
++    LONG pass;
++
++    /* no room: nothing to start - what a burst of events costs when every
++     * resolve runs (the counts are kept, not counted) */
++    if (df->df_Following >= df->df_Follow && df->df_Once >= df->df_Resolve) {
++        return;
++    }
++    for (pass = 0; pass < 3; pass++) {
++        struct DNSSDFindInstance *fi;
++
++        for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++             fi->fi_Node.mln_Succ != NULL;
++             fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++            struct DNSSDFindLink *fl;
++
++            for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++                 fl->fl_Node.mln_Succ != NULL;
++                 fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++                BOOL follows = pass < 2;
++                ULONG timeout = follows ? 0 : 5;
++
++                if (fl->fl_Resolve != NULL || fl->fl_Stale ||
++                    (pass == 0 && fl->fl_Resolved) ||
++                    (pass == 2 && fl->fl_Resolved)) {
++                    continue;
++                }
++                if (follows ? df->df_Following >= df->df_Follow :
++                              df->df_Once >= df->df_Resolve) {
++                    continue;
++                }
++                if (dnssdResolveInner(df, fi->fi_Name, fl->fl_Link, timeout,
++                        &fl->fl_Resolve) != DNSSD_OK) {
++                    fl->fl_Resolve = NULL;
++                    return;             /* no room in mdnsd: next turn */
++                }
++                fl->fl_Following = follows;
++                if (follows) {
++                    df->df_Following++;
++                } else {
++                    df->df_Once++;
++                }
++            }
++        }
++    }
++}
++
++/* One instance's name and another's: DNS names match without regard to
++ * ASCII case (RFC 6762 section 16). */
++static BOOL
++same_name(const char *name, const UBYTE *label, ULONG length)
++{
++    ULONG i;
++
++    if (strlen(name) != length) {
++        return FALSE;
++    }
++    for (i = 0; i < length; i++) {
++        UBYTE a = (UBYTE)name[i], b = label[i];
++
++        if (a >= 'A' && a <= 'Z') {
++            a += 'a' - 'A';
++        }
++        if (b >= 'A' && b <= 'Z') {
++            b += 'a' - 'A';
++        }
++        if (a != b) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static struct DNSSDFindInstance *
++instance_of(struct DNSSDFind *df, const UBYTE *label, ULONG length, BOOL make)
++{
++    struct DNSSDFindInstance *fi;
++
++    for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++         fi->fi_Node.mln_Succ != NULL;
++         fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++        if (same_name(fi->fi_Name, label, length)) {
++            return fi;
++        }
++    }
++    if (!make || length == 0 || length > 63 ||
++        (fi = find_alloc(sizeof(*fi))) == NULL) {
++        return NULL;
++    }
++    memcpy(fi->fi_Name, label, length);
++    NEWLIST((struct List *)&fi->fi_Links);
++    AddTail((struct List *)&df->df_Instances, (struct Node *)fi);
++    return fi;
++}
++
++static struct DNSSDFindLink *
++link_of(struct DNSSDFindInstance *fi, ULONG link)
++{
++    struct DNSSDFindLink *fl;
++
++    for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++         fl->fl_Node.mln_Succ != NULL;
++         fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++        if (fl->fl_Link == link) {
++            return fl;
++        }
++    }
++    return NULL;
++}
++
++static void
++browsed(struct DNSSDFind *df, const struct DNSSDEvent *e)
++{
++    struct DNSSDFindInstance *fi = instance_of(df, part(e, &e->de_Instance),
++        e->de_Instance.dr_Size, e->de_Kind == DNSSD_EVENT_ADD);
++    struct DNSSDFindLink *fl;
++
++    if (fi == NULL) {
++        return;
++    }
++    fi->fi_Dirty = TRUE;
++    fl = link_of(fi, e->de_Interface);
++    if (e->de_Kind == DNSSD_EVENT_ADD) {
++        if (fl != NULL) {
++            fl->fl_Stale = FALSE;       /* there still, after a LOST */
++        } else if ((fl = find_alloc(sizeof(*fl))) != NULL) {
++            fl->fl_Instance = fi;
++            fl->fl_Link = e->de_Interface;
++            AddTail((struct List *)&fi->fi_Links, (struct Node *)fl);
++        }
++    } else if (fl != NULL) {
++        link_stop(df, fl);
++        Remove((struct Node *)fl);
++        link_free(fl);
++    }
++    schedule(df);
++}
++
++static void
++resolved(struct DNSSDFind *df, struct DNSSDFindLink *fl, const struct DNSSDEvent *e)
++{
++    fl->fl_Instance->fi_Dirty = TRUE;
++    if (e->de_Kind == DNSSD_EVENT_RESOLVED) {
++        struct DNSSDEvent *copy = find_alloc(e->de_Size);
++
++        if (copy != NULL) {
++            CopyMem((APTR)e, copy, e->de_Size);
++            if (fl->fl_Last != NULL) {
++                FreeVec(fl->fl_Last);
++            }
++            fl->fl_Last = copy;
++        }
++        fl->fl_Resolved = TRUE;
++    } else if (e->de_Kind == DNSSD_EVENT_REMOVE) {
++        /* the service went from that link */
++        if (fl->fl_Last != NULL) {
++            FreeVec(fl->fl_Last);
++            fl->fl_Last = NULL;
++        }
++    } else if (e->de_Kind == DNSSD_EVENT_END) {
++        /* a resolve once is over, resolved or not: the next one's turn.
++         * One that followed and ended (an error of mdnsd's) waits too, to
++         * be followed again in turn - not at once, round and round */
++        fl->fl_Resolved = TRUE;
++        link_stop(df, fl);
++        schedule(df);
++    }
++}
++
++/*------------------------------------------------------------------------*/
++/* What the caller is told */
++
++/* An instance's event as it is now, into buf (flags 0): its parts from rep,
++ * its addresses from every reachable link. The size, or 0 when it is
++ * reachable on no link. */
++static ULONG
++build(const struct DNSSDFind *df, const struct DNSSDFindInstance *fi, UBYTE *buf,
++    ULONG max, struct DNSSDAddress *all)
++{
++    const struct DNSSDFindLink *fl, *rep = NULL;
++    BOOL repV4 = FALSE;
++    struct DNSSDEvent *e = (struct DNSSDEvent *)buf;
++    const struct DNSSDEvent *r;
++    ULONG count = 0, size, at, i;
++    const struct DNSSDRef *refs[5];
++    struct DNSSDRef *to[5];
++
++    for (fl = (const struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++         fl->fl_Node.mln_Succ != NULL;
++         fl = (const struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++        const struct DNSSDAddress *a;
++        BOOL v4 = FALSE;
++
++        if (!reachable(fl)) {
++            continue;
++        }
++        a = (const struct DNSSDAddress *)part(fl->fl_Last, &fl->fl_Last->de_Addresses);
++        for (i = 0; i < fl->fl_Last->de_AddressCount; i++) {
++            ULONG k, at2;
++
++            if (a[i].da_Family == DNSSD_FAMILY_IPV4) {
++                v4 = TRUE;
++            }
++            /* in mdnsd's order (link, family, bytes), each once */
++            for (k = 0; k < count; k++) {
++                const struct DNSSDAddress *b = &all[k];
++                LONG c;
++
++                if (a[i].da_Interface != b->da_Interface) {
++                    c = a[i].da_Interface < b->da_Interface ? -1 : 1;
++                } else if (a[i].da_Family != b->da_Family) {
++                    c = a[i].da_Family < b->da_Family ? -1 : 1;
++                } else {
++                    c = memcmp(a[i].da_Bytes, b->da_Bytes, sizeof(b->da_Bytes));
++                }
++                if (c <= 0) {
++                    break;
++                }
++            }
++            if (k < count && memcmp(&a[i], &all[k], sizeof(all[k])) == 0) {
++                continue;
++            }
++            if (count == DNSSD_FIND_ADDRESSES) {
++                continue;
++            }
++            for (at2 = count; at2 > k; at2--) {
++                all[at2] = all[at2 - 1];
++            }
++            all[k] = a[i];
++            count++;
++        }
++        /* told as it is on a link with an IPv4 address, if any: the one
++         * most programs can reach */
++        if (rep == NULL || (v4 && !repV4)) {
++            rep = fl;
++            repV4 = v4;
++        }
++    }
++    if (rep == NULL) {
++        return 0;
++    }
++    r = rep->fl_Last;
++    refs[0] = &r->de_Instance; to[0] = &e->de_Instance;
++    refs[1] = &r->de_Type;     to[1] = &e->de_Type;
++    refs[2] = &r->de_Domain;   to[2] = &e->de_Domain;
++    refs[3] = &r->de_Target;   to[3] = &e->de_Target;
++    refs[4] = &r->de_TXT;      to[4] = &e->de_TXT;
++    size = sizeof(struct DNSSDEvent);
++    for (i = 0; i < 5; i++) {
++        if (refs[i]->dr_Size != 0) {
++            size = ((size + 3) & ~3UL) + refs[i]->dr_Size;
++        }
++    }
++    size = ((size + 3) & ~3UL) + count * sizeof(struct DNSSDAddress);
++    if (size > max) {
++        return size;                    /* the caller sees it is too small */
++    }
++    memset(buf, 0, size);
++    e->de_Size = size;
++    e->de_Version = DNSSD_EVENT_VERSION;
++    e->de_HeaderSize = sizeof(struct DNSSDEvent);
++    e->de_Kind = DNSSD_EVENT_FOUND;
++    e->de_Incarnation = r->de_Incarnation;
++    e->de_Session = r->de_Session;
++    e->de_Operation = df->df_ID;
++    e->de_Interface = rep->fl_Link;
++    e->de_TTL = r->de_TTL;
++    e->de_Priority = r->de_Priority;
++    e->de_Weight = r->de_Weight;
++    e->de_Port = r->de_Port;
++    e->de_AddressCount = (UWORD)count;
++    at = sizeof(struct DNSSDEvent);
++    for (i = 0; i < 5; i++) {
++        if (refs[i]->dr_Size != 0) {
++            at = (at + 3) & ~3UL;
++            to[i]->dr_Offset = at;
++            to[i]->dr_Size = refs[i]->dr_Size;
++            CopyMem((APTR)part(r, refs[i]), buf + at, refs[i]->dr_Size);
++            at += refs[i]->dr_Size;
++        }
++    }
++    at = (at + 3) & ~3UL;
++    if (count != 0) {
++        e->de_Addresses.dr_Offset = at;
++        e->de_Addresses.dr_Size = count * sizeof(struct DNSSDAddress);
++        CopyMem(all, buf + at, count * sizeof(struct DNSSDAddress));
++    }
++    return size;
++}
++
++/* One thing to tell, into event (*size bytes): DNSSD_OK, DNSSD_ERR_TOOSMALL
++ * (*size: how much it needs; it stays to be told), or DNSSD_ERR_EMPTY. */
++LONG
++dnssdFindNext(struct DNSSDSession *ds, struct DNSSDEvent *event, ULONG *size)
++{
++    struct DNSSDOperation *op;
++
++    for (op = (struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        struct DNSSDFind *df = op->do_Find;
++        struct DNSSDFindInstance *fi, *next;
++
++        if (op->do_Kind != DNSSD_OP_FIND || df->df_Settling) {
++            continue;
++        }
++        for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++             (next = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) != NULL;
++             fi = next) {
++            const struct DNSSDEvent *told = fi->fi_Told;
++            ULONG need, flags;
++
++            /* only what changed since it was last compared is built: a
++             * burst of events costs what it changed, not every instance */
++            if (!fi->fi_Dirty) {
++                continue;
++            }
++            if (ds->ds_Addresses == NULL &&
++                (ds->ds_Addresses = find_alloc(DNSSD_FIND_ADDRESSES *
++                    sizeof(struct DNSSDAddress))) == NULL) {
++                return DNSSD_ERR_NOMEM;
++            }
++            need = build(df, fi, ds->ds_Scratch, ds->ds_ScratchSize, ds->ds_Addresses);
++
++            if (need > ds->ds_ScratchSize) {
++                /* the scratch grows to the largest event made */
++                UBYTE *bigger = find_alloc(need);
++
++                if (bigger == NULL) {
++                    return DNSSD_ERR_NOMEM;
++                }
++                if (ds->ds_Scratch != NULL) {
++                    FreeVec(ds->ds_Scratch);
++                }
++                ds->ds_Scratch = bigger;
++                ds->ds_ScratchSize = need;
++                need = build(df, fi, ds->ds_Scratch, ds->ds_ScratchSize,
++                    ds->ds_Addresses);
++            }
++            if (need == 0) {
++                if (told == NULL) {
++                    fi->fi_Dirty = FALSE;
++                    if (IsListEmpty((struct List *)&fi->fi_Links)) {
++                        Remove((struct Node *)fi);
++                        instance_free(fi);
++                    }
++                    continue;
++                }
++                /* reachable on no link: what it was, removed */
++                if (event == NULL || *size < told->de_Size) {
++                    *size = told->de_Size;
++                    return DNSSD_ERR_TOOSMALL;
++                }
++                CopyMem((APTR)told, event, told->de_Size);
++                event->de_Flags = DNSSD_EVENTF_REMOVED;
++                *size = told->de_Size;
++                FreeVec(fi->fi_Told);
++                fi->fi_Told = NULL;
++                fi->fi_Dirty = FALSE;
++                if (IsListEmpty((struct List *)&fi->fi_Links)) {
++                    Remove((struct Node *)fi);
++                    instance_free(fi);
++                }
++                return DNSSD_OK;
++            }
++            if (told != NULL && told->de_Size == need &&
++                memcmp(told, ds->ds_Scratch, need) == 0) {
++                fi->fi_Dirty = FALSE;
++                continue;               /* told so already */
++            }
++            flags = told != NULL ? DNSSD_EVENTF_CHANGED : 0;
++            if (event == NULL || *size < need) {
++                *size = need;
++                return DNSSD_ERR_TOOSMALL;
++            }
++            {
++                struct DNSSDEvent *copy = find_alloc(need);
++
++                if (copy == NULL) {
++                    return DNSSD_ERR_NOMEM;
++                }
++                CopyMem(ds->ds_Scratch, copy, need);
++                if (fi->fi_Told != NULL) {
++                    FreeVec(fi->fi_Told);
++                }
++                fi->fi_Told = copy;
++            }
++            CopyMem(ds->ds_Scratch, event, need);
++            event->de_Flags = flags;
++            *size = need;
++            fi->fi_Dirty = FALSE;
++            return DNSSD_OK;
++        }
++    }
++    return DNSSD_ERR_EMPTY;
++}
++
++/*------------------------------------------------------------------------*/
++/* The events of a find's operations */
++
++/* An event of one of the session's operations, by its ID: TRUE when it was
++ * a find's, taken here. */
++BOOL
++dnssdFindTake(struct DNSSDSession *ds, const struct DNSSDEvent *e)
++{
++    struct DNSSDOperation *op;
++
++    for (op = (struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        struct DNSSDFind *df;
++        struct DNSSDFindInstance *fi;
++
++        if (op->do_ID != e->de_Operation || op->do_Kind == DNSSD_OP_PLAIN) {
++            continue;
++        }
++        df = op->do_Find;
++        if (op->do_Kind == DNSSD_OP_FIND || op == df->df_Browse) {
++            if (e->de_Kind == DNSSD_EVENT_ADD || e->de_Kind == DNSSD_EVENT_REMOVE) {
++                browsed(df, e);
++            } else if (e->de_Kind == DNSSD_EVENT_END) {
++                /* the browse ended (mdnsd refused to go on): begun again
++                 * at the next LOST or never; what it found goes */
++                dnssdFindRestart(df);
++            }
++            return TRUE;
++        }
++        for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++             fi->fi_Node.mln_Succ != NULL;
++             fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++            struct DNSSDFindLink *fl;
++
++            for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++                 fl->fl_Node.mln_Succ != NULL;
++                 fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++                if (fl->fl_Resolve == op) {
++                    resolved(df, fl, e);
++                    return TRUE;
++                }
++            }
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
++/*
++ * mdnsd dropped the session's events (LOST): each find begins its browse
++ * again. What it knew stays, marked stale; what the new browse finds again
++ * is kept, and what it does not is let go when the first burst is read
++ * (dnssdFindSettled()), so that nothing still there is told gone and back.
++ */
++void
++dnssdFindRestart(struct DNSSDFind *df)
++{
++    struct DNSSDFindInstance *fi;
++
++    for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++         fi->fi_Node.mln_Succ != NULL;
++         fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++        struct DNSSDFindLink *fl;
++
++        for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++             fl->fl_Node.mln_Succ != NULL;
++             fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++            fl->fl_Stale = TRUE;
++        }
++        fi->fi_Dirty = TRUE;
++    }
++    if (df->df_Browse != NULL) {
++        dnssdCancelInner(df->df_Browse);
++        df->df_Browse = NULL;
++    }
++    df->df_Settling = TRUE;
++    if (dnssdBrowseInner(df, &df->df_Browse) != DNSSD_OK) {
++        df->df_Browse = NULL;
++    }
++}
++
++/*
++ * mdnsd dropped the session's events (LOST): each find begins its browse
++ * again, once. A LOST again before that browse settled is what a browse of
++ * more instances than the session's queue holds brings (B81: mdnsd gives a
++ * new browse all it knows at once): beginning again would only bring it
++ * once more, round and round. The find then keeps what it has - nothing it
++ * told is told gone for it - and goes on with the events that come; what
++ * the burst held is told only as it changes.
++ */
++void
++dnssdFindLost(struct DNSSDSession *ds)
++{
++    struct DNSSDOperation *op;
++
++    for (op = (struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        struct DNSSDFind *df = op->do_Find;
++
++        if (op->do_Kind != DNSSD_OP_FIND) {
++            continue;
++        }
++        if (!df->df_Settling) {
++            dnssdFindRestart(df);
++        } else {
++            struct DNSSDFindInstance *fi;
++
++            df->df_Settling = FALSE;
++            for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++                 fi->fi_Node.mln_Succ != NULL;
++                 fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++                struct DNSSDFindLink *fl;
++
++                for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++                     fl->fl_Node.mln_Succ != NULL;
++                     fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++                    fl->fl_Stale = FALSE;
++                }
++                fi->fi_Dirty = TRUE;
++            }
++            schedule(df);
++        }
++    }
++}
++
++/* mdnsd's queue was read to its end: what a restarted browse did not find
++ * again is gone. */
++void
++dnssdFindSettled(struct DNSSDSession *ds)
++{
++    struct DNSSDOperation *op;
++
++    for (op = (struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        struct DNSSDFind *df = op->do_Find;
++        struct DNSSDFindInstance *fi;
++
++        if (op->do_Kind != DNSSD_OP_FIND || !df->df_Settling) {
++            continue;
++        }
++        df->df_Settling = FALSE;
++        for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++             fi->fi_Node.mln_Succ != NULL;
++             fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++            struct DNSSDFindLink *fl, *next;
++
++            for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++                 (next = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) != NULL;
++                 fl = next) {
++                if (fl->fl_Stale) {
++                    link_stop(df, fl);
++                    Remove((struct Node *)fl);
++                    link_free(fl);
++                    fi->fi_Dirty = TRUE;
++                }
++            }
++        }
++        schedule(df);
++    }
++}
++
++/* mdnsd ended: every find's links go - what was told is told gone. */
++void
++dnssdFindEnded(struct DNSSDSession *ds)
++{
++    struct DNSSDOperation *op;
++
++    for (op = (struct DNSSDOperation *)ds->ds_Operations.mlh_Head;
++         op->do_Node.mln_Succ != NULL;
++         op = (struct DNSSDOperation *)op->do_Node.mln_Succ) {
++        struct DNSSDFind *df = op->do_Find;
++        struct DNSSDFindInstance *fi;
++
++        if (op->do_Kind != DNSSD_OP_FIND) {
++            continue;
++        }
++        df->df_Settling = FALSE;
++        df->df_Browse = NULL;           /* its handle goes with the session */
++        df->df_Following = 0;
++        df->df_Once = 0;
++        for (fi = (struct DNSSDFindInstance *)df->df_Instances.mlh_Head;
++             fi->fi_Node.mln_Succ != NULL;
++             fi = (struct DNSSDFindInstance *)fi->fi_Node.mln_Succ) {
++            struct DNSSDFindLink *fl;
++
++            while ((fl = (struct DNSSDFindLink *)RemHead(
++                    (struct List *)&fi->fi_Links)) != NULL) {
++                fl->fl_Resolve = NULL;  /* its handle goes with the session */
++                link_free(fl);
++            }
++            fi->fi_Dirty = TRUE;
++        }
++    }
++}
++
++/* A find's memory; its operations are cancelled when cancel is TRUE. */
++void
++dnssdFindFree(struct DNSSDFind *df, BOOL cancel)
++{
++    struct DNSSDFindInstance *fi;
++
++    while ((fi = (struct DNSSDFindInstance *)RemHead(
++            (struct List *)&df->df_Instances)) != NULL) {
++        struct DNSSDFindLink *fl;
++
++        for (fl = (struct DNSSDFindLink *)fi->fi_Links.mlh_Head;
++             fl->fl_Node.mln_Succ != NULL;
++             fl = (struct DNSSDFindLink *)fl->fl_Node.mln_Succ) {
++            if (!cancel) {
++                fl->fl_Resolve = NULL;
++            }
++            link_stop(df, fl);
++        }
++        instance_free(fi);
++    }
++    if (cancel && df->df_Browse != NULL) {
++        dnssdCancelInner(df->df_Browse);
++    }
++    FreeVec(df);
++}
+diff --git a/workbench/network/mdns/dnssd/dnssd_intern.h b/workbench/network/mdns/dnssd/dnssd_intern.h
+index 85e833e07131a8b01ee840743d752be990acef12..756f8fade84393b26aa12a8e64a3e363316c1fa1 100644
+--- a/workbench/network/mdns/dnssd/dnssd_intern.h
++++ b/workbench/network/mdns/dnssd/dnssd_intern.h
+@@ -15,11 +15,13 @@
+ #include "dnssd_ipc_port.h"
+ 
+ /*
+- * The library holds no DNS-SD state: every call is a message to mdnsd
+- * (dnssd_ipc.h), one block it allocates for the call and frees after the
+- * reply. A session and its operations are the caller's memory:
+- * the session lends mdnsd its notification message, which mdnsd replies to
+- * the caller's port when there are events to read.
++ * Every call is a message to mdnsd (dnssd_ipc.h), one block the library
++ * allocates for the call and frees after the reply. A session and its
++ * operations are the caller's memory: the session lends mdnsd its
++ * notification message, which mdnsd replies to the caller's port when
++ * there are events to read. The one DNS-SD state the library keeps is a
++ * find's (dnssd_find.c): what it found and what it told, in the caller's
++ * task like the rest.
+  */
+ struct DNSSDIntern
+ {
+@@ -36,13 +38,70 @@ struct DNSSDSession
+     struct Task    *ds_Task;        /* the opener: the session is its own */
+     struct DNSSDIPCMsg *ds_Close;   /* made at open: closing needs no memory */
+     struct MsgPort *ds_ClosePort;
++    /* with finds: events are read here first, and a find's are taken */
++    UBYTE          *ds_Raw;
++    ULONG           ds_RawSize;
++    BOOL            ds_Pending;     /* ds_Raw holds one for the caller */
++    UBYTE          *ds_Scratch;     /* where a find's events are made */
++    ULONG           ds_ScratchSize;
++    struct DNSSDAddress *ds_Addresses;  /* and their addresses gathered,
++                                           DNSSD_FIND_ADDRESSES: off the
++                                           caller's stack */
+ };
+ 
++#define DNSSD_FIND_ADDRESSES    32  /* addresses a find's event carries */
++
++#define DNSSD_OP_PLAIN  0           /* the caller's */
++#define DNSSD_OP_FIND   1           /* a find, the caller's */
++#define DNSSD_OP_INNER  2           /* a find's browse or resolve */
++
+ struct DNSSDOperation
+ {
+     struct MinNode  do_Node;
+     struct DNSSDSession *do_Session;
+     ULONG           do_ID;
++    UWORD           do_Kind;
++    struct DNSSDFind *do_Find;      /* FIND and INNER: whose */
++};
++
++/* An instance a find found, on one link: resolved there. */
++struct DNSSDFindLink
++{
++    struct MinNode  fl_Node;
++    struct DNSSDFindInstance *fl_Instance;
++    ULONG           fl_Link;
++    struct DNSSDOperation *fl_Resolve;  /* NULL: not being resolved */
++    BOOL            fl_Following;   /* fl_Resolve has no time limit */
++    BOOL            fl_Resolved;    /* resolved once: waits to be followed */
++    BOOL            fl_Stale;       /* not found again since a LOST */
++    struct DNSSDEvent *fl_Last;     /* its last RESOLVED; NULL: gone there */
++};
++
++/* An instance: one name, on the links it is found on. */
++struct DNSSDFindInstance
++{
++    struct MinNode  fi_Node;
++    char            fi_Name[64];
++    struct MinList  fi_Links;
++    struct DNSSDEvent *fi_Told;     /* what it was last told as, or NULL */
++    BOOL            fi_Dirty;       /* changed since it was last compared */
++};
++
++struct DNSSDFind
++{
++    struct DNSSDSession *df_Session;
++    struct DNSSDOperation *df_Browse;
++    ULONG           df_ID;          /* its first browse's: its events' */
++    ULONG           df_Follow;      /* followed at a time */
++    ULONG           df_Resolve;     /* resolved once at a time */
++    ULONG           df_Interface;   /* 0: every link */
++    ULONG           df_Following;   /* resolves running that follow */
++    ULONG           df_Once;        /* resolves running once */
++    BOOL            df_Settling;    /* a browse begun again: read to EMPTY */
++    char            df_Type[256];
++    char            df_Domain[256];
++    char            df_Subtype[64];
++    struct MinList  df_Instances;
+ };
+ 
+ struct DNSSDIPCMsg *dnssdNewMsg(UWORD command, const struct dnssd_ipc_parts *parts,
+@@ -50,4 +109,19 @@ struct DNSSDIPCMsg *dnssdNewMsg(UWORD command, const struct dnssd_ipc_parts *par
+ LONG dnssdSend(struct DNSSDIPCMsg *msg);
+ LONG dnssdSendOn(struct DNSSDIPCMsg *msg, struct MsgPort *reply);
+ 
++/* dnssd_api.c: a find's operations */
++LONG dnssdBrowseInner(struct DNSSDFind *df, struct DNSSDOperation **op);
++LONG dnssdResolveInner(struct DNSSDFind *df, const char *instance, ULONG link,
++    ULONG timeout, struct DNSSDOperation **op);
++void dnssdCancelInner(struct DNSSDOperation *op);
++
++/* dnssd_find.c */
++LONG dnssdFindNext(struct DNSSDSession *ds, struct DNSSDEvent *event, ULONG *size);
++BOOL dnssdFindTake(struct DNSSDSession *ds, const struct DNSSDEvent *e);
++void dnssdFindRestart(struct DNSSDFind *df);
++void dnssdFindLost(struct DNSSDSession *ds);
++void dnssdFindSettled(struct DNSSDSession *ds);
++void dnssdFindEnded(struct DNSSDSession *ds);
++void dnssdFindFree(struct DNSSDFind *df, BOOL cancel);
++
+ #endif /* DNSSD_INTERN_H */
+diff --git a/workbench/network/mdns/dnssd/dnssd_text.c b/workbench/network/mdns/dnssd/dnssd_text.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..01742d8dbb86b586ac414e6f570cfbace3722bdb
+--- /dev/null
++++ b/workbench/network/mdns/dnssd/dnssd_text.c
+@@ -0,0 +1,428 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * dnssd_text.c - dnssd.library's helpers for what its events carry: an
++ * address as text and back, and TXT data (RFC 6763 section 6) item by item.
++ * They need no session and no mdnsd.
++ */
++#include <exec/types.h>
++#include <string.h>
++
++#include <aros/libcall.h>
++
++#include "dnssd_intern.h"
++
++static LONG
++hex_value(char c)
++{
++    if (c >= '0' && c <= '9') {
++        return c - '0';
++    }
++    if (c >= 'a' && c <= 'f') {
++        return c - 'a' + 10;
++    }
++    if (c >= 'A' && c <= 'F') {
++        return c - 'A' + 10;
++    }
++    return -1;
++}
++
++/* A decimal number from text, up to a non-digit; -1 if there is none or
++ * it is too large. */
++static LONG
++decimal(const char **text, ULONG most)
++{
++    const char *t = *text;
++    ULONG value = 0;
++
++    if (*t < '0' || *t > '9') {
++        return -1;
++    }
++    while (*t >= '0' && *t <= '9') {
++        value = value * 10 + (ULONG)(*t++ - '0');
++        if (value > most) {
++            return -1;
++        }
++    }
++    *text = t;
++    return (LONG)value;
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH3(LONG, DNSSD_AddressToText,
++
++/*  SYNOPSIS */
++        AROS_LHA(const struct DNSSDAddress *, address, A0),
++        AROS_LHA(STRPTR, text, A1),
++        AROS_LHA(ULONG, max, D0),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 20, DNSSD)
++
++/*  FUNCTION
++        An address of an event as text, terminated, in text (max bytes):
++        "192.168.1.2", "2001:db8::1" (RFC 5952: the longest run of zero
++        groups as "::", lower case), and a link-local IPv6 address with its
++        interface, "fe80::1%2".
++
++    RESULT
++        The text's length, or -1 if the address is not one or text is too
++        small - text is then empty.
++
++    SEE ALSO
++        DNSSD_TextToAddress()
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    static const char hex[] = "0123456789abcdef";
++    char out[56];
++    LONG at = 0, i, best = -1, bestLength = 0;
++
++    if (text == NULL || max == 0) {
++        return -1;
++    }
++    text[0] = '\0';
++    if (address == NULL) {
++        return -1;
++    }
++    if (address->da_Family == DNSSD_FAMILY_IPV4) {
++        for (i = 0; i < 4; i++) {
++            UBYTE b = address->da_Bytes[i];
++
++            if (i != 0) {
++                out[at++] = '.';
++            }
++            if (b >= 100) {
++                out[at++] = (char)('0' + b / 100);
++            }
++            if (b >= 10) {
++                out[at++] = (char)('0' + (b / 10) % 10);
++            }
++            out[at++] = (char)('0' + b % 10);
++        }
++    } else if (address->da_Family == DNSSD_FAMILY_IPV6) {
++        const UBYTE *b = address->da_Bytes;
++
++        /* the longest run of zero groups as "::" (RFC 5952) */
++        for (i = 0; i < 8; ) {
++            LONG j = i;
++
++            while (j < 8 && b[2 * j] == 0 && b[2 * j + 1] == 0) {
++                j++;
++            }
++            if (j - i > bestLength && j - i > 1) {
++                best = i;
++                bestLength = j - i;
++            }
++            i = j == i ? i + 1 : j;
++        }
++        for (i = 0; i < 8; i++) {
++            UWORD g = (UWORD)((b[2 * i] << 8) | b[2 * i + 1]);
++            LONG shift;
++            BOOL lead = TRUE;
++
++            if (i == best) {
++                out[at++] = ':';
++                out[at++] = ':';
++                i += bestLength - 1;
++                continue;
++            }
++            if (i != 0 && i != best + bestLength) {
++                out[at++] = ':';
++            }
++            for (shift = 12; shift >= 0; shift -= 4) {
++                UBYTE d = (UBYTE)((g >> shift) & 15);
++
++                if (d == 0 && lead && shift != 0) {
++                    continue;
++                }
++                lead = FALSE;
++                out[at++] = hex[d];
++            }
++        }
++        if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80 && address->da_Interface != 0) {
++            char zone[11];
++            ULONG z = address->da_Interface;
++            LONG n = 0;
++
++            do {
++                zone[n++] = (char)('0' + z % 10);
++                z /= 10;
++            } while (z != 0);
++            out[at++] = '%';
++            while (n > 0) {
++                out[at++] = zone[--n];
++            }
++        }
++    } else {
++        return -1;
++    }
++    if ((ULONG)at + 1 > max) {
++        return -1;
++    }
++    memcpy(text, out, at);
++    text[at] = '\0';
++    return at;
++    AROS_LIBFUNC_EXIT
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH2(LONG, DNSSD_TextToAddress,
++
++/*  SYNOPSIS */
++        AROS_LHA(CONST_STRPTR, text, A0),
++        AROS_LHA(struct DNSSDAddress *, address, A1),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 21, DNSSD)
++
++/*  FUNCTION
++        Text as an address, for DNSSD_HostAddress: four decimal numbers for
++        IPv4, groups of hexadecimal digits with at most one "::" for IPv6,
++        which may end in "%" and an interface index ("fe80::1%2").
++
++    RESULT
++        DNSSD_OK, or DNSSD_ERR_BADPARAM if text is not an address.
++
++    SEE ALSO
++        DNSSD_AddressToText()
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    const char *s = (const char *)text;
++    UWORD groups[8];
++    LONG count = 0, gap = -1, i;
++
++    if (s == NULL || address == NULL) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    memset(address, 0, sizeof(*address));
++    for (i = 0; s[i] != '\0' && s[i] != ':'; i++) {
++    }
++    if (s[i] == '\0') {
++        LONG part;
++
++        /* IPv4: four numbers */
++        for (part = 0; part < 4; part++) {
++            LONG value = decimal(&s, 255);
++
++            if (value < 0 || (part < 3 && *s++ != '.')) {
++                return DNSSD_ERR_BADPARAM;
++            }
++            address->da_Bytes[part] = (UBYTE)value;
++        }
++        if (*s != '\0') {
++            return DNSSD_ERR_BADPARAM;
++        }
++        address->da_Family = DNSSD_FAMILY_IPV4;
++        address->da_Length = 4;
++        return DNSSD_OK;
++    }
++    /* IPv6: groups, one "::", and a "%interface" */
++    if (s[0] == ':' && s[1] == ':') {
++        gap = 0;
++        s += 2;
++    }
++    while (*s != '\0' && *s != '%') {
++        LONG digits = 0, value = 0;
++
++        while (hex_value(*s) >= 0 && digits < 4) {
++            value = value * 16 + hex_value(*s++);
++            digits++;
++        }
++        if (digits == 0 || count == 8) {
++            return DNSSD_ERR_BADPARAM;
++        }
++        groups[count++] = (UWORD)value;
++        if (*s == ':') {
++            s++;
++            if (*s == ':') {
++                if (gap >= 0) {
++                    return DNSSD_ERR_BADPARAM;
++                }
++                gap = count;
++                s++;
++            } else if (*s == '\0' || *s == '%') {
++                return DNSSD_ERR_BADPARAM;
++            }
++        } else if (*s != '\0' && *s != '%') {
++            return DNSSD_ERR_BADPARAM;
++        }
++    }
++    if ((gap < 0 && count != 8) || (gap >= 0 && count > 7)) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    for (i = 0; i < count; i++) {
++        LONG at = (gap >= 0 && i >= gap) ? i + (8 - count) : i;
++
++        address->da_Bytes[2 * at] = (UBYTE)(groups[i] >> 8);
++        address->da_Bytes[2 * at + 1] = (UBYTE)groups[i];
++    }
++    if (*s == '%') {
++        LONG zone;
++
++        s++;
++        zone = decimal(&s, 0x7fffffff);
++        if (zone <= 0 || *s != '\0') {
++            return DNSSD_ERR_BADPARAM;
++        }
++        address->da_Interface = (ULONG)zone;
++    }
++    address->da_Family = DNSSD_FAMILY_IPV6;
++    address->da_Length = 16;
++    return DNSSD_OK;
++    AROS_LIBFUNC_EXIT
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH6(LONG, DNSSD_TXTAddItem,
++
++/*  SYNOPSIS */
++        AROS_LHA(APTR, txt, A0),
++        AROS_LHA(ULONG *, length, A1),
++        AROS_LHA(ULONG, max, D0),
++        AROS_LHA(CONST_STRPTR, key, A2),
++        AROS_LHA(CONST_APTR, value, A3),
++        AROS_LHA(ULONG, valueLength, D1),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 22, DNSSD)
++
++/*  FUNCTION
++        Appends an item to TXT data (RFC 6763 section 6), for DNSSD_TXT: a
++        string of its own, after its length - "key=value", the value
++        valueLength bytes of any value (binary allowed), or the key alone
++        when value is NULL (an attribute that is there or not). txt holds
++        *length bytes, at most max; *length grows by the item's.
++
++        A key is printable US-ASCII without "=" (0x20 to 0x7E), one to nine
++        characters recommended, 255 at most with its value.
++
++    RESULT
++        DNSSD_OK, DNSSD_ERR_TOOSMALL (the item does not fit in max bytes,
++        or is longer than 255) or DNSSD_ERR_BADPARAM (no key, or not one);
++        txt and *length unchanged then.
++
++    SEE ALSO
++        DNSSD_TXTValue()
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    UBYTE *to = txt;
++    ULONG keyLength, item, i;
++
++    if (to == NULL || length == NULL || key == NULL || key[0] == '\0' ||
++        (value == NULL && valueLength != 0) || *length > max) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    for (keyLength = 0; key[keyLength] != '\0'; keyLength++) {
++        if (key[keyLength] < 0x20 || key[keyLength] > 0x7e ||
++            key[keyLength] == '=' || keyLength == 255) {
++            return DNSSD_ERR_BADPARAM;
++        }
++    }
++    item = keyLength + (value != NULL ? 1 + valueLength : 0);
++    if (item > 255 || *length + 1 + item > max) {
++        return DNSSD_ERR_TOOSMALL;
++    }
++    to += *length;
++    *to++ = (UBYTE)item;
++    for (i = 0; i < keyLength; i++) {
++        *to++ = (UBYTE)key[i];
++    }
++    if (value != NULL) {
++        *to++ = '=';
++        memcpy(to, value, valueLength);
++    }
++    *length += 1 + item;
++    return DNSSD_OK;
++    AROS_LIBFUNC_EXIT
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH5(LONG, DNSSD_TXTValue,
++
++/*  SYNOPSIS */
++        AROS_LHA(CONST_APTR, txt, A0),
++        AROS_LHA(ULONG, length, D0),
++        AROS_LHA(CONST_STRPTR, key, A1),
++        AROS_LHA(APTR, value, A2),
++        AROS_LHA(ULONG, max, D1),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 23, DNSSD)
++
++/*  FUNCTION
++        The value of key in TXT data (length bytes: an event's de_TXT), the
++        first item of that key, keys compared without regard to ASCII case
++        (RFC 6763 section 6.4). At most max bytes of it are copied to value;
++        the value is not terminated, and may be binary.
++
++    RESULT
++        The value's length, which may be more than max (then max bytes were
++        copied); DNSSD_ERR_EMPTY when the key is there without a value
++        (no "="); DNSSD_ERR_NOTFOUND when it is not there, or the data is
++        not TXT data.
++
++    SEE ALSO
++        DNSSD_TXTAddItem()
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    const UBYTE *data = txt;
++    ULONG at = 0, keyLength;
++
++    if (data == NULL || key == NULL || (value == NULL && max != 0)) {
++        return DNSSD_ERR_NOTFOUND;
++    }
++    keyLength = strlen((const char *)key);
++    while (at < length) {
++        ULONG n = data[at++], i;
++        const UBYTE *item = data + at;
++
++        if (n > length - at) {
++            return DNSSD_ERR_NOTFOUND;  /* a string longer than the data */
++        }
++        at += n;
++        if (n < keyLength || (n > keyLength && item[keyLength] != '=')) {
++            continue;
++        }
++        for (i = 0; i < keyLength; i++) {
++            UBYTE a = item[i], b = (UBYTE)key[i];
++
++            if (a >= 'A' && a <= 'Z') {
++                a += 'a' - 'A';
++            }
++            if (b >= 'A' && b <= 'Z') {
++                b += 'a' - 'A';
++            }
++            if (a != b) {
++                break;
++            }
++        }
++        if (i < keyLength) {
++            continue;
++        }
++        if (n == keyLength) {
++            return DNSSD_ERR_EMPTY;     /* the key alone */
++        }
++        n -= keyLength + 1;
++        memcpy(value, item + keyLength + 1, n < max ? n : max);
++        return (LONG)n;
++    }
++    return DNSSD_ERR_NOTFOUND;
++    AROS_LIBFUNC_EXIT
++}
+diff --git a/workbench/network/mdns/dnssd/mmakefile.src b/workbench/network/mdns/dnssd/mmakefile.src
+index 622787032352d568ff3dc5de7f59ab98c66875a2..19df5d185b718d7f67991a6dde28e1e0d40a9ed2 100644
+--- a/workbench/network/mdns/dnssd/mmakefile.src
++++ b/workbench/network/mdns/dnssd/mmakefile.src
+@@ -13,6 +13,6 @@ USER_INCLUDES := -I$(SRCDIR)/$(CURDIR)/..
+ 
+ %build_module mmake=workbench-network-mdns-dnssd \
+     modname=dnssd modtype=library \
+-    files="dnssd_api ../dnssd_ipc"
++    files="dnssd_api dnssd_find dnssd_text ../dnssd_ipc"
+ 
+ %common
+diff --git a/workbench/network/mdns/dnssd_server.c b/workbench/network/mdns/dnssd_server.c
+index ead1094a4a3573f991c73a16448857807f5516a1..fc6ff8228db22bfcfd0ce4e981e05db39b34cdda 100644
+--- a/workbench/network/mdns/dnssd_server.c
++++ b/workbench/network/mdns/dnssd_server.c
+@@ -287,6 +287,36 @@ push_event(struct DNSSDServer *sv, struct ServerOperation *op,
+     }
+ }
+ 
++/*
++ * What a browse found in the cache before it began is told in parts, half
++ * a session's queue at a time, as the session reads (B81): told at once,
++ * more instances than the queue holds would overflow it, the session would
++ * read LOST, begin its browse again and overflow it again, round and round.
++ * What comes after the browse began is told as it comes.
++ */
++static void
++replay(struct DNSSDServer *sv, struct MDNSDaemon *md, UWORD sslot)
++{
++    struct ServerSession *ss = &sv->sv_Sessions[sslot];
++    ULONG i;
++
++    for (i = 0; i < sv->sv_OperationLimit; i++) {
++        struct ServerOperation *op = sv->sv_Operations[i];
++        ULONG budget;
++
++        if (op == NULL || op->so_Session != sslot || op->so_Kind != OP_BROWSE ||
++            op->so_Watch[0] == NULL) {
++            continue;
++        }
++        if (ss->ss_Queued >= SESSION_EVENTS / 2 ||
++            ss->ss_QueuedBytes >= sv->sv_EventBytes / 2) {
++            return;                     /* at the next read */
++        }
++        budget = SESSION_EVENTS / 2 - ss->ss_Queued;
++        mdnsCacheReplay(md, op->so_Watch[0], budget);
++    }
++}
++
+ static void
+ end_operation(struct DNSSDServer *sv, struct ServerOperation *op)
+ {
+@@ -888,8 +918,9 @@ start_operation(struct MDNSDaemon *md, struct ServerSession *ss, LONG sslot,
+     }
+         /* fall through: a subtype's PTRs name instances of the base type: the base is
+          * what follows "<subtype>._sub" (RFC 6763 section 7.1) */
+-        op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_PTR,
++        op->so_Watch[0] = mdnsCacheWatchPaced(md, op->so_Name, DNS_TYPE_PTR,
+             op->so_Interface, browse_notify, op);
++        replay(sv, md, (UWORD)sslot);
+         break;
+     default:
+         op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_SRV,
+@@ -1091,6 +1122,7 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+         r->result = DNSSD_OK;
+         break;
+     case DNSSD_IPC_READ:
++        replay(sv, md, (UWORD)slot);    /* the browses' cache, as they read */
+         r->result = read_event(ss, msg, md->md_DaemonID);
+         break;
+     case DNSSD_IPC_UPDATE: {
+diff --git a/workbench/network/mdns/include/dnssd/dnssd.h b/workbench/network/mdns/include/dnssd/dnssd.h
+index e630d43e4407f70e43e6d15c571e996621f5d998..db45a87cbf85ffec4816cec052f61ff9ce730e3a 100644
+--- a/workbench/network/mdns/include/dnssd/dnssd.h
++++ b/workbench/network/mdns/include/dnssd/dnssd.h
+@@ -25,7 +25,7 @@
+ #include <utility/tagitem.h>
+ 
+ #define DNSSDNAME           "dnssd.library"
+-#define DNSSD_VERSION       1
++#define DNSSD_VERSION       2   /* 2: DNSSD_FindA() */
+ 
+ /* Results: DNSSD_OK, or a negative error. */
+ #define DNSSD_OK            0
+@@ -91,8 +91,10 @@ struct DNSSDAddress
+ #define DNSSD_EVENT_REGISTERED  8   /* Register: announced under de_Instance - again if a conflict renamed it */
+ #define DNSSD_EVENT_END         9   /* the operation is over: de_Result says how (DNSSD_OK, DNSSD_ERR_TIMEOUT, ...) */
+ #define DNSSD_EVENT_LOST        10  /* events were dropped: start the operation again */
++#define DNSSD_EVENT_FOUND       11  /* Find: an instance, reachable on its links (version 2) */
+ 
+-#define DNSSD_EVENTF_REMOVED    0x00000008  /* TYPE, ADDRESS, RECORD: what it reports is gone */
++#define DNSSD_EVENTF_REMOVED    0x00000008  /* TYPE, ADDRESS, RECORD, FOUND: what it reports is gone */
++#define DNSSD_EVENTF_CHANGED    0x00000010  /* FOUND: told before, it says something else now */
+ 
+ #define DNSSD_EVENT_VERSION     2
+ 
+@@ -155,6 +157,8 @@ struct DNSSDEvent
+                                                  * 8; an IPv6 link-local one with its da_Interface */
+ #define DNSSD_TimeToLive    (DNSSD_Dummy + 12)  /* Register, Update: seconds its records live, 1-4500;
+                                                  * default 120 for the host's, 4500 for the others */
++#define DNSSD_FindFollow    (DNSSD_Dummy + 13)  /* Find: instances followed at a time, default 16 */
++#define DNSSD_FindResolve   (DNSSD_Dummy + 14)  /* Find: others resolved once at a time, default 4 */
+ 
+ /* DNSSD_GetStatusA() */
+ #define DNSSD_Status_Incarnation (DNSSD_Dummy + 0x100)  /* ULONG *: mdnsd's incarnation */
+diff --git a/workbench/network/mdns/mdns_cache.c b/workbench/network/mdns/mdns_cache.c
+index 2af819a9d477e62f0c2c4d33d19e4d3209b4ddfb..f2fc5cd22771bd1e2129fc63054518a09721300d 100644
+--- a/workbench/network/mdns/mdns_cache.c
++++ b/workbench/network/mdns/mdns_cache.c
+@@ -47,6 +47,11 @@ struct CacheWatch
+     struct CacheQuestion *cw_Question;
+     MDNSCacheNotify     cw_Notify;
+     APTR                cw_Data;
++    /* what was in the cache when it began (records up to cw_Upto) is told
++     * up to cw_Told: a record between the two is told by the replay, not
++     * as it comes and goes */
++    ULONG               cw_Told;
++    ULONG               cw_Upto;
+ };
+ 
+ struct CacheQuestion
+@@ -82,6 +87,7 @@ struct MDNSCache
+     ULONG           mc_Bytes;
+     ULONG           mc_Limit;       /* mc_Bytes at most */
+     ULONG           mc_Seed;
++    ULONG           mc_Seq;         /* the last record's ce_Seq */
+     BOOL            mc_Notifying;
+ };
+ 
+@@ -158,28 +164,14 @@ matches(const struct CacheQuestion *q, const struct MDNSCacheEntry *e)
+         mdnsWireNameEqual(q->cq_Name, e->ce_Name);
+ }
+ 
++/* The watches ended while being told are freed now, and the questions
++ * nobody watches any more. */
+ static void
+-tell(struct MDNSCache *c, const struct MDNSCacheEntry *e, BOOL added)
++sweep(struct MDNSCache *c)
+ {
+     struct CacheQuestion *q, *qn;
+     struct CacheWatch *w, *wn;
+ 
+-    /* a watch may end itself (or another) from its function */
+-    c->mc_Notifying = TRUE;
+-    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
+-         (qn = (struct CacheQuestion *)q->cq_Node.mln_Succ) != NULL; q = qn) {
+-        if (!matches(q, e)) {
+-            continue;
+-        }
+-        for (w = (struct CacheWatch *)q->cq_Watches.mlh_Head;
+-             (wn = (struct CacheWatch *)w->cw_Node.mln_Succ) != NULL; w = wn) {
+-            if (w->cw_Notify != NULL) {
+-                w->cw_Notify(w->cw_Data, e, added);
+-            }
+-        }
+-    }
+-    c->mc_Notifying = FALSE;
+-    /* the watches ended while being told are freed now */
+     for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
+          (qn = (struct CacheQuestion *)q->cq_Node.mln_Succ) != NULL; q = qn) {
+         for (w = (struct CacheWatch *)q->cq_Watches.mlh_Head;
+@@ -196,6 +188,37 @@ tell(struct MDNSCache *c, const struct MDNSCacheEntry *e, BOOL added)
+     }
+ }
+ 
++static void
++tell(struct MDNSCache *c, const struct MDNSCacheEntry *e, BOOL added)
++{
++    struct CacheQuestion *q, *qn;
++    struct CacheWatch *w, *wn;
++    BOOL outer = !c->mc_Notifying;
++
++    /* a watch may end itself (or another) from its function, or begin
++     * another: what ended is freed only by the outermost telling */
++    c->mc_Notifying = TRUE;
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         (qn = (struct CacheQuestion *)q->cq_Node.mln_Succ) != NULL; q = qn) {
++        if (!matches(q, e)) {
++            continue;
++        }
++        for (w = (struct CacheWatch *)q->cq_Watches.mlh_Head;
++             (wn = (struct CacheWatch *)w->cw_Node.mln_Succ) != NULL; w = wn) {
++            /* a record its replay has not told yet: told by the replay,
++             * as it is then - not before, nor its end */
++            if (w->cw_Notify != NULL &&
++                !(e->ce_Seq > w->cw_Told && e->ce_Seq <= w->cw_Upto)) {
++                w->cw_Notify(w->cw_Data, e, added);
++            }
++        }
++    }
++    if (outer) {
++        c->mc_Notifying = FALSE;
++        sweep(c);
++    }
++}
++
+ static void
+ drop(struct MDNSCache *c, struct MDNSCacheEntry *e)
+ {
+@@ -335,6 +358,8 @@ mdnsCacheRecord(const struct MDNSDaemon *md, const UBYTE *pkt, LONG length,
+     e->ce_Received = now;
+     e->ce_Expires = expires;
+     e->ce_Flags = local ? MDNS_CACHE_LOCAL : 0;
++    /* in the order they came: mc_Records stays in ce_Seq order */
++    e->ce_Seq = ++c->mc_Seq;
+     AddTail((struct List *)&c->mc_Records, (struct Node *)e);
+     c->mc_Bytes += e->ce_Size;
+     tell(c, e, TRUE);
+@@ -606,14 +631,13 @@ mdnsCacheDropLocal(const struct MDNSDaemon *md, const UBYTE *owner,
+     }
+ }
+ 
+-APTR
+-mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+-    ULONG link, MDNSCacheNotify notify, APTR data)
++static struct CacheWatch *
++watch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type, ULONG link,
++    MDNSCacheNotify notify, APTR data)
+ {
+     struct MDNSCache *c = md->md_Cache;
+     struct CacheQuestion *q;
+     struct CacheWatch *w;
+-    struct MDNSCacheEntry *e, *next;
+     LONG namelen = mdnsWireNameLength(name);
+ 
+     if (c == NULL || namelen < 0 || notify == NULL) {
+@@ -648,15 +672,79 @@ mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     w->cw_Question = q;
+     w->cw_Notify = notify;
+     w->cw_Data = data;
++    /* what the cache holds now is the replay's to tell */
++    w->cw_Upto = c->mc_Seq;
+     AddTail((struct List *)&q->cq_Watches, (struct Node *)w);
++    return w;
++}
++
++APTR
++mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
++    ULONG link, MDNSCacheNotify notify, APTR data)
++{
++    struct CacheWatch *w = watch(md, name, type, link, notify, data);
++
+     /* what is known already, at once */
++    if (w != NULL) {
++        mdnsCacheReplay(md, w, (ULONG)~0);
++    }
++    return w;
++}
++
++APTR
++mdnsCacheWatchPaced(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
++    ULONG link, MDNSCacheNotify notify, APTR data)
++{
++    return watch(md, name, type, link, notify, data);
++}
++
++BOOL
++mdnsCacheReplay(const struct MDNSDaemon *md, APTR handle, ULONG budget)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct CacheWatch *w = handle;
++    struct MDNSCacheEntry *e;
++    ULONG now = mdnsTicks();
++    BOOL left, outer;
++
++    if (c == NULL || w == NULL || w->cw_Notify == NULL) {
++        return FALSE;
++    }
++    /* the records come in ce_Seq order: on from the last one told. A watch
++     * may be begun from a notify function (a resolve's address watches):
++     * only the outermost telling frees what ended */
++    outer = !c->mc_Notifying;
++    c->mc_Notifying = TRUE;
+     for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
+-         (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
+-        if (matches(q, e) && alive(e, mdnsTicks())) {
+-            notify(data, e, TRUE);
++         e->ce_Node.mln_Succ != NULL && w->cw_Told < w->cw_Upto &&
++         w->cw_Notify != NULL;
++         e = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) {
++        if (e->ce_Seq <= w->cw_Told) {
++            continue;
++        }
++        if (e->ce_Seq > w->cw_Upto) {
++            break;
++        }
++        if (matches(w->cw_Question, e) && alive(e, now)) {
++            if (budget == 0) {
++                break;
++            }
++            budget--;
++            w->cw_Told = e->ce_Seq;
++            w->cw_Notify(w->cw_Data, e, TRUE);
++        } else {
++            w->cw_Told = e->ce_Seq;
+         }
+     }
+-    return w;
++    if (e->ce_Node.mln_Succ == NULL || (e->ce_Seq > w->cw_Upto)) {
++        w->cw_Told = w->cw_Upto;        /* all of it told */
++    }
++    left = w->cw_Notify != NULL && w->cw_Told < w->cw_Upto;
++    if (outer) {
++        c->mc_Notifying = FALSE;
++        sweep(c);
++    }
++    return left;
+ }
+ 
+ void
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 411652d4eec97b4b62d394d9e6070affb7e3497e..7108299b525b34ceed5e46ea1c83a94d7faf622f 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -266,6 +266,7 @@ struct MDNSCacheEntry
+     UWORD           ce_DataLength;
+     UBYTE           ce_Flags;
+     UBYTE           ce_Refresh;     /* refreshes asked: 0-4 */
++    ULONG           ce_Seq;         /* the order records came in, from 1 */
+ };
+ 
+ /* Told of a record that matches a watch as it comes (added) and goes. */
+@@ -280,6 +281,14 @@ void mdnsCacheTick(struct MDNSDaemon *md);
+ void mdnsCacheLinksChanged(const struct MDNSDaemon *md);
+ APTR mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     ULONG link, MDNSCacheNotify notify, APTR data);
++/* The same, telling what is known already only as mdnsCacheReplay() asks:
++ * for a watch that may match more records than its reader takes at once
++ * (a browse: B81). */
++APTR mdnsCacheWatchPaced(const struct MDNSDaemon *md, const UBYTE *name,
++    UWORD type, ULONG link, MDNSCacheNotify notify, APTR data);
++/* Tells a paced watch up to budget more of the records it found; TRUE
++ * while some are left. */
++BOOL mdnsCacheReplay(const struct MDNSDaemon *md, APTR watch, ULONG budget);
+ void mdnsCacheUnwatch(const struct MDNSDaemon *md, APTR watch);
+ void mdnsCacheDropLocal(const struct MDNSDaemon *md, const UBYTE *owner,
+     const UBYTE *target);
+diff --git a/workbench/network/mdns/tools/dnssd.c b/workbench/network/mdns/tools/dnssd.c
+index a1888f00d0815090369ed17a0599cad2871be76d..980039096c7fab1b46acebe74f309235a876b43a 100644
+--- a/workbench/network/mdns/tools/dnssd.c
++++ b/workbench/network/mdns/tools/dnssd.c
+@@ -173,7 +173,7 @@ DSPrintService(CONST_STRPTR action, const struct SDService *sv)
+ 
+     SDPrintf("%-8s %-28s %-22s ", action, sv->sv_Name, sv->sv_Type);
+     if (sv->sv_AddressCount != 0) {
+-        SDAddressText(&sv->sv_Addresses[0], address, (LONG)sizeof(address));
++        DNSSD_AddressToText(&sv->sv_Addresses[0], (STRPTR)address, sizeof(address));
+     } else {
+         SDStrCopy(address, "-", (LONG)sizeof(address));
+     }
+@@ -251,7 +251,7 @@ DSPrintAddress(const struct DNSSDAddress *a)
+ {
+     char text[64];
+ 
+-    SDAddressText(a, text, (LONG)sizeof(text));
++    DNSSD_AddressToText(a, (STRPTR)text, sizeof(text));
+     SDPrintf("%s", text);
+ }
+ 
+@@ -324,7 +324,7 @@ DSPrintZone(const struct SDService *sv)
+             struct DNSSDAddress a = sv->sv_Addresses[i];
+ 
+             a.da_Interface = 0;             /* a zone is no part of the record */
+-            SDAddressText(&a, text, (LONG)sizeof(text));
++            DNSSD_AddressToText(&a, (STRPTR)text, sizeof(text));
+             SDPrintf("%s.\t%s\t%s\n", sv->sv_Target, (CONST_STRPTR)
+                 (a.da_Family == DNSSD_FAMILY_IPV4 ? "A" : "AAAA"), text);
+         }
+@@ -718,8 +718,7 @@ DSRun(int argc, char **argv)
+         SDPrintf(SDMsg(MSG_DNSSD_NEEDS_R));
+         return 5;
+     }
+-    if (SDStrEqual(argv[1], "-P") &&
+-        (argc < 8 || !SDParseAddress(argv[7], &proxyAddr))) {
++    if (SDStrEqual(argv[1], "-P") && argc < 8) {
+         SDPrintf(SDMsg(MSG_DNSSD_NEEDS_P));
+         return 5;
+     }
+@@ -742,6 +741,13 @@ DSRun(int argc, char **argv)
+         SDAppPrintNoLibrary();
+         return 20;
+     }
++    /* the library reads the address */
++    if (SDStrEqual(argv[1], "-P") &&
++        DNSSD_TextToAddress((CONST_STRPTR)argv[7], &proxyAddr) != DNSSD_OK) {
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_P));
++        SDAppClose();
++        return 5;
++    }
+     if (SDStrEqual(argv[1], "-V")) {
+         result = DSVersion();
+     } else if (SDStrEqual(argv[1], "-E")) {
+diff --git a/workbench/network/mdns/tools/handshake.c b/workbench/network/mdns/tools/handshake.c
+index ca1b1e3cac3f3863e74a42a1fb5990c1c467edd7..2717f9493ec42aa42f1e1976abdf2b1b3ec29f66 100644
+--- a/workbench/network/mdns/tools/handshake.c
++++ b/workbench/network/mdns/tools/handshake.c
+@@ -90,7 +90,7 @@ HandshakeReport(CONST_STRPTR name, const struct DNSSDEvent *e)
+     for (i = 0; i < count; i++) {
+         char text[64];
+ 
+-        SDAddressText(&addresses[i], text, (LONG)sizeof(text));
++        DNSSD_AddressToText(&addresses[i], (STRPTR)text, sizeof(text));
+         SDPrintf(SDMsg(MSG_HANDSHAKE_IP), text);
+     }
+     SDPrintf(SDMsg(MSG_HANDSHAKE_PORT), (LONG)e->de_Port);
+diff --git a/workbench/network/mdns/tools/nearby.c b/workbench/network/mdns/tools/nearby.c
+index f1fa5c588e39ce92bea45bc561892cc4fe55da5c..6f26bb538d639687720f39c8b533245ad5a7874e 100644
+--- a/workbench/network/mdns/tools/nearby.c
++++ b/workbench/network/mdns/tools/nearby.c
+@@ -122,7 +122,7 @@ NearbyPrint(const struct SDService *sv, BOOL gone, BOOL raw, BOOL ports)
+         for (i = 0; i < sv->sv_AddressCount; i++) {
+             char text[64];
+ 
+-            SDAddressText(&sv->sv_Addresses[i], text, (LONG)sizeof(text));
++            DNSSD_AddressToText(&sv->sv_Addresses[i], (STRPTR)text, sizeof(text));
+             SDPrintf("%s%s", (CONST_STRPTR)(i != 0 ? ", " : ""), text);
+         }
+         SDPrintf(")");
+diff --git a/workbench/network/mdns/tools/sd_common.c b/workbench/network/mdns/tools/sd_common.c
+index 6d4b8d10a469f0b825514341e9ca52bf15126db9..b949a02dde1f4e1850f6e9d36101c2a01db4775a 100644
+--- a/workbench/network/mdns/tools/sd_common.c
++++ b/workbench/network/mdns/tools/sd_common.c
+@@ -267,184 +267,6 @@ hex_value(char c)
+     return -1;
+ }
+ 
+-void
+-SDAddressText(const struct DNSSDAddress *a, char *text, LONG max)
+-{
+-    static const char hex[] = "0123456789abcdef";
+-    char out[64];
+-    LONG at = 0, i, best = -1, bestLength = 0;
+-
+-    if (a->da_Family == DNSSD_FAMILY_IPV4) {
+-        for (i = 0; i < 4; i++) {
+-            UBYTE b = a->da_Bytes[i];
+-
+-            if (i != 0) {
+-                out[at++] = '.';
+-            }
+-            if (b >= 100) {
+-                out[at++] = (char)('0' + b / 100);
+-            }
+-            if (b >= 10) {
+-                out[at++] = (char)('0' + (b / 10) % 10);
+-            }
+-            out[at++] = (char)('0' + b % 10);
+-        }
+-        out[at] = '\0';
+-        SDStrCopy(text, out, max);
+-        return;
+-    }
+-    /* the longest run of zero groups as "::" (RFC 5952) */
+-    for (i = 0; i < 8; ) {
+-        LONG j = i;
+-
+-        while (j < 8 && a->da_Bytes[2 * j] == 0 && a->da_Bytes[2 * j + 1] == 0) {
+-            j++;
+-        }
+-        if (j - i > bestLength && j - i > 1) {
+-            best = i;
+-            bestLength = j - i;
+-        }
+-        i = j == i ? i + 1 : j;
+-    }
+-    for (i = 0; i < 8; i++) {
+-        UWORD g = (UWORD)((a->da_Bytes[2 * i] << 8) | a->da_Bytes[2 * i + 1]);
+-        LONG shift;
+-        BOOL lead = TRUE;
+-
+-        if (i == best) {
+-            out[at++] = ':';
+-            out[at++] = ':';
+-            i += bestLength - 1;
+-            continue;
+-        }
+-        if (i != 0 && i != best + bestLength) {
+-            out[at++] = ':';
+-        }
+-        for (shift = 12; shift >= 0; shift -= 4) {
+-            UBYTE d = (UBYTE)((g >> shift) & 15);
+-
+-            if (d == 0 && lead && shift != 0) {
+-                continue;
+-            }
+-            lead = FALSE;
+-            out[at++] = hex[d];
+-        }
+-    }
+-    out[at] = '\0';
+-    SDStrCopy(text, out, max);
+-    if (a->da_Bytes[0] == 0xfe && (a->da_Bytes[1] & 0xc0) == 0x80 &&
+-        a->da_Interface != 0) {
+-        char zone[12];
+-        ULONG z = a->da_Interface;
+-        LONG n = 0;
+-
+-        do {
+-            zone[n++] = (char)('0' + z % 10);
+-            z /= 10;
+-        } while (z != 0 && n < 11);
+-        at = SDStrLen(text);
+-        if (at + 1 + n < max) {
+-            LONG k;
+-
+-            text[at++] = '%';
+-            for (k = n - 1; k >= 0; k--) {
+-                text[at++] = zone[k];
+-            }
+-            text[at] = '\0';
+-        }
+-    }
+-}
+-
+-BOOL
+-SDParseAddress(const char *s, struct DNSSDAddress *a)
+-{
+-    UWORD groups[8];
+-    LONG count = 0, gap = -1, i;
+-    LONG value;
+-
+-    a->da_Interface = 0;
+-    for (i = 0; i < 16; i++) {
+-        a->da_Bytes[i] = 0;
+-    }
+-    /* IPv4: four numbers */
+-    for (i = 0; s[i] != '\0' && s[i] != ':'; i++) {
+-    }
+-    if (s[i] == '\0') {
+-        const char *p = s;
+-        LONG part;
+-
+-        for (part = 0; part < 4; part++) {
+-            value = 0;
+-            if (*p < '0' || *p > '9') {
+-                return FALSE;
+-            }
+-            for (; *p >= '0' && *p <= '9'; p++) {
+-                value = value * 10 + (*p - '0');
+-                if (value > 255) {
+-                    return FALSE;
+-                }
+-            }
+-            if (part < 3 && *p++ != '.') {
+-                return FALSE;
+-            }
+-            a->da_Bytes[part] = (UBYTE)value;
+-        }
+-        a->da_Family = DNSSD_FAMILY_IPV4;
+-        a->da_Length = 4;
+-        return *p == '\0';
+-    }
+-    /* IPv6: groups, one "::", and a "%interface" */
+-    if (s[0] == ':' && s[1] == ':') {
+-        gap = 0;
+-        s += 2;
+-    }
+-    while (*s != '\0' && *s != '%') {
+-        LONG digits = 0;
+-
+-        value = 0;
+-        while (hex_value(*s) >= 0 && digits < 4) {
+-            value = value * 16 + hex_value(*s++);
+-            digits++;
+-        }
+-        if (digits == 0 || count == 8) {
+-            return FALSE;
+-        }
+-        groups[count++] = (UWORD)value;
+-        if (*s == ':') {
+-            s++;
+-            if (*s == ':') {
+-                if (gap >= 0) {
+-                    return FALSE;
+-                }
+-                gap = count;
+-                s++;
+-            } else if (*s == '\0' || *s == '%') {
+-                return FALSE;
+-            }
+-        } else if (*s != '\0' && *s != '%') {
+-            return FALSE;
+-        }
+-    }
+-    if ((gap < 0 && count != 8) || (gap >= 0 && count > 7)) {
+-        return FALSE;
+-    }
+-    for (i = 0; i < count; i++) {
+-        LONG at = (gap >= 0 && i >= gap) ? i + (8 - count) : i;
+-
+-        a->da_Bytes[2 * at] = (UBYTE)(groups[i] >> 8);
+-        a->da_Bytes[2 * at + 1] = (UBYTE)groups[i];
+-    }
+-    if (*s == '%') {
+-        if (!SDParseNum(s + 1, &value) || value == 0) {
+-            return FALSE;
+-        }
+-        a->da_Interface = (ULONG)value;
+-    }
+-    a->da_Family = DNSSD_FAMILY_IPV6;
+-    a->da_Length = 16;
+-    return TRUE;
+-}
+-
+ /*------------------------------------------------------------------------*/
+ /* Native string helpers (no string.h) */
+ 
+@@ -533,15 +355,15 @@ SDParseNum(const char *s, LONG *value)
+ LONG
+ SDTXTFromItems(UBYTE *txt, LONG max, char **items)
+ {
+-    LONG pos = 0, i;
++    ULONG length = 0;
++    LONG i;
+ 
+     for (i = 0; items != NULL && items[i] != NULL; i++) {
++        /* the item, its escapes undone: a key, then "=" and its value */
++        UBYTE item[256];
+         const char *c = items[i];
+-        LONG start = pos++, n = 0;
++        LONG n = 0, equals = -1;
+ 
+-        if (start >= max) {
+-            return -1;
+-        }
+         while (*c != '\0') {
+             UBYTE b = (UBYTE)*c++;
+ 
+@@ -555,16 +377,26 @@ SDTXTFromItems(UBYTE *txt, LONG max, char **items)
+                 } else {
+                     return -1;
+                 }
++            } else if (b == '=' && equals < 0) {
++                equals = n;
+             }
+-            if (n == 255 || pos >= max) {
++            if (n == 255) {
+                 return -1;
+             }
+-            txt[pos++] = b;
+-            n++;
++            item[n++] = b;
++        }
++        if (equals >= 0) {
++            item[equals] = '\0';
++        } else {
++            item[n] = '\0';
++        }
++        if (DNSSD_TXTAddItem(txt, &length, (ULONG)max, (CONST_STRPTR)item,
++                equals >= 0 ? item + equals + 1 : NULL,
++                equals >= 0 ? (ULONG)(n - equals - 1) : 0) != DNSSD_OK) {
++            return -1;
+         }
+-        txt[start] = (UBYTE)n;
+     }
+-    return pos;
++    return (LONG)length;
+ }
+ 
+ void
+@@ -768,316 +600,120 @@ SDEventAddresses(const struct DNSSDEvent *e, struct DNSSDAddress *out,
+ }
+ 
+ /*------------------------------------------------------------------------*/
+-/* A browse that resolves what it finds */
+-
+-struct SDFinderInstance
+-{
+-    char                fi_Name[64];
+-    char                fi_Type[256];
+-    ULONG               fi_Interface;
+-    DNSSDOperationRef   fi_Resolve;
+-    ULONG               fi_ResolveID;
+-    BOOL                fi_Following;   /* fi_Resolve runs until cancelled */
+-    BOOL                fi_Waiting;     /* not yet resolved once */
+-    BOOL                fi_Told;        /* its ADD was told */
+-    struct SDService    fi_Service;
+-};
+-
+-static void
+-bytes_clear(APTR to, ULONG size)
+-{
+-    UBYTE *b = to;
+-
+-    while (size-- != 0) {
+-        *b++ = 0;
+-    }
+-}
+-
+-static BOOL
+-bytes_equal(CONST_APTR a, CONST_APTR b, ULONG size)
+-{
+-    const UBYTE *x = a, *y = b;
+-
+-    while (size-- != 0) {
+-        if (*x++ != *y++) {
+-            return FALSE;
+-        }
+-    }
+-    return TRUE;
+-}
+-
+-/* Resolves that follow (following), or that resolve once, running now. */
+-static LONG
+-finder_resolving(const struct SDFinder *f, BOOL following)
+-{
+-    LONG i, n = 0;
+-
+-    for (i = 0; i < SD_FINDER_INSTANCES; i++) {
+-        const struct SDFinderInstance *fi = f->bf_Instances[i];
+-
+-        if (fi != NULL && fi->fi_Resolve != NULL && fi->fi_Following == following) {
+-            n++;
+-        }
+-    }
+-    return n;
+-}
+-
+-static BOOL
+-finder_resolve(struct SDFinder *f, struct SDFinderInstance *fi, BOOL follow)
+-{
+-    /* a time limit of 0: until it is cancelled */
+-    if (DNSSD_Resolve(f->bf_Session->bs_Session, (CONST_STRPTR)fi->fi_Name,
+-            (CONST_STRPTR)fi->fi_Type, &fi->fi_Resolve,
+-            DNSSD_Interface, fi->fi_Interface,
+-            DNSSD_Timeout, follow ? 0 : 5, TAG_DONE) != DNSSD_OK) {
+-        fi->fi_Resolve = NULL;
+-        return FALSE;
+-    }
+-    fi->fi_ResolveID = DNSSD_OperationID(fi->fi_Resolve);
+-    fi->fi_Following = follow;
+-    fi->fi_Waiting = FALSE;
+-    return TRUE;
+-}
+-
+-/* While there is room, instances not followed are followed - those not yet
+- * resolved first; past it, those not yet resolved are resolved once, up to
+- * SD_FINDER_RESOLVES at a time. */
+-static void
+-finder_resolve_next(struct SDFinder *f)
+-{
+-    LONG pass, i;
+-
+-    for (pass = 0; pass < 2; pass++) {
+-        for (i = 0; i < SD_FINDER_INSTANCES &&
+-                 finder_resolving(f, TRUE) < SD_FINDER_FOLLOWED; i++) {
+-            struct SDFinderInstance *fi = f->bf_Instances[i];
+-
+-            if (fi != NULL && fi->fi_Resolve == NULL &&
+-                fi->fi_Waiting == (pass == 0)) {
+-                finder_resolve(f, fi, TRUE);
+-            }
+-        }
+-    }
+-    for (i = 0; i < SD_FINDER_INSTANCES &&
+-             finder_resolving(f, FALSE) < SD_FINDER_RESOLVES; i++) {
+-        struct SDFinderInstance *fi = f->bf_Instances[i];
+-
+-        if (fi != NULL && fi->fi_Resolve == NULL && fi->fi_Waiting) {
+-            finder_resolve(f, fi, FALSE);
+-        }
+-    }
+-}
+-
+-static void
+-finder_cancel(struct SDFinderInstance *fi)
+-{
+-    if (fi->fi_Resolve != NULL) {
+-        DNSSD_Cancel(fi->fi_Resolve);
+-        fi->fi_Resolve = NULL;
+-    }
+-}
++/* A browse that resolves what it finds: dnssd.library's find, or, for the
++ * types on the link, a browse */
+ 
+ LONG
+ SDFinderStart(struct SDFinder *f, struct SDSession *s, CONST_STRPTR type)
+ {
+     char base[256], subtype[64];
+-    LONG i, at;
++    LONG at;
+     LONG rc;
+ 
+     f->bf_Session = s;
+-    f->bf_Browse = NULL;
+-    for (i = 0; i < SD_FINDER_INSTANCES; i++) {
+-        f->bf_Instances[i] = NULL;
+-    }
++    f->bf_Operation = NULL;
+     f->bf_Types = SDStrEqual((const char *)type, SD_TYPE_SERVICES);
+-    /* "_printer._sub._ipp._tcp": the subtype, and the type it is of */
+-    SDStrCopy(base, (const char *)type, (LONG)sizeof(base));
+-    subtype[0] = '\0';
+-    for (at = 0; base[at] != '\0' && base[at] != '.'; at++) {
+-    }
+-    if (base[at] == '.' && base[at + 1] == '_' && base[at + 2] == 's' &&
+-        base[at + 3] == 'u' && base[at + 4] == 'b' && base[at + 5] == '.' &&
+-        at < (LONG)sizeof(subtype)) {
+-        base[at] = '\0';
+-        SDStrCopy(subtype, base, (LONG)sizeof(subtype));
+-        SDStrCopy(base, (const char *)type + at + 6, (LONG)sizeof(base));
+-    }
+-    if (subtype[0] != '\0') {
+-        rc = DNSSD_Browse(s->bs_Session, (CONST_STRPTR)base, &f->bf_Browse,
+-            DNSSD_Subtype, (IPTR)subtype, TAG_DONE);
++    if (f->bf_Types) {
++        rc = DNSSD_Browse(s->bs_Session, type, &f->bf_Operation, TAG_DONE);
+     } else {
+-        rc = DNSSD_Browse(s->bs_Session, (CONST_STRPTR)base, &f->bf_Browse,
++        /* "_printer._sub._ipp._tcp": the subtype, and the type it is of */
++        SDStrCopy(base, (const char *)type, (LONG)sizeof(base));
++        subtype[0] = '\0';
++        for (at = 0; base[at] != '\0' && base[at] != '.'; at++) {
++        }
++        if (base[at] == '.' && base[at + 1] == '_' && base[at + 2] == 's' &&
++            base[at + 3] == 'u' && base[at + 4] == 'b' && base[at + 5] == '.' &&
++            at < (LONG)sizeof(subtype)) {
++            base[at] = '\0';
++            SDStrCopy(subtype, base, (LONG)sizeof(subtype));
++            SDStrCopy(base, (const char *)type + at + 6, (LONG)sizeof(base));
++        }
++        rc = DNSSD_Find(s->bs_Session, (CONST_STRPTR)base, &f->bf_Operation,
++            DNSSD_FindFollow, SD_FINDER_FOLLOWED,
++            DNSSD_FindResolve, SD_FINDER_RESOLVES,
++            subtype[0] != '\0' ? DNSSD_Subtype : TAG_IGNORE, (IPTR)subtype,
+             TAG_DONE);
+     }
+     if (rc == DNSSD_OK) {
+-        f->bf_BrowseID = DNSSD_OperationID(f->bf_Browse);
++        f->bf_ID = DNSSD_OperationID(f->bf_Operation);
+     } else {
+-        f->bf_Browse = NULL;
++        f->bf_Operation = NULL;
+     }
+     return rc;
+ }
+ 
+-static struct SDFinderInstance *
+-finder_of_resolve(const struct SDFinder *f, ULONG id)
+-{
+-    LONG i;
+-
+-    for (i = 0; i < SD_FINDER_INSTANCES; i++) {
+-        if (f->bf_Instances[i] != NULL && f->bf_Instances[i]->fi_Resolve != NULL &&
+-            f->bf_Instances[i]->fi_ResolveID == id) {
+-            return f->bf_Instances[i];
+-        }
+-    }
+-    return NULL;
+-}
+-
+-static LONG
+-finder_browsed(struct SDFinder *f, const struct DNSSDEvent *e,
+-    struct SDService *out)
++static void
++bytes_clear(APTR to, ULONG size)
+ {
+-    const UBYTE *label = SDEventPart(e, &e->de_Instance);
+-    char name[64], type[256];
+-    LONG i, slot = -1, n = (LONG)e->de_Instance.dr_Size;
+-
+-    if (label == NULL || n > 63) {
+-        return SD_FOUND_NONE;
+-    }
+-    for (i = 0; i < n; i++) {
+-        name[i] = (char)label[i];
+-    }
+-    name[n] = '\0';
+-    SDEventName(e, &e->de_Type, type, (LONG)sizeof(type));
+-    for (i = 0; i < SD_FINDER_INSTANCES; i++) {
+-        struct SDFinderInstance *fi = f->bf_Instances[i];
+-
+-        if (fi == NULL) {
+-            if (slot < 0) {
+-                slot = i;
+-            }
+-        } else if (fi->fi_Interface == e->de_Interface &&
+-                   SDStrEqual(fi->fi_Name, name) && SDStrEqual(fi->fi_Type, type)) {
+-            if (e->de_Kind == DNSSD_EVENT_REMOVE) {
+-                BOOL told = fi->fi_Told;
+-
+-                *out = fi->fi_Service;
+-                finder_cancel(fi);
+-                FreeVec(fi);
+-                f->bf_Instances[i] = NULL;
+-                finder_resolve_next(f);
+-                return told ? SD_FOUND_REMOVE : SD_FOUND_NONE;
+-            }
+-            return SD_FOUND_NONE;           /* known already */
+-        }
+-    }
+-    if (e->de_Kind != DNSSD_EVENT_ADD || slot < 0) {
+-        return SD_FOUND_NONE;
+-    }
+-    f->bf_Instances[slot] = AllocVec(sizeof(struct SDFinderInstance),
+-        MEMF_ANY | MEMF_CLEAR);
+-    if (f->bf_Instances[slot] == NULL) {
+-        return SD_FOUND_NONE;
+-    }
+-    SDStrCopy(f->bf_Instances[slot]->fi_Name, name, 64);
+-    SDStrCopy(f->bf_Instances[slot]->fi_Type, type, 256);
+-    f->bf_Instances[slot]->fi_Interface = e->de_Interface;
+-    f->bf_Instances[slot]->fi_Waiting = TRUE;
+-    finder_resolve_next(f);
+-    return SD_FOUND_NONE;
+-}
++    UBYTE *b = to;
+ 
+-static LONG
+-finder_resolved(struct SDFinder *f, struct SDFinderInstance *fi,
+-    const struct DNSSDEvent *e, struct SDService *out)
+-{
+-    static struct SDService now;            /* off a 68k task's small stack */
+-    struct SDService *sv = &now;
+-    if (e->de_Kind == DNSSD_EVENT_RESOLVED) {
+-        const UBYTE *txt = SDEventPart(e, &e->de_TXT);
+-        ULONG length = e->de_TXT.dr_Size;
+-        BOOL told = fi->fi_Told;
+-
+-        bytes_clear(sv, sizeof(*sv));
+-        SDStrCopy(sv->sv_Name, fi->fi_Name, (LONG)sizeof(sv->sv_Name));
+-        SDStrCopy(sv->sv_Type, fi->fi_Type, (LONG)sizeof(sv->sv_Type));
+-        SDEventName(e, &e->de_Target, sv->sv_Target, (LONG)sizeof(sv->sv_Target));
+-        sv->sv_Interface = fi->fi_Interface;
+-        sv->sv_Address = SDEventIPv4(e);
+-        sv->sv_AddressCount = (UWORD)SDEventAddresses(e, sv->sv_Addresses,
+-            SD_ADDRESSES);
+-        sv->sv_Port = e->de_Port;
+-        if (length > SD_TXT_SHOWN) {
+-            length = SD_TXT_SHOWN;
+-        }
+-        sv->sv_TXTLength = (UWORD)length;
+-        if (length != 0) {
+-            CopyMem((APTR)txt, sv->sv_TXT, length);
+-        }
+-        /* told again only when it says something else */
+-        if (told && bytes_equal(sv, &fi->fi_Service, sizeof(*sv))) {
+-            return SD_FOUND_NONE;
+-        }
+-        fi->fi_Service = *sv;
+-        fi->fi_Told = TRUE;
+-        *out = *sv;
+-        return told ? SD_FOUND_UPDATE : SD_FOUND_ADD;
+-    }
+-    if (e->de_Kind == DNSSD_EVENT_REMOVE && fi->fi_Told) {
+-        fi->fi_Told = FALSE;
+-        *out = fi->fi_Service;
+-        return SD_FOUND_REMOVE;
+-    }
+-    if (e->de_Kind == DNSSD_EVENT_END) {
+-        /* a resolve once, resolved or not, is over: the next one's turn */
+-        finder_cancel(fi);
+-        finder_resolve_next(f);
++    while (size-- != 0) {
++        *b++ = 0;
+     }
+-    return SD_FOUND_NONE;
+ }
+ 
+ LONG
+ SDFinderEvent(struct SDFinder *f, const struct DNSSDEvent *e,
+     struct SDService *out, LONG *rc)
+ {
+-    struct SDFinderInstance *fi;
++    static struct SDService now;            /* off a 68k task's small stack */
++    struct SDService *sv = &now;
++    const UBYTE *label;
++    ULONG length, i;
+ 
+     *rc = DNSSD_OK;
+     if (e->de_Kind == DNSSD_EVENT_LOST) {
++        /* a find begins again by itself; the types' browse ends */
++        if (!f->bf_Types || f->bf_Operation == NULL) {
++            return SD_FOUND_NONE;
++        }
+         *rc = DNSSD_ERR_BUSY;
+         return SD_FOUND_END;
+     }
+-    if (f->bf_Browse != NULL && e->de_Operation == f->bf_BrowseID) {
+-        if (e->de_Kind == DNSSD_EVENT_END) {
+-            *rc = e->de_Result;
+-            return SD_FOUND_END;
+-        }
+-        if (e->de_Kind == DNSSD_EVENT_TYPE) {
+-            SDEventName(e, &e->de_Type, out->sv_Type, (LONG)sizeof(out->sv_Type));
+-            return (e->de_Flags & DNSSD_EVENTF_REMOVED) ? SD_FOUND_NOTYPE :
+-                SD_FOUND_TYPE;
+-        }
+-        if (e->de_Kind == DNSSD_EVENT_ADD || e->de_Kind == DNSSD_EVENT_REMOVE) {
+-            return finder_browsed(f, e, out);
+-        }
++    if (f->bf_Operation == NULL || e->de_Operation != f->bf_ID) {
++        return SD_FOUND_NONE;
++    }
++    if (e->de_Kind == DNSSD_EVENT_END) {
++        *rc = e->de_Result;
++        return SD_FOUND_END;
++    }
++    if (e->de_Kind == DNSSD_EVENT_TYPE) {
++        SDEventName(e, &e->de_Type, out->sv_Type, (LONG)sizeof(out->sv_Type));
++        return (e->de_Flags & DNSSD_EVENTF_REMOVED) ? SD_FOUND_NOTYPE :
++            SD_FOUND_TYPE;
++    }
++    if (e->de_Kind != DNSSD_EVENT_FOUND) {
+         return SD_FOUND_NONE;
+     }
+-    fi = finder_of_resolve(f, e->de_Operation);
+-    return fi != NULL ? finder_resolved(f, fi, e, out) : SD_FOUND_NONE;
++    label = SDEventPart(e, &e->de_Instance);
++    length = e->de_Instance.dr_Size < 63 ? e->de_Instance.dr_Size : 63;
++    bytes_clear(sv, sizeof(*sv));
++    for (i = 0; label != NULL && i < length; i++) {
++        sv->sv_Name[i] = (char)label[i];
++    }
++    SDEventName(e, &e->de_Type, sv->sv_Type, (LONG)sizeof(sv->sv_Type));
++    SDEventName(e, &e->de_Target, sv->sv_Target, (LONG)sizeof(sv->sv_Target));
++    sv->sv_Interface = e->de_Interface;
++    sv->sv_Address = SDEventIPv4(e);
++    sv->sv_AddressCount = (UWORD)SDEventAddresses(e, sv->sv_Addresses, SD_ADDRESSES);
++    sv->sv_Port = e->de_Port;
++    length = e->de_TXT.dr_Size < SD_TXT_SHOWN ? e->de_TXT.dr_Size : SD_TXT_SHOWN;
++    sv->sv_TXTLength = (UWORD)length;
++    if (length != 0) {
++        CopyMem((APTR)SDEventPart(e, &e->de_TXT), sv->sv_TXT, length);
++    }
++    *out = *sv;
++    if (e->de_Flags & DNSSD_EVENTF_REMOVED) {
++        return SD_FOUND_REMOVE;
++    }
++    return (e->de_Flags & DNSSD_EVENTF_CHANGED) ? SD_FOUND_UPDATE : SD_FOUND_ADD;
+ }
+ 
+ void
+ SDFinderStop(struct SDFinder *f)
+ {
+-    LONG i;
+-
+-    for (i = 0; i < SD_FINDER_INSTANCES; i++) {
+-        if (f->bf_Instances[i] != NULL) {
+-            finder_cancel(f->bf_Instances[i]);
+-            FreeVec(f->bf_Instances[i]);
+-            f->bf_Instances[i] = NULL;
+-        }
+-    }
+-    if (f->bf_Browse != NULL) {
+-        DNSSD_Cancel(f->bf_Browse);
+-        f->bf_Browse = NULL;
++    if (f->bf_Operation != NULL) {
++        DNSSD_Cancel(f->bf_Operation);
++        f->bf_Operation = NULL;
+     }
+ }
+diff --git a/workbench/network/mdns/tools/sd_common.h b/workbench/network/mdns/tools/sd_common.h
+index 0d5b91ada31a1251620ad37ebc19046f8da67c18..d7e877a8d224dbadc2f8d756425cf58c19439de3 100644
+--- a/workbench/network/mdns/tools/sd_common.h
++++ b/workbench/network/mdns/tools/sd_common.h
+@@ -75,13 +75,6 @@ void SDFormat(char *text, LONG max, CONST_STRPTR fmt, ...);
+ void SDPrintTXT(const UBYTE *txt, LONG length);
+ /* The same into text, cut to max - 1 bytes and always ended. */
+ void SDTXTText(const UBYTE *txt, LONG length, char *text, LONG max);
+-/* An address as text: "192.168.1.2", "2001:db8::1", "fe80::1%2" with the
+- * interface of a link-local one. */
+-void SDAddressText(const struct DNSSDAddress *a, char *text, LONG max);
+-/* "192.168.1.2", "2001:db8::1" or "fe80::1%2" as an address; FALSE if it
+- * is not one. */
+-BOOL SDParseAddress(const char *text, struct DNSSDAddress *a);
+-
+ LONG SDStrLen(const char *s);
+ void SDStrCopy(char *d, const char *s, LONG max);
+ void SDStrAppend(char *d, const char *s, LONG max);
+@@ -89,11 +82,11 @@ BOOL SDStrEqual(const char *a, const char *b);
+ /* Parse one non-negative decimal LONG, rejecting empty, trailing and
+  * overflowing input. */
+ BOOL SDParseNum(const char *s, LONG *value);
+-/* A NULL-terminated vector of "key=value" items as TXT data, each a
+- * string after its length (RFC 6763 section 6); in an item "\xNN" is the
+- * byte NN and "\\" a backslash, so that values may be binary. Its length,
+- * or -1 when it does not fit in max, an item is longer than 255 bytes or an
+- * escape is not one. */
++/* A NULL-terminated vector of "key=value" items as TXT data
++ * (DNSSD_TXTAddItem()); in an item "\xNN" is the byte NN, "\\" a
++ * backslash and "\ " a space, so that values may be binary. Its length, or
++ * -1 when it does not fit in max, an item is longer than 255 bytes, a key
++ * is not one or an escape is not one. */
+ LONG SDTXTFromItems(UBYTE *txt, LONG max, char **items);
+ /* The items as one line, a space between them, for showing. */
+ void SDItemsText(char *out, LONG max, char **items);
+@@ -169,38 +162,33 @@ struct SDService
+                                  * now: its addresses, port, host or TXT */
+ 
+ /*
+- * What a browse finds is resolved, and followed: a change of an instance's
+- * addresses, port, host or TXT is told again (SD_FOUND_UPDATE), until it
+- * goes. A resolve that follows runs as long as the instance is there, and
+- * mdnsd allows a session so many operations at a time; past
+- * SD_FINDER_FOLLOWED instances the others are resolved once each, a few at
+- * a time, and followed when one of those followed goes: what changed in
+- * one while it was not followed is told then (SD_FOUND_UPDATE), late.
++ * What a browse finds is resolved and followed by dnssd.library's find
++ * (DNSSD_FindA()): an instance is one name, whatever the links it is on,
++ * told once it can be reached, again when it says something else, and as
++ * gone when it can be reached on no link. Past SD_FINDER_FOLLOWED instances
++ * the others are resolved once, SD_FINDER_RESOLVES at a time, and followed
++ * when one of those followed goes. A find begins again by itself when
++ * mdnsd dropped events.
+  */
+-#define SD_FINDER_INSTANCES 64  /* instances kept track of */
+ #define SD_FINDER_FOLLOWED  16  /* followed at a time */
+ #define SD_FINDER_RESOLVES  4   /* resolved once at a time; the others wait */
+-/* The browse, the followed and those resolved once: 1 + 16 + 4 = 21
+- * operations at most, within the DNSSD_SESSION_OPERATIONS a session can
+- * always have (an operation that ends or is cancelled gives its room back at
+- * once). One mdnsd refuses (DNSSD_ERR_BUSY) waits for the next room. */
+-#if 1 + SD_FINDER_FOLLOWED + SD_FINDER_RESOLVES > DNSSD_SESSION_OPERATIONS
++/* The find's operations of the session: 1 + 16 + 4 = 21 at most, within
++ * the DNSSD_SESSION_OPERATIONS a session can always have. */
++#define SD_FINDER_OPERATIONS (1 + SD_FINDER_FOLLOWED + SD_FINDER_RESOLVES)
++#if SD_FINDER_OPERATIONS > DNSSD_SESSION_OPERATIONS
+ #error "the finder needs more operations than a session is promised"
+ #endif
+ 
+-struct SDFinderInstance;
+-
+ struct SDFinder
+ {
+     struct SDSession         *bf_Session;
+-    DNSSDOperationRef         bf_Browse;
+-    ULONG                     bf_BrowseID;
++    DNSSDOperationRef         bf_Operation; /* the find, or the types' browse */
++    ULONG                     bf_ID;
+     BOOL                      bf_Types;     /* a type enumeration */
+-    struct SDFinderInstance  *bf_Instances[SD_FINDER_INSTANCES];
+ };
+ 
+-/* Browses type ("_http._tcp", "_printer._sub._ipp._tcp", or
+- * SD_TYPE_SERVICES for the types on the link). DNSSD_OK or an error. */
++/* Finds type ("_http._tcp", "_printer._sub._ipp._tcp", or SD_TYPE_SERVICES
++ * for the types on the link). DNSSD_OK or an error. */
+ LONG SDFinderStart(struct SDFinder *f, struct SDSession *s, CONST_STRPTR type);
+ /* Takes one of the session's events; SD_FOUND_* and, for ADD, UPDATE and
+  * REMOVE, the instance in *out (for TYPE and NOTYPE its sv_Type). */
+diff --git a/workbench/network/netmidid/discovery.c b/workbench/network/netmidid/discovery.c
+index c58f398e48f90c7affd4848dfbaab9a44504f2c2..661d0b72c2cb4154c7c595839f3cac08866d5244 100644
+--- a/workbench/network/netmidid/discovery.c
++++ b/workbench/network/netmidid/discovery.c
+@@ -14,7 +14,8 @@
+ #include <proto/dnssd.h>
+ #include <dnssd/dnssd.h>
+ 
+-#if NETMIDI_DISCOVERY_SERVICES + NETMIDI_DISCOVERY_BROWSES + NETMIDI_DISCOVERY_PEERS > \
++#if NETMIDI_DISCOVERY_SERVICES + NETMIDI_DISCOVERY_BROWSES * \
++    (1 + NETMIDI_DISCOVERY_FOLLOW + NETMIDI_DISCOVERY_RESOLVE) > \
+     DNSSD_SESSION_OPERATIONS
+ #error "discovery needs more operations than a session is promised"
+ #endif
+@@ -25,6 +26,10 @@ struct Library *DNSSDBase;
+ void netmidi_discovery_init(struct netmidi_discovery *discovery)
+ {
+     memset(discovery, 0, sizeof(*discovery));
++    /* at once, for the text records the transports give; without it
++       nothing is advertised or found */
++    discovery->library = OpenLibrary((CONST_STRPTR)DNSSDNAME, DNSSD_VERSION);
++    DNSSDBase = discovery->library;
+ }
+ 
+ static void stop_browses(struct netmidi_discovery *discovery);
+@@ -56,24 +61,34 @@ static void copy(char *to, const char *text, size_t size)
+ 
+ int netmidi_discovery_add_text(struct netmidi_discovery *discovery,
+                                const char *name, const char *type,
+-                               uint16_t port, const char *text,
++                               uint16_t port, const char *const *pairs,
+                                uint32_t seconds)
+ {
++    uint8_t txt[NETMIDI_DISCOVERY_TEXT];
++    ULONG length = 0;
+     int i;
+ 
+-    if (!text)
+-        text = "";
+     if (!discovery || !name || !type || !*name || !*type || !port ||
+         !memchr(name, 0, NETMIDI_DISCOVERY_NAME) ||
+-        !memchr(type, 0, NETMIDI_DISCOVERY_TYPE) ||
+-        !memchr(text, 0, NETMIDI_DISCOVERY_TEXT))
++        !memchr(type, 0, NETMIDI_DISCOVERY_TYPE))
+         return -1;
++    if (pairs && pairs[0]) {
++        if (!discovery->library)
++            return -1;
++        DNSSDBase = discovery->library;
++        for (i = 0; pairs[i] && pairs[i + 1]; i += 2)
++            if (DNSSD_TXTAddItem(txt, &length, sizeof(txt),
++                                 (CONST_STRPTR)pairs[i], pairs[i + 1],
++                                 strlen(pairs[i + 1])) != DNSSD_OK)
++                return -1;
++    }
+     for (i = 0; i < discovery->count; ++i)
+         if (discovery->service[i].port == port &&
+             discovery->service[i].seconds == seconds &&
+             strcmp(discovery->service[i].name, name) == 0 &&
+             strcmp(discovery->service[i].type, type) == 0 &&
+-            strcmp(discovery->service[i].text, text) == 0) {
++            discovery->service[i].txt_length == length &&
++            memcmp(discovery->service[i].txt, txt, length) == 0) {
+             discovery->service[i].wanted = 1;
+             return 0;
+         }
+@@ -85,8 +100,8 @@ int netmidi_discovery_add_text(struct netmidi_discovery *discovery,
+          NETMIDI_DISCOVERY_NAME);
+     copy(discovery->service[discovery->count].type, type,
+          NETMIDI_DISCOVERY_TYPE);
+-    copy(discovery->service[discovery->count].text, text,
+-         NETMIDI_DISCOVERY_TEXT);
++    memcpy(discovery->service[discovery->count].txt, txt, length);
++    discovery->service[discovery->count].txt_length = length;
+     discovery->service[discovery->count].port = port;
+     discovery->service[discovery->count].seconds = seconds;
+     discovery->service[discovery->count].wanted = 1;
+@@ -100,42 +115,6 @@ int netmidi_discovery_add(struct netmidi_discovery *discovery,
+     return netmidi_discovery_add_text(discovery, name, type, port, NULL, 0);
+ }
+ 
+-int netmidi_discovery_item(char *text, unsigned long size, const char *key,
+-                           const char *value)
+-{
+-    unsigned long start, out;
+-    const char *part[3];
+-    int p;
+-
+-    if (!text || !size || !key || !value)
+-        return -1;
+-    for (start = 0; start < size && text[start]; ++start)
+-        ;
+-    if (start == size)
+-        return -1;
+-    out = start;
+-    part[0] = key;
+-    part[1] = "=";
+-    part[2] = value;
+-    if (out && out + 1 < size)
+-        text[out++] = ' ';
+-    for (p = 0; p < 3; ++p) {
+-        const char *c;
+-
+-        for (c = part[p]; *c; ++c) {
+-            if (out + 3 > size) {
+-                text[start] = 0;
+-                return -1;
+-            }
+-            if (*c == ' ' || *c == '\\')
+-                text[out++] = '\\';
+-            text[out++] = *c;
+-        }
+-    }
+-    text[out] = 0;
+-    return 0;
+-}
+-
+ int netmidi_discovery_browse(struct netmidi_discovery *discovery,
+                              const char *type)
+ {
+@@ -146,105 +125,12 @@ int netmidi_discovery_browse(struct netmidi_discovery *discovery,
+     return discovery->browses++;
+ }
+ 
+-static int same_letters(const uint8_t *text, const char *key, size_t length)
+-{
+-    size_t i;
+-
+-    for (i = 0; i < length; ++i) {
+-        unsigned a = text[i], b = (unsigned char)key[i];
+-
+-        if (a >= 'A' && a <= 'Z')
+-            a += 'a' - 'A';
+-        if (b >= 'A' && b <= 'Z')
+-            b += 'a' - 'A';
+-        if (a != b)
+-            return 0;
+-    }
+-    return 1;
+-}
+-
+-int netmidi_discovery_txt_value(const uint8_t *txt, size_t length,
+-                                const char *key, char *value, size_t size)
+-{
+-    size_t at = 0, key_length;
+-    const char *key_end;
+-
+-    /* a key is at most a string of the record, 255 bytes */
+-    if (!txt || !key || !value || !size ||
+-        !(key_end = memchr(key, 0, 256)))
+-        return -1;
+-    key_length = (size_t)(key_end - key);
+-    while (at < length) {
+-        size_t n = txt[at++];
+-        const uint8_t *item = txt + at;
+-
+-        if (n > length - at)
+-            return -1;              /* a string longer than the record */
+-        at += n;
+-        if (n > key_length && item[key_length] == '=' &&
+-            same_letters(item, key, key_length)) {
+-            size_t i, out = 0;
+-
+-            for (i = key_length + 1; i < n && item[i] && out + 1 < size; ++i)
+-                value[out++] = (char)item[i];
+-            value[out] = 0;
+-            return 0;
+-        }
+-    }
+-    return -1;
+-}
+-
+-
+-/* "k=v k2=v2", a space or backslash inside an item after a backslash
+- * (netmidi_discovery_item), as TXT data: each item a string after its
+- * length (RFC 6763 section 6). Its length. */
+-static size_t text_to_txt(const char *text, uint8_t *txt, size_t size)
+-{
+-    size_t at = 0;
+-
+-    while (*text) {
+-        size_t start = at++, n = 0;
+-
+-        if (start >= size)
+-            return 0;
+-        while (*text && *text != ' ') {
+-            if (*text == '\\' && text[1])
+-                ++text;
+-            if (at >= size || n == 255)
+-                return 0;
+-            txt[at++] = (uint8_t)*text++;
+-            ++n;
+-        }
+-        txt[start] = (uint8_t)n;
+-        while (*text == ' ')
+-            ++text;
+-    }
+-    return at;
+-}
+-
+-/* The peers a search found are followed no more. */
+-static void drop_peers(struct netmidi_discovery *discovery, int browse)
+-{
+-    int i;
+-
+-    for (i = 0; i < NETMIDI_DISCOVERY_PEERS; ++i) {
+-        struct netmidi_discovery_peer *peer = &discovery->peer[i];
+-
+-        if (!peer->name[0] || (browse >= 0 && peer->browse != browse))
+-            continue;
+-        if (peer->resolve && discovery->session)
+-            DNSSD_Cancel(peer->resolve);
+-        memset(peer, 0, sizeof(*peer));
+-    }
+-}
+-
+ /* The service went away, or restarted: what it held for us went with it,
+  * and is asked for again at the next poll. */
+ static void forget(struct netmidi_discovery *discovery)
+ {
+     int i;
+ 
+-    drop_peers(discovery, -1);
+     if (discovery->session)
+         DNSSD_CloseSession(discovery->session);   /* the handles with it */
+     discovery->session = NULL;
+@@ -300,7 +186,12 @@ static int session(struct netmidi_discovery *discovery)
+                             TAG_DONE) == DNSSD_OK &&
+             incarnation == discovery->incarnation)
+             return 1;
+-        forget(discovery);          /* mdnsd ended, or is another now */
++        /* mdnsd ended, or is another now: the session is read to its end
++           first (netmidi_discovery_next), which reports what the searches
++           had found as gone, and then let go; a new one at the next poll */
++        discovery->reading = 1;
++        discovery->last_attempt = 0;
++        return 0;
+     }
+     if (!discovery->port) {
+         discovery->port = CreateMsgPort();
+@@ -345,6 +236,7 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+         return registered;
+     discovery->last_attempt = now ? now : 1;
+ 
++    /* dnssd.library may be installed after netmidid started */
+     if (!discovery->library) {
+         discovery->library = OpenLibrary((CONST_STRPTR)DNSSDNAME, DNSSD_VERSION);
+         DNSSDBase = discovery->library;
+@@ -359,11 +251,9 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+         return 0;
+     registered = 0;
+     for (i = 0; i < discovery->count; ++i) {
+-        uint8_t txt[NETMIDI_DISCOVERY_TEXT];
+-        size_t length = text_to_txt(discovery->service[i].text, txt,
+-                                    sizeof(txt));
++        size_t length = discovery->service[i].txt_length;
+         struct TagItem tags[] = {
+-            { TAG_IGNORE, (IPTR)txt },
++            { TAG_IGNORE, (IPTR)discovery->service[i].txt },
+             { TAG_IGNORE, (IPTR)length },
+             { TAG_IGNORE, 0 },
+             { TAG_DONE, 0 }
+@@ -412,10 +302,12 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+ 
+         if (discovery->browse[i].reference)
+             continue;
+-        result = DNSSD_BrowseA(discovery->session,
+-                               (CONST_STRPTR)discovery->browse[i].type,
+-                               (DNSSDOperationRef *)
+-                                   &discovery->browse[i].reference, NULL);
++        result = DNSSD_Find(discovery->session,
++                            (CONST_STRPTR)discovery->browse[i].type,
++                            (DNSSDOperationRef *)&discovery->browse[i].reference,
++                            DNSSD_FindFollow, NETMIDI_DISCOVERY_FOLLOW,
++                            DNSSD_FindResolve, NETMIDI_DISCOVERY_RESOLVE,
++                            TAG_DONE);
+         if (result != DNSSD_OK) {
+             discovery->browse[i].reference = NULL;
+             if (result == DNSSD_ERR_NOENGINE || result == DNSSD_ERR_STALE) {
+@@ -430,14 +322,13 @@ int netmidi_discovery_poll(struct netmidi_discovery *discovery, uint64_t now)
+     return registered;
+ }
+ 
+-/* The searches end, and the peers they found with them. */
++/* The searches end. */
+ static void stop_browses(struct netmidi_discovery *discovery)
+ {
+     int i;
+ 
+     if (discovery->library)
+         DNSSDBase = discovery->library;
+-    drop_peers(discovery, -1);
+     for (i = 0; i < discovery->browses; ++i) {
+         if (discovery->browse[i].reference && discovery->session)
+             DNSSD_Cancel(discovery->browse[i].reference);
+@@ -446,99 +337,49 @@ static void stop_browses(struct netmidi_discovery *discovery)
+     discovery->reading = 0;
+ }
+ 
+-/* A search found an instance: it is followed - its host, port and TXT -
+- * until it goes, by a resolve with no time limit. */
+-static void peer_found(struct netmidi_discovery *discovery, int browse,
+-                       const struct DNSSDEvent *event)
+-{
+-    const UBYTE *label = (const UBYTE *)event + event->de_Instance.dr_Offset;
+-    ULONG length = event->de_Instance.dr_Size;
+-    char type[256];
+-    int i, slot = -1;
+-
+-    if (length == 0 || length > 63 ||
+-        DNSSD_NameToText((const UBYTE *)event + event->de_Type.dr_Offset,
+-                         event->de_Type.dr_Size, (STRPTR)type,
+-                         sizeof(type)) < 0)
+-        return;
+-    for (i = 0; i < NETMIDI_DISCOVERY_PEERS; ++i) {
+-        const struct netmidi_discovery_peer *peer = &discovery->peer[i];
+-
+-        if (!peer->name[0]) {
+-            if (slot < 0)
+-                slot = i;
+-        } else if (peer->browse == browse && peer->link == event->de_Interface &&
+-                   strnlen(peer->name, sizeof(peer->name)) == length &&
+-                   memcmp(peer->name, label, length) == 0) {
+-            return;                 /* followed already */
+-        }
+-    }
+-    if (slot < 0)
+-        return;                     /* more peers than are followed */
+-    memcpy(discovery->peer[slot].name, label, length);
+-    discovery->peer[slot].name[length] = 0;
+-    discovery->peer[slot].link = event->de_Interface;
+-    discovery->peer[slot].browse = browse;
+-    if (DNSSD_Resolve(discovery->session,
+-                      (CONST_STRPTR)discovery->peer[slot].name,
+-                      (CONST_STRPTR)type,
+-                      (DNSSDOperationRef *)&discovery->peer[slot].resolve,
+-                      DNSSD_Interface, event->de_Interface,
+-                      DNSSD_Timeout, 0, TAG_DONE) != DNSSD_OK) {
+-        memset(&discovery->peer[slot], 0, sizeof(discovery->peer[slot]));
+-        return;
+-    }
+-    discovery->peer[slot].resolve_id =
+-        DNSSD_OperationID(discovery->peer[slot].resolve);
+-}
+-
+-/* What a resolve says of a peer, as it is reported: every address, IPv4
+- * first, its port and the endpoint name of its TXT record. */
+-static void describe(const struct netmidi_discovery_peer *peer,
+-                     const struct DNSSDEvent *event,
++/* What a find says of an instance: every address, its port and the
++ * endpoint name of its TXT record. */
++static void describe(int browse, const struct DNSSDEvent *event,
+                      struct netmidi_discovered *seen)
+ {
+     const struct DNSSDAddress *a = (const struct DNSSDAddress *)
+         ((const UBYTE *)event + event->de_Addresses.dr_Offset);
++    ULONG length = event->de_Instance.dr_Size;
++    LONG value;
+     int pass;
+     ULONG k;
+ 
+     memset(seen, 0, sizeof(*seen));
+-    memcpy(seen->name, peer->name, sizeof(seen->name));
+-    seen->browse = peer->browse;
++    if (length > sizeof(seen->name) - 1)
++        length = sizeof(seen->name) - 1;
++    memcpy(seen->name, (const UBYTE *)event + event->de_Instance.dr_Offset,
++           length);
++    seen->browse = browse;
+     seen->port = event->de_Port;
++    seen->present = !(event->de_Flags & DNSSD_EVENTF_REMOVED);
++    /* IPv4 first */
+     for (pass = 0; pass < 2; ++pass)
+         for (k = 0; k < event->de_AddressCount &&
+-                    seen->address_count < NETMIDI_DISCOVERY_ADDRESSES; ++k) {
+-            struct netmidi_address *to;
+-
+-            if ((a[k].da_Family == DNSSD_FAMILY_IPV4) != (pass == 0))
+-                continue;
+-            to = &seen->addresses[seen->address_count++];
+-            to->family = (uint8_t)a[k].da_Family;
+-            memcpy(to->bytes, a[k].da_Bytes, sizeof(to->bytes));
+-            to->link = a[k].da_Interface;
+-        }
++                    seen->address_count < NETMIDI_DISCOVERY_ADDRESSES; ++k)
++            if ((a[k].da_Family == DNSSD_FAMILY_IPV4) == (pass == 0))
++                seen->addresses[seen->address_count++] = a[k];
+     /* the transports speak IPv4: its first one, in host order */
+-    if (seen->address_count && seen->addresses[0].family == 4)
+-        seen->address = ((uint32_t)seen->addresses[0].bytes[0] << 24) |
+-                        ((uint32_t)seen->addresses[0].bytes[1] << 16) |
+-                        ((uint32_t)seen->addresses[0].bytes[2] << 8) |
+-                        seen->addresses[0].bytes[3];
+-    netmidi_discovery_txt_value(
+-        (const uint8_t *)event + event->de_TXT.dr_Offset,
+-        event->de_TXT.dr_Size, "UMPEndpointName", seen->endpoint,
+-        sizeof(seen->endpoint));
+-}
+-
+-/* Is what a peer says now not what it was told as? */
+-static int differs(const struct netmidi_discovered *a,
+-                   const struct netmidi_discovered *b)
+-{
+-    return a->port != b->port || a->address_count != b->address_count ||
+-           memcmp(a->addresses, b->addresses,
+-                  sizeof(a->addresses[0]) * (size_t)a->address_count) != 0 ||
+-           strcmp(a->endpoint, b->endpoint) != 0;
++    if (seen->address_count &&
++        seen->addresses[0].da_Family == DNSSD_FAMILY_IPV4)
++        seen->address = ((uint32_t)seen->addresses[0].da_Bytes[0] << 24) |
++                        ((uint32_t)seen->addresses[0].da_Bytes[1] << 16) |
++                        ((uint32_t)seen->addresses[0].da_Bytes[2] << 8) |
++                        seen->addresses[0].da_Bytes[3];
++    /* a string: the value cut to fit, its end after it */
++    value = DNSSD_TXTValue((const UBYTE *)event + event->de_TXT.dr_Offset,
++                           event->de_TXT.dr_Size,
++                           (CONST_STRPTR)"UMPEndpointName", seen->endpoint,
++                           sizeof(seen->endpoint) - 1);
++    if (value < 0)
++        value = 0;
++    if (value > (LONG)sizeof(seen->endpoint) - 1)
++        value = sizeof(seen->endpoint) - 1;
++    seen->endpoint[value] = 0;
+ }
+ 
+ /* An event of one of our registrations: the name it has on the network,
+@@ -592,78 +433,18 @@ static int take(struct netmidi_discovery *discovery,
+         if (!discovery->browse[i].reference ||
+             event->de_Operation != discovery->browse[i].id)
+             continue;
+-        if (event->de_Kind == DNSSD_EVENT_ADD) {
+-            peer_found(discovery, i, event);
+-        } else if (event->de_Kind == DNSSD_EVENT_REMOVE) {
+-            const UBYTE *label =
+-                (const UBYTE *)event + event->de_Instance.dr_Offset;
+-            int k;
+-
+-            for (k = 0; k < NETMIDI_DISCOVERY_PEERS; ++k) {
+-                struct netmidi_discovery_peer *peer = &discovery->peer[k];
+-                int told;
+-
+-                if (!peer->name[0] || peer->browse != i ||
+-                    peer->link != event->de_Interface ||
+-                    strnlen(peer->name, sizeof(peer->name)) !=
+-                        event->de_Instance.dr_Size ||
+-                    memcmp(peer->name, label, event->de_Instance.dr_Size) != 0)
+-                    continue;
+-                told = peer->reported;
+-                if (told) {
+-                    *seen = peer->last;
+-                    seen->present = 0;
+-                }
+-                DNSSD_Cancel(peer->resolve);
+-                memset(peer, 0, sizeof(*peer));
+-                return told;
+-            }
+-        } else if (event->de_Kind == DNSSD_EVENT_END) {
++        if (event->de_Kind == DNSSD_EVENT_FOUND) {
++            describe(i, event, seen);
++            return 1;
++        }
++        if (event->de_Kind == DNSSD_EVENT_END) {
+             /* begun again at the next poll */
+-            drop_peers(discovery, i);
+             DNSSD_Cancel(discovery->browse[i].reference);
+             discovery->browse[i].reference = NULL;
+             discovery->last_attempt = 0;
+         }
+         return 0;
+     }
+-    for (i = 0; i < NETMIDI_DISCOVERY_PEERS; ++i) {
+-        struct netmidi_discovery_peer *peer = &discovery->peer[i];
+-
+-        if (!peer->name[0] || !peer->resolve ||
+-            event->de_Operation != peer->resolve_id)
+-            continue;
+-        if (event->de_Kind == DNSSD_EVENT_RESOLVED) {
+-            struct netmidi_discovered now;
+-
+-            describe(peer, event, &now);
+-            /* one that lost its last address can be reached no more: gone,
+-               until one comes back */
+-            if (!now.address_count && peer->reported) {
+-                peer->reported = 0;
+-                *seen = peer->last;
+-                seen->present = 0;
+-                return 1;
+-            }
+-            /* told when its port and an address are known, and again when
+-               what it advertises changes */
+-            if (!now.address_count || !now.port ||
+-                (peer->reported && !differs(&now, &peer->last)))
+-                return 0;
+-            now.present = 1;
+-            peer->last = now;
+-            peer->reported = 1;
+-            *seen = now;
+-            return 1;
+-        }
+-        if (event->de_Kind == DNSSD_EVENT_REMOVE && peer->reported) {
+-            peer->reported = 0;
+-            *seen = peer->last;
+-            seen->present = 0;
+-            return 1;
+-        }
+-        return 0;
+-    }
+     return 0;
+ }
+ 
+@@ -692,47 +473,14 @@ int netmidi_discovery_own(const struct netmidi_discovery *discovery,
+     return 0;
+ }
+ 
+-void netmidi_discovery_address_text(const struct netmidi_address *address,
++void netmidi_discovery_address_text(const struct DNSSDAddress *address,
+                                     char *text, size_t size)
+ {
+-    size_t at = 0;
+-    int i, best = -1, best_length = 0;
+-
+     if (!size)
+         return;
+     text[0] = 0;
+-    if (address->family == 4) {
+-        snprintf(text, size, "%u.%u.%u.%u", address->bytes[0],
+-                 address->bytes[1], address->bytes[2], address->bytes[3]);
+-        return;
+-    }
+-    /* the longest run of zero groups as "::" (RFC 5952) */
+-    for (i = 0; i < 8; ) {
+-        int j = i;
+-
+-        while (j < 8 && !address->bytes[2 * j] && !address->bytes[2 * j + 1])
+-            ++j;
+-        if (j - i > best_length && j - i > 1) {
+-            best = i;
+-            best_length = j - i;
+-        }
+-        i = j == i ? i + 1 : j;
+-    }
+-    for (i = 0; i < 8 && at + 6 < size; ++i) {
+-        unsigned group = ((unsigned)address->bytes[2 * i] << 8) |
+-                         address->bytes[2 * i + 1];
+-
+-        if (i == best) {
+-            at += (size_t)snprintf(text + at, size - at, "::");
+-            i += best_length - 1;
+-            continue;
+-        }
+-        at += (size_t)snprintf(text + at, size - at, "%s%x",
+-                               i && i != best + best_length ? ":" : "", group);
+-    }
+-    if (address->bytes[0] == 0xfe && (address->bytes[1] & 0xc0) == 0x80 &&
+-        address->link && at < size)
+-        snprintf(text + at, size - at, "%%%lu", (unsigned long)address->link);
++    if (DNSSDBase)
++        DNSSD_AddressToText(address, (STRPTR)text, (ULONG)size);
+ }
+ 
+ int netmidi_discovery_next(struct netmidi_discovery *discovery,
+@@ -760,13 +508,8 @@ int netmidi_discovery_next(struct netmidi_discovery *discovery,
+                                       &size);
+ 
+         if (result == DNSSD_OK) {
+-            if (buffer.event.de_Kind == DNSSD_EVENT_LOST) {
+-                /* events were dropped: the searches are begun again at
+-                   the next poll, which reports what is there anew */
+-                stop_browses(discovery);
+-                discovery->last_attempt = 0;
+-                continue;
+-            }
++            /* a LOST (events dropped) is the searches' to mend, and they
++               do it themselves */
+             if (take(discovery, &buffer.event, seen))
+                 return 1;
+             continue;
+diff --git a/workbench/network/netmidid/discovery.h b/workbench/network/netmidid/discovery.h
+index b6086f3375a23b249e845ea608d4cac6888c7cfd..dd3182801a93e508266cbeb41661753a0ce22e06 100644
+--- a/workbench/network/netmidid/discovery.h
++++ b/workbench/network/netmidid/discovery.h
+@@ -8,6 +8,8 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
++#include <dnssd/dnssd.h>
++
+ /* Our name on the network, through the system's mDNS service:
+  * dnssd.library and mdnsd. We hold no socket on port 5353 and answer no
+  * question ourselves; the service does, for every program on the machine.
+@@ -21,31 +23,29 @@
+ #define NETMIDI_DISCOVERY_BROWSES 2
+ #define NETMIDI_DISCOVERY_ENDPOINT 99   /* a UMP Endpoint Name, 98 bytes,
+                                            and its end (M2-124-UM 4.4) */
+-#define NETMIDI_DISCOVERY_PEERS 16      /* instances followed at a time: with
+-                                           the registrations and searches,
+-                                           2 + 2 + 16 = 20 of the
+-                                           DNSSD_SESSION_OPERATIONS (24) a
++#define NETMIDI_DISCOVERY_FOLLOW 8      /* instances a search follows at a
++                                           time; others are resolved */
++#define NETMIDI_DISCOVERY_RESOLVE 2     /* once, so many at a time, and
++                                           followed when there is room. A
++                                           search is a find of 1 + 8 + 2
++                                           operations: with the
++                                           registrations, 2 + 2 x 11 = 24,
++                                           the DNSSD_SESSION_OPERATIONS a
+                                            session can always have
+                                            (discovery.c checks it) */
+ 
+ #define NETMIDI_DISCOVERY_ADDRESSES 4
+ 
+-/* An address of a peer: IPv4 or IPv6, and the interface it was learned on
+- * (the zone of an IPv6 link-local one). */
+-struct netmidi_address {
+-    uint8_t family;                 /* 4 or 6 */
+-    uint8_t bytes[16];              /* 4 or 16 of them, network order */
+-    uint32_t link;
+-};
+-
+ /* A service instance someone else advertises, as it came, changed or
+  * went. */
+ struct netmidi_discovered {
+     char name[64];
+     uint32_t address;               /* its first IPv4, host order; 0 when
+                                        it has none */
+-    int address_count;              /* every address it has, IPv4 first */
+-    struct netmidi_address addresses[NETMIDI_DISCOVERY_ADDRESSES];
++    int address_count;              /* every address it has, IPv4 first,
++                                       each with the interface it was
++                                       learned on */
++    struct DNSSDAddress addresses[NETMIDI_DISCOVERY_ADDRESSES];
+     uint16_t port;
+     int present;                    /* 1 it is there, 0 it left */
+     int browse;                     /* which search found it: what
+@@ -55,18 +55,6 @@ struct netmidi_discovered {
+                                                    empty */
+ };
+ 
+-/* An instance a search found, followed until it goes: what it was last
+- * reported as. */
+-struct netmidi_discovery_peer {
+-    char name[64];
+-    uint32_t link;                  /* the interface it was found on */
+-    int browse;                     /* the search that found it */
+-    void *resolve;                  /* the operation that follows it */
+-    uint32_t resolve_id;
+-    int reported;                   /* told as present */
+-    struct netmidi_discovered last; /* what it was told as */
+-};
+-
+ struct netmidi_discovery {
+     void *library;                  /* dnssd.library, opened */
+     void *session;                  /* our session with mdnsd, or NULL */
+@@ -76,7 +64,8 @@ struct netmidi_discovery {
+         char name[NETMIDI_DISCOVERY_NAME];
+         char type[NETMIDI_DISCOVERY_TYPE];
+         uint16_t port;
+-        char text[NETMIDI_DISCOVERY_TEXT];  /* its text record, or empty */
++        uint8_t txt[NETMIDI_DISCOVERY_TEXT];    /* its TXT data */
++        size_t txt_length;                      /* 0: none */
+         uint32_t seconds;           /* its records' time to live, 0 for
+                                        the service's own choice */
+         int wanted;                 /* asked for since the last begin */
+@@ -90,11 +79,10 @@ struct netmidi_discovery {
+     uint64_t last_attempt;
+     struct {
+         const char *type;           /* what to look for, or NULL */
+-        void *reference;            /* the search, or NULL */
++        void *reference;            /* the search (a find), or NULL */
+         uint32_t id;
+     } browse[NETMIDI_DISCOVERY_BROWSES];
+     int browses;
+-    struct netmidi_discovery_peer peer[NETMIDI_DISCOVERY_PEERS];
+     int reading;                    /* mdnsd said there are events: read
+                                        until there are none */
+ };
+@@ -111,17 +99,14 @@ void netmidi_discovery_begin(struct netmidi_discovery *discovery);
+ int netmidi_discovery_add(struct netmidi_discovery *discovery,
+                           const char *name, const char *type, uint16_t port);
+ /* The same with a text record and a time to live for the instance's
+- * records. text is the items with a space between, a space or backslash
+- * inside an item written with a backslash before it; netmidi_discovery_item
+- * writes one so. */
++ * records. pairs is a key and its value, another key and its value, ...,
++ * then NULL: each "key=value" an item of the record (RFC 6763 section 6).
++ * Returns -1 when the record does not fit, or dnssd.library is not there
++ * to make it. */
+ int netmidi_discovery_add_text(struct netmidi_discovery *discovery,
+                                const char *name, const char *type,
+-                               uint16_t port, const char *text,
++                               uint16_t port, const char *const *pairs,
+                                uint32_t seconds);
+-/* Appends "key=value" to text as one item. Returns -1, with text as it
+- * was, when it does not fit in size. */
+-int netmidi_discovery_item(char *text, unsigned long size, const char *key,
+-                           const char *value);
+ /* Withdraws what is no longer asked for and registers what is not yet
+  * registered. The service may start after the program, or stop and start
+  * again with the network, so this is called regularly; it tries at most
+@@ -141,12 +126,13 @@ int netmidi_discovery_browse(struct netmidi_discovery *discovery,
+ int netmidi_discovery_signal(const struct netmidi_discovery *discovery);
+ /* The next instance that appeared, changed or left, 1, or 0 when there is
+  * none waiting. Called until it returns 0, after the signal (or on any
+- * turn: without the signal it does nothing). An instance is reported as
+- * present once its port and an address are known, and again when its
+- * addresses, port or endpoint name change; it is followed until it goes.
+- * A search whose events were lost is begun again, and its instances
+- * reported anew. Our own registrations come back here too
+- * (netmidi_discovery_own()). */
++ * turn: without the signal it does nothing). A search is dnssd.library's
++ * find: an instance is one name, on whatever links it is, reported as
++ * present once its port and an address are known on one of them, again
++ * when what it advertises changes, and as gone when it can be reached on
++ * none - also when mdnsd ends, which reports every one gone first. Those
++ * found past the ones followed are followed when there is room. Our own
++ * registrations come back here too (netmidi_discovery_own()). */
+ int netmidi_discovery_next(struct netmidi_discovery *discovery,
+                            struct netmidi_discovered *event);
+ /* Is name one of ours, as mdnsd announced it? A conflict may have given a
+@@ -154,15 +140,9 @@ int netmidi_discovery_next(struct netmidi_discovery *discovery,
+  * an instance under the name asked for is another host's. */
+ int netmidi_discovery_own(const struct netmidi_discovery *discovery,
+                           const char *name);
+-/* An address as text: "192.168.1.2", "fe80::1%2". */
+-void netmidi_discovery_address_text(const struct netmidi_address *address,
++/* An address as text: "192.168.1.2", "fe80::1%2" (DNSSD_AddressToText). */
++void netmidi_discovery_address_text(const struct DNSSDAddress *address,
+                                     char *text, size_t size);
+-/* The value of key in a text record as it is on the wire: strings each
+- * after its length (RFC 6763 section 6). Keys match without regard to
+- * ASCII case. The value is copied as a string, cut at size - 1 bytes or at
+- * a NUL. 0 when the key has a value, -1 when not. */
+-int netmidi_discovery_txt_value(const uint8_t *txt, size_t length,
+-                                const char *key, char *value, size_t size);
+ /* Withdraws everything, with the goodbye the service sends for it. */
+ void netmidi_discovery_close(struct netmidi_discovery *discovery);
+ 
+diff --git a/workbench/network/netmidid/transport_midi2.c b/workbench/network/netmidid/transport_midi2.c
+index 3029a21019d516b154ccfb7e1a595c6f1b20e639..6670165a54f5f3ace9d0cc9575d92e7c93439cff 100644
+--- a/workbench/network/netmidid/transport_midi2.c
++++ b/workbench/network/netmidid/transport_midi2.c
+@@ -578,16 +578,14 @@ static int midi2_open(struct netmidid *d, void *self)
+            strings it also gives in its Invitation Reply, and its records
+            live a minute at most, so that one that vanished is forgotten
+            (M2-124-UM sections 4.4 and 4.6). */
+-        static char midi2_text[256];
++        const char *pairs[] = {
++            "UMPEndpointName", d->session_name,
++            "ProductInstanceId", rt->product_id,
++            NULL
++        };
+ 
+-        midi2_text[0] = 0;
+-
+-        netmidi_discovery_item(midi2_text, sizeof(midi2_text),
+-                               "UMPEndpointName", d->session_name);
+-        netmidi_discovery_item(midi2_text, sizeof(midi2_text),
+-                               "ProductInstanceId", rt->product_id);
+         netmidi_discovery_add_text(d->discovery, d->session_name,
+-                                   "_midi2._udp", rt->port, midi2_text, 60);
++                                   "_midi2._udp", rt->port, pairs, 60);
+     }
+     return 0;
+ }

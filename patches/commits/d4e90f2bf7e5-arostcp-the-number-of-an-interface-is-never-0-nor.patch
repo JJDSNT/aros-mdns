@@ -1,0 +1,284 @@
+From d4e90f2bf7e5bc874be663c8ebfa1c839bf88b52 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 19:27:13 -0300
+Subject: AROSTCP: the number of an interface is never 0 nor another's
+
+Every new interface was given the next number, kept in 16 bits. After
+65535 of them, which reloads of the configuration can make, one had 0,
+which means none, and those after it numbers that others had: the name
+of index 1 was lo0 for two interfaces, and lo0's link-level address was
+the later one's.
+
+The next number that no interface has is taken now, from 1 to 32767:
+ifr_index is a signed short.
+
+A number can so come back, if only after all the others, and a filter
+hook of MiamiPFAddHook() stays until its program removes it, also when
+its interface is gone. The hook keeps the generation of the number too,
+32 bits of the stack's own, and is not called for the packets of a later
+interface that has the number. No public structure or call changes.
+
+The table of the interfaces' link-level addresses was used without a
+look at whether there was memory for a larger one; if there is none,
+the numbers start again in the one there is.
+---
+ .../stacks/AROSTCP/bsdsocket/api/miami_api.c  |   6 +-
+ .../network/stacks/AROSTCP/bsdsocket/net/if.c | 111 +++++++++++++++---
+ .../stacks/AROSTCP/bsdsocket/net/pfil.c       |   4 +-
+ .../stacks/AROSTCP/bsdsocket/net/pfil.h       |   4 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   |   2 +-
+ .../AROSTCP/bsdsocket/protos/net/if_protos.h  |   2 +
+ 6 files changed, 109 insertions(+), 20 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+index e87feff874e87bb5d9fac84ad7dc2b22ddd7c981..e4016b0b400ed0e18c5de43c131ad7eb6fa435c2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+@@ -268,6 +268,7 @@ AROS_LH3(APTR, MiamiPFAddHook,
+     struct packet_filter_hook *pf = NULL;
+     struct ifnet *ifp;
+     int ifindex = 0;
++    u_int32_t ifgen = 0;
+ 
+ #if defined(__AROS__)
+     D(bug("[AROSTCP.MIAMI] miami_api.c: MiamiPFAddHook()\n"));
+@@ -284,8 +285,10 @@ AROS_LH3(APTR, MiamiPFAddHook,
+     if(interface != NULL) {
+         api_lock();
+         ifp = ifunit((char *)interface);
+-        if(ifp)
++        if(ifp) {
+             ifindex = ifp->if_index;
++            ifgen = if_generation(ifindex);
++        }
+         api_unlock();
+     }
+     DPF(__log(LOG_DEBUG, "ifindex = %ld", (long)ifindex);)
+@@ -294,6 +297,7 @@ AROS_LH3(APTR, MiamiPFAddHook,
+         DPF(syslog(LOG_DEBUG, "Handle = 0x%p", pf);)
+         if(pf) {
+             pf->pfil_ifindex = ifindex;
++            pf->pfil_ifgen = ifgen;
+             pf->pfil_hook = hook;
+             pf->pfil_hooktype = GetTagData(MIAMITAG_HOOKTYPE, MIAMICPU_M68KREG, taglist);
+             /*
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 718fa50143cec7ad3c0d281d14774c7a9e29b600..32d944a8db5d900c76a31fbec60b2f0a92f7e805 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -149,8 +149,96 @@ int uban;
+ }
+ #endif
+ 
++/*
++ * THE NUMBERS OF THE INTERFACES. A new interface has the next one after the
++ * last given that no interface has: never 0, which means none, and at most
++ * IF_INDEXMAX, as ifr_index is a signed short. A number so comes back only
++ * after all the others, but it does. What is kept longer than the interface
++ * it was made for keeps the number's generation too (if_generation()), and is
++ * not taken for one of an interface that has the number later. The
++ * generation is the stack's own: no structure or call of the SDK has it.
++ * It would take 2^32 interfaces to repeat.
++ *
++ * Both tables have if_indexlim places, for the numbers from 1; if_index is
++ * the highest given so far.
++ */
++#define IF_INDEXMAX 32767
++
+ int if_index = 0;
+ struct ifaddr **ifnet_addrs;
++static u_int32_t *if_gens;
++static int if_indexlim = 0;
++
++/* Twice the places. 0 if there is no memory, and all is as it was. */
++static int
++if_growindex(void)
++{
++    int lim = if_indexlim ? if_indexlim * 2 : 16;
++    struct ifaddr **addrs, **oaddrs = ifnet_addrs;
++    u_int32_t *gens, *ogens = if_gens;
++    spl_t s;
++
++    addrs = bsd_malloc(lim * sizeof(*addrs), M_IFADDR, M_WAITOK);
++    gens = bsd_malloc(lim * sizeof(*gens), M_IFADDR, M_WAITOK);
++    if(addrs == NULL || gens == NULL) {
++        if(addrs)
++            bsd_free(addrs, M_IFADDR);
++        if(gens)
++            bsd_free(gens, M_IFADDR);
++        return (0);
++    }
++    bzero((caddr_t)addrs, lim * sizeof(*addrs));
++    bzero((caddr_t)gens, lim * sizeof(*gens));
++    s = splimp();
++    if(oaddrs) {
++        bcopy((caddr_t)oaddrs, (caddr_t)addrs, if_indexlim * sizeof(*addrs));
++        bcopy((caddr_t)ogens, (caddr_t)gens, if_indexlim * sizeof(*gens));
++    }
++    ifnet_addrs = addrs;
++    if_gens = gens;
++    if_indexlim = lim;
++    splx(s);
++    if(oaddrs) {
++        bsd_free(oaddrs, M_IFADDR);
++        bsd_free(ogens, M_IFADDR);
++    }
++    return (1);
++}
++
++/* A number for a new interface, 0 if there is none. */
++static int
++if_newindex(void)
++{
++    static int last = 0;
++    static u_int32_t gen = 0;
++    struct ifnet *ifp;
++    int tries;
++
++    for(tries = 0; tries < IF_INDEXMAX; tries++) {
++        if(++last > IF_INDEXMAX || (last > if_indexlim && !if_growindex()))
++            last = 1;
++        if(last > if_indexlim)
++            return (0);
++        for(ifp = ifnet; ifp != NULL && ifp->if_index != last; ifp = ifp->if_next)
++            ;
++        if(ifp == NULL) {
++            if(++gen == 0)
++                gen = 1;
++            if_gens[last - 1] = gen;
++            if(last > if_index)
++                if_index = last;
++            return (last);
++        }
++    }
++    return (0);
++}
++
++/* Which of the interfaces that have had the number it is, or was last. */
++u_int32_t
++if_generation(int index)
++{
++    return (index > 0 && index <= if_index ? if_gens[index - 1] : 0);
++}
+ 
+ /*
+  * Attach an interface to the
+@@ -165,23 +253,14 @@ struct ifnet *ifp;
+     char workbuf[12], *unitname;
+     register struct sockaddr_dl *sdl;
+     register struct ifaddr *ifa;
+-    static int if_indexlim = 8;
+     register struct ifnet **p = &ifnet;
+ 
++    ifp->if_index = if_newindex();      /* before it is in the list */
+     while(*p)
+         p = &((*p)->if_next);
+     *p = ifp;
+-    ifp->if_index = ++if_index;
+-    if(ifnet_addrs == 0 || if_index >= if_indexlim) {
+-        unsigned n = (if_indexlim <<= 1) * sizeof(ifa);
+-        struct ifaddr **q = (struct ifaddr **)
+-                            bsd_malloc(n, M_IFADDR, M_WAITOK);
+-        if(ifnet_addrs) {
+-            aligned_bcopy((caddr_t)ifnet_addrs, (caddr_t)q, n / 2);
+-            bsd_free((caddr_t)ifnet_addrs, M_IFADDR);
+-        }
+-        ifnet_addrs = q;
+-    }
++    if(ifp->if_index == 0)
++        return;
+     /*
+      * create a Link Level name for this device
+      */
+@@ -205,7 +284,7 @@ struct ifnet *ifp;
+     ifa = (struct ifaddr *)bsd_malloc(ifasize, M_IFADDR, M_WAITOK);
+     if(ifa == 0)
+         return;
+-    ifnet_addrs[if_index - 1] = ifa;
++    ifnet_addrs[ifp->if_index - 1] = ifa;
+     aligned_bzero((caddr_t)ifa, ifasize);
+     sdl = (struct sockaddr_dl *)(ifa + 1);
+     ifa->ifa_addr = (struct sockaddr *)sdl;
+@@ -240,9 +319,9 @@ struct ifnet *ifp;
+  * (rt_purgeif) and every protocol (AF_INET/AF_INET6) address on it, so by the
+  * time we run if_addrlist holds only the link-level address.
+  *
+- * The if_index is deliberately not reclaimed: indices are handed out
+- * monotonically and never reused, so no later lookup can resolve the freed
+- * index back to this (now freed) ifaddr.
++ * Its number is given to another interface only after all the others
++ * (if_newindex()), and its slot is empty until then, so no lookup can
++ * resolve the number to this (now freed) ifaddr.
+  */
+ void
+ if_detach(ifp)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
+index 466ee839f48dbbec77032f8b66d544934f53b8a1..0f6de2792499c3d436d34e4e93eb5e66b22c1f5a 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.c
+@@ -53,6 +53,7 @@
+ 
+ #include <net/if.h>
+ #include <net/pfil.h>
++#include <protos/net/if_protos.h>
+ 
+ /*
+  * THE MIAMI HOOKS (MiamiPFAddHook(), api/miami_api.c): their list, and how
+@@ -285,6 +286,7 @@ pfil_miami_run(struct mbuf *m, struct ifnet *ifp, unsigned char type)
+     struct MiamiPFBuffer pfb;
+     unsigned char ifname[IFNAMSIZ + 3];
+     void (*pfil_func)(struct Hook *, APTR, struct MiamiPFBuffer *);
++    u_int32_t gen = if_generation(ifp->if_index);
+ 
+     pfb.flags = 0;
+     pfb.data = mtod(m, unsigned char *);
+@@ -301,7 +303,7 @@ pfil_miami_run(struct mbuf *m, struct ifnet *ifp, unsigned char type)
+             pfh->pfil_link.mln_Succ;
+             pfh = (struct packet_filter_hook *)pfh->pfil_link.mln_Succ) {
+         DPF(kprintf("Checking handle 0x%p\n", pfh);)
+-        if(pfh->pfil_ifindex != ifp->if_index || (type == MIAMIPFBPT_IP6 && !pfh->pfil_ip6))
++        if(pfh->pfil_ifindex != ifp->if_index || pfh->pfil_ifgen != gen || (type == MIAMIPFBPT_IP6 && !pfh->pfil_ip6))
+             continue;
+         pfil_func = (APTR)pfh->pfil_hook->h_Entry;
+         DPF(kprintf("Executing packet filter routine: 0x%p\n", pfil_func);)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
+index 3ae92410026c0d2ea3c460c4e0903b20d93d5129..d673eb89520f1d41483eb49e9ebbacf64852f852 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/pfil.h
+@@ -170,7 +170,9 @@ extern volatile LONG pfil_hooks;
+ struct packet_filter_hook {
+     struct MinNode pfil_link;
+     int pfil_ifindex;           /* its interface: not the pointer, which another
+-                                   one may have after this one is removed */
++                                   one may have after this one is removed, */
++    u_int32_t pfil_ifgen;       /* and the number's generation (net/if.c), as
++                                   another may have the number some day */
+     struct Hook *pfil_hook;
+     ULONG pfil_hooktype;
+     UBYTE pfil_ip6;             /* asked for IPv6 packets too (MIAMITAG_IPV6) */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index a34d3361f78cdb01d58335e70b912f9624ed4de9..8fa8e03cbda6410b1e46b795a08337d5909ca410 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -337,7 +337,7 @@ nd6_ifattach(struct ifnet *ifp)
+  * nd6_ifdetach - release the per-interface ND state when an interface is
+  * removed: its neighbour cache entries (each holds the ifp), the routers
+  * and prefixes heard on it, and its nd6_ndi slot, which holds only scalar
+- * config; the if_index itself is never reused.
++ * config: another interface may have the number later.
+  * ------------------------------------------------------------------ */
+ void
+ nd6_ifdetach(struct ifnet *ifp)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
+index 37f3ba675d6a34b39e90a7bc1553e0b398e5f2bf..d09a4bd0f890634e01029597ec6db268a647c1f9 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
+@@ -7,6 +7,8 @@ void if_attach(struct ifnet * ifp);
+ 
+ void if_detach(struct ifnet * ifp);
+ 
++u_int32_t if_generation(int index);
++
+ void if_remove(struct ifnet * ifp);
+ 
+ struct ifaddr * ifa_ifwithaddr(register struct sockaddr * addr);

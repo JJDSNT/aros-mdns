@@ -1,0 +1,250 @@
+From 3ff967d8e663a18850ea15715bdd7a602ef2c4c9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 1 Dec 2026 04:52:07 -0300
+Subject: AROSTCP: a TCP key for each use, the SYN cookies' renewed
+
+One key was the ISN's, the SYN cookies' and the SYN cache's, which want
+different things: a new key for the cookies costs nothing, if the one before
+it is still good for its own; with a new one for the cache, or the one of the
+cookies thrown away, every handshake under way is lost, and with a new
+timestamp key a connection opened again waits a second for a peer in
+TIME_WAIT. Each has its own now; the cookies' lasts 32 s.
+---
+ .../stacks/AROSTCP/bsdsocket/Readme.md        | 10 ++-
+ .../AROSTCP/bsdsocket/netinet/tcp_compat.h    |  3 +-
+ .../AROSTCP/bsdsocket/netinet/tcp_subr.c      | 73 ++++++++++++-------
+ .../AROSTCP/bsdsocket/netinet/tcp_syncache.c  |  6 +-
+ 4 files changed, 59 insertions(+), 33 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 65504b89ab52d2d9cf1b79767dffaae6dae493fb..786441a18eb9c8f2a7352c01336711aed22daa40 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -403,7 +403,11 @@ The ISN (RFC 6528), the cookies, the cache's buckets and the timestamp offsets (
+ keyed hash of the connection, `tcp_conn_hash()` (`tcp_subr.c`): SipHash-2-4 over both addresses -
+ the whole 128 bits for IPv6 - both ports, a word of the caller's (the cookie's counter) and a byte
+ for the use, so that no two uses give the same value. RFC 6528 asks for a function that cannot be
+-computed without the key; Linux uses SipHash for the same values.
++computed without the key; Linux uses SipHash for the same values. Each use has a key of its own,
++drawn when a connection first needs one; the cookies' is a new one every 32 s, the one before it
++good for its own. The others stay: with a new ISN or timestamp key a connection opened again from
++the same ports could begin below its last, with a new one of the cache its entries are not found.
++Where nothing seeds the C runtime's generator the keys are only as good as its fallback.
+ 
+ ### 5.3 Timers
+ 
+@@ -1186,12 +1190,12 @@ Properties the implementation provides:
+   resets it instead of sending a FIN (`tcp_disconnect`), and data that arrives after the close is
+   answered with a reset (`tcp_input`), so the peer learns the data was lost (RFC 9293 §3.6.1,
+   RFC 1122 §4.2.2.13).
+-- **Random values from the system CSPRNG.** The ISN key (RFC 6528, also the SYN cookies'), the
++- **Random values from the system CSPRNG.** The TCP keys (RFC 6528, §5.2), the
+   ephemeral ports, the IPv4 IDs and IPv6 fragment identifications (RFC 7739) and the interface
+   identifiers of temporary addresses (RFC 8981) come from `kern_random()` (`kern/kern_random.c`).
+   It takes them from the C runtime's `arc4random_buf()`, which draws on `entropy.resource`, 256
+   bytes at a time into a pool it hands out and wipes: every `GetEntropy()` call gathers and
+-  reseeds, too much for every packet.
++  reseeds, too much for every packet. A key does not come from that stock, which may be old.
+ - **Unpredictable ephemeral ports.** A port the stack picks for a TCP or UDP socket, IPv4 or IPv6
+   (bind to port 0, or the implicit bind of `connect()`/`sendto()`), is a random one from the IANA
+   dynamic range 49152-65535, else the next free one after it (RFC 6056 algorithm 1,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
+index cc25a567ed7985d9cd02b59ccc35393c7d867587..41c64b54122218eef54403bc4ddc168162fc027e 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_compat.h
+@@ -28,7 +28,7 @@ tcp_seq	tcp_new_isn(struct inpcb *inp);
+  * its own (tcp_ts_key).
+  */
+ u_int32_t tcp_new_tsoff(struct inpcb *inp);
+-extern u_int32_t tcp_ts_key[];
++extern u_int32_t tcp_ts_key[], tcp_isn_key[], tcp_syncache_key[];
+ 
+ /*
+  * The keyed hash of a connection (SipHash-2-4), and what it is for. Called at
+@@ -47,7 +47,6 @@ u_int32_t tcp_conn_hash(const u_int32_t *, int, int, const void *,
+  * SYN cookie support (RFC 4987). Called at splnet(), as tcp_conn_hash().
+  */
+ extern int tcp_syncookies;
+-extern u_int32_t tcp_secret_key[];
+ tcp_seq	 tcp_syncookie_generate(int, const void *, const void *,
+ 	    u_int16_t, u_int16_t, u_int16_t);
+ u_int16_t tcp_syncookie_validate(int, const void *, const void *,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+index 88110f3f5b6ebd426974d633a53801eca1734b5e..5f8291840be2df2cbf56b7a6cb255272248d5ae3 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+@@ -80,8 +80,16 @@
+ #include <sys/synch.h>
+ #include <net/netcore_map.h>        /* always the last include */
+ 
+-u_int32_t tcp_secret_key[4];
++/*
++ * The keys, one for each use, for each may be changed at another time than the
++ * others or not at all: the ISN's and the timestamps' stay, or a connection
++ * opened again could begin below its last one and be refused by a peer in
++ * TIME_WAIT; the SYN cache's, which its entries are found by, stays; the
++ * cookies' are below.
++ */
++u_int32_t tcp_isn_key[4];
+ u_int32_t tcp_ts_key[4];
++u_int32_t tcp_syncache_key[4];
+ static int tcp_keys;                    /* drawn */
+ 
+ /*
+@@ -152,8 +160,9 @@ tcp_siphash(const u_int32_t *key, const u_char *p, size_t len)
+ static void
+ tcp_drawkeys(void)
+ {
+-    kern_random(tcp_secret_key, sizeof(tcp_secret_key));
++    kern_random(tcp_isn_key, sizeof(tcp_isn_key));
+     kern_random(tcp_ts_key, sizeof(tcp_ts_key));
++    kern_random(tcp_syncache_key, sizeof(tcp_syncache_key));
+     tcp_keys = 1;
+ }
+ 
+@@ -194,7 +203,7 @@ tcp_conn_hash(const u_int32_t *key, int use, int addrlen, const void *laddr,
+ tcp_seq
+ tcp_new_isn(struct inpcb *inp)
+ {
+-	return ((tcp_seq)tcp_iss + tcp_conn_hash(tcp_secret_key, TCPH_ISN,
++	return ((tcp_seq)tcp_iss + tcp_conn_hash(tcp_isn_key, TCPH_ISN,
+ 	    INP_HASHADDRS(inp), inp->inp_lport, inp->inp_fport, 0));
+ }
+ 
+@@ -221,7 +230,15 @@ tcp_new_tsoff(struct inpcb *inp)
+  *   bits  4..0: counter mod 32 (to validate freshness)
+  *
+  * The counter is tcp_iss / TCP_ISSINCR, which advances once a second.
++ *
++ * Their key is a new one every 32 s of the counter, drawn with the first
++ * cookie made in them; the one before it is good for the cookies it made, of
++ * which none is taken after 6 s.
+  */
++#define TCP_COOKIE_EPOCH(counter)	((counter) >> 5)
++
++static u_int32_t tcp_cookie_key[2][4];
++static u_int32_t tcp_cookie_epoch[2];	/* each one's, and 1; 0: not drawn */
+ 
+ /* Common MSS values for encoding (3 bits = 8 entries) */
+ static u_int16_t tcp_sc_msstab[] = {
+@@ -247,14 +264,19 @@ tcp_seq
+ tcp_syncookie_generate(int addrlen, const void *laddr, const void *faddr,
+     u_int16_t lport, u_int16_t fport, u_int16_t mss)
+ {
+-	u_int32_t counter;
++	u_int32_t counter, epoch;
+ 	u_int32_t hash;
+ 	int mss_idx;
+ 
+ 	counter = (u_int32_t)(tcp_iss / TCP_ISSINCR);
+ 	mss_idx = tcp_sc_mss_encode(mss);
+ 
+-	hash = tcp_conn_hash(tcp_secret_key, TCPH_COOKIE, addrlen, laddr, faddr,
++	epoch = TCP_COOKIE_EPOCH(counter);
++	if(tcp_cookie_epoch[epoch & 1] != epoch + 1) {
++		kern_random(tcp_cookie_key[epoch & 1], sizeof(tcp_cookie_key[0]));
++		tcp_cookie_epoch[epoch & 1] = epoch + 1;
++	}
++	hash = tcp_conn_hash(tcp_cookie_key[epoch & 1], TCPH_COOKIE, addrlen, laddr, faddr,
+ 	    lport, fport, counter);
+ 
+ 	return ((hash & 0xFFFFFF00) |
+@@ -268,11 +290,9 @@ tcp_syncookie_validate(int addrlen, const void *laddr, const void *faddr,
+ 	tcp_seq cookie = ack_seq - 1;
+ 	u_int32_t counter_now;
+ 	u_int32_t counter_then;
+-	u_int32_t hash;
+ 	int mss_idx;
+ 	int diff;
+ 	u_int32_t try_counter;
+-	tcp_seq expected;
+ 
+ 	counter_now  = (u_int32_t)(tcp_iss / TCP_ISSINCR);
+ 	counter_then = cookie & 0x1F;
+@@ -283,27 +303,27 @@ tcp_syncookie_validate(int addrlen, const void *laddr, const void *faddr,
+ 	if(diff > 6) /* about 6 s: the counter advances once a second */
+ 		return 0;
+ 
+-	/* Try current counter epoch */
++	/* The current epoch's key and counter, and the one's before it, in case
++	 * the counter wrapped. No cookie was made in one that has no key. */
+ 	try_counter = (counter_now & ~0x1F) | counter_then;
+-	hash = tcp_conn_hash(tcp_secret_key, TCPH_COOKIE, addrlen, laddr, faddr,
+-	    lport, fport, try_counter);
+-	expected = (hash & 0xFFFFFF00) |
+-	    ((mss_idx & 0x7) << 5) | (counter_then & 0x1F);
+-	if(expected == cookie)
+-		return tcp_sc_msstab[mss_idx];
+-
+-	/* Try previous epoch in case counter wrapped */
+-	if(try_counter >= 32) {
++	for(;;) {
++		u_int32_t epoch = TCP_COOKIE_EPOCH(try_counter);
++
++		if(tcp_cookie_epoch[epoch & 1] == epoch + 1) {
++			u_int32_t hash = tcp_conn_hash(tcp_cookie_key[epoch & 1],
++			    TCPH_COOKIE, addrlen, laddr, faddr, lport, fport,
++			    try_counter);
++			tcp_seq expected = (hash & 0xFFFFFF00) |
++			    ((mss_idx & 0x7) << 5) | (counter_then & 0x1F);
++			if(expected == cookie)
++				return tcp_sc_msstab[mss_idx];
++		}
++		if(try_counter < 32 || epoch != TCP_COOKIE_EPOCH(counter_now))
++			break;
+ 		try_counter -= 32;
+-		hash = tcp_conn_hash(tcp_secret_key, TCPH_COOKIE, addrlen, laddr,
+-		    faddr, lport, fport, try_counter);
+-		expected = (hash & 0xFFFFFF00) |
+-		    ((mss_idx & 0x7) << 5) | (counter_then & 0x1F);
+-		if(expected == cookie)
+-			return tcp_sc_msstab[mss_idx];
+ 	}
+ 
+-	return 0;  /* invalid cookie */
++	return 0;
+ }
+ 
+ /* patchable/settable parameters for tcp */
+@@ -573,8 +593,11 @@ tcp_deinit()
+     tcp_do_pmtud = 1;
+     tcp_do_pmtud_blackhole = 1;
+     tcp_autobuf_used = 0;
+-    bzero((caddr_t)tcp_secret_key, sizeof(tcp_secret_key));
++    bzero((caddr_t)tcp_isn_key, sizeof(tcp_isn_key));
+     bzero((caddr_t)tcp_ts_key, sizeof(tcp_ts_key));
++    bzero((caddr_t)tcp_syncache_key, sizeof(tcp_syncache_key));
++    bzero((caddr_t)tcp_cookie_key, sizeof(tcp_cookie_key));
++    bzero((caddr_t)tcp_cookie_epoch, sizeof(tcp_cookie_epoch));
+     tcp_keys = 0;
+ }
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_syncache.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_syncache.c
+index 61cb239de8d5ee1ffb2287b2e402d036e1612601..f99cec796d5372150bc027f229f27761845caa15 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_syncache.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_syncache.c
+@@ -150,13 +150,13 @@ static u_long			 tcp_syncache_pause_until;
+ int tcp_syncookiesonly = 0;		/* force SYN cookies for every SYN */
+ 
+ /*
+- * Hash a connection 4-tuple to a bucket index using the keyed ISN hash, so an
++ * Hash a connection 4-tuple to a bucket index with a key of its own, so an
+  * attacker cannot deliberately overload a single bucket.
+  */
+ static u_int32_t
+ syncache_hashidx(struct sc_key *k)
+ {
+-    return (tcp_conn_hash(tcp_secret_key, TCPH_SYNCACHE, SCK_HASHADDRS(k),
++    return (tcp_conn_hash(tcp_syncache_key, TCPH_SYNCACHE, SCK_HASHADDRS(k),
+         k->lport, k->fport, 0) & tcp_syncache_hashmask);
+ }
+ 
+@@ -549,7 +549,7 @@ syncache_add(struct socket *lso, const struct inetfamily *inf,
+ 
+     bzero((caddr_t)sc, sizeof(*sc));
+     syncache_fill(sc, lso, &key, th, peer_mss, scflags, s_scale, ts);
+-    sc->sc_iss = (tcp_seq)tcp_iss + tcp_conn_hash(tcp_secret_key, TCPH_ISN,
++    sc->sc_iss = (tcp_seq)tcp_iss + tcp_conn_hash(tcp_isn_key, TCPH_ISN,
+         SCK_HASHADDRS(&key), key.lport, key.fport, 0);
+     sc->sc_rxttick = tcp_now + 1 + SYNCACHE_RXTBASE;   /* a tick more: never early */
+ 

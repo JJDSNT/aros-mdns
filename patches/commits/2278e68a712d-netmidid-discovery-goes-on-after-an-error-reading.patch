@@ -1,0 +1,29 @@
+From 2278e68a712dcedfc8b075ec0d8e14d94d2ea532 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 15 Nov 2026 10:19:46 -0300
+Subject: netmidid: discovery goes on after an error reading an event
+
+Any DNSSD_ReadEvent() result other than OK, EMPTY, STALE or NOENGINE -
+DNSSD_ERR_NOMEM on a small machine - left the loop with reading = 0. The
+library lends the notification again only on EMPTY, so nothing signalled
+the port again and discovery ended until mdnsd restarted. On such an
+error reading stays set and the next periodic turn reads again.
+---
+ workbench/network/netmidid/discovery.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/workbench/network/netmidid/discovery.c b/workbench/network/netmidid/discovery.c
+index 596b35b97af5f6cbf101735a43d929c32905d547..764b2c833af23bafa21149e622ed77e702795168 100644
+--- a/workbench/network/netmidid/discovery.c
++++ b/workbench/network/netmidid/discovery.c
+@@ -771,6 +771,10 @@ int netmidi_discovery_next(struct netmidi_discovery *discovery,
+                again when it is back */
+             forget(discovery);
+             discovery->last_attempt = 0;
++        } else if (result != DNSSD_ERR_EMPTY) {
++            /* DNSSD_ERR_NOMEM and the like: the notification is lent again
++               only on EMPTY, so the next periodic turn reads again */
++            return 0;
+         }
+         /* DNSSD_ERR_EMPTY: the session's port is told of the next one */
+         break;

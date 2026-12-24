@@ -1,0 +1,2 @@
+cd ~/aros-mdns
+for d in .work/runs/$1; do echo "== $(basename $d) denied-log $(grep -ac 'max amount' $d/serial.log)"; for x in A B C D; do f=$d/upper/out/pool$x.txt; [ -f $f ] && sed "s/^/$x /" $f; done; for t in sendmem tcpinfo timers; do echo "$t $(grep -a 'Tests  ' $d/upper/out/cunit-net-$t.txt | tr -s ' ' | tr '\n' ';')"; done; grep -ahE "in a row:|send buffer [0-9]+ -> 0" $d/upper/out/*.txt; done

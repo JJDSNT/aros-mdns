@@ -1,0 +1,759 @@
+From e812bd5be9c3883b96397725f16f0b0d3217d75c Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 08:38:26 -0300
+Subject: mdnsd: add a native DNS-SD model canary
+
+---
+ developer/debug/test/dnssd/dnssd_model_test.c | 194 +++++++++
+ developer/debug/test/dnssd/mmakefile.src      |  18 +
+ workbench/network/mdns/dnssd_model.c          | 381 ++++++++++++++++++
+ workbench/network/mdns/dnssd_model.h          | 126 ++++++
+ 4 files changed, 719 insertions(+)
+ create mode 100644 developer/debug/test/dnssd/dnssd_model_test.c
+ create mode 100644 developer/debug/test/dnssd/mmakefile.src
+ create mode 100644 workbench/network/mdns/dnssd_model.c
+ create mode 100644 workbench/network/mdns/dnssd_model.h
+
+diff --git a/developer/debug/test/dnssd/dnssd_model_test.c b/developer/debug/test/dnssd/dnssd_model_test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c58f097bcc24edcde5700eec2b80bd38712a9a8
+--- /dev/null
++++ b/developer/debug/test/dnssd/dnssd_model_test.c
+@@ -0,0 +1,194 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ */
++
++#include "dnssd_model.h"
++
++#include <stdio.h>
++#include <string.h>
++
++static int failures;
++
++#define CHECK(condition, text) do { \
++    if (!(condition)) { \
++        ++failures; \
++        fprintf(stderr, "FAIL %s\n", text); \
++    } \
++} while (0)
++
++static struct dnssd_model_span span(const void *data, size_t size)
++{
++    struct dnssd_model_span result;
++
++    result.data = data;
++    result.size = (uint32_t)size;
++    return result;
++}
++
++static void copy_header(struct dnssd_model_message *message,
++                        const uint8_t *buffer)
++{
++    memcpy(message, buffer, sizeof(*message));
++}
++
++int main(void)
++{
++    static const uint8_t instance[] = {
++        'S', 't', 'u', 'd', 'i', 'o', '.', '\\', 'A'
++    };
++    static const uint8_t type[] = {
++        11, '_', 'a', 'p', 'p', 'l', 'e', '-', 'm', 'i', 'd', 'i',
++        4, '_', 'u', 'd', 'p', 0
++    };
++    static const uint8_t domain[] = { 5, 'l', 'o', 'c', 'a', 'l', 0 };
++    static const uint8_t target[] = {
++        4, 'h', 'o', 's', 't', 5, 'l', 'o', 'c', 'a', 'l', 0
++    };
++    static const uint8_t txt[] = {
++        3, 'a', '=', 'b', 5, 'x', '=', 0xff, 0, 'y'
++    };
++    struct dnssd_model_address addresses[4];
++    struct dnssd_model_service service;
++    struct dnssd_model_message message;
++    struct dnssd_model_address address;
++    uint8_t buffer[2048], malformed[2048];
++    size_t required = 0, written = 0;
++
++    memset(addresses, 0, sizeof(addresses));
++    addresses[0].family = DNSSD_MODEL_ADDR_IPV6;
++    addresses[0].length = 16;
++    addresses[0].interface_index = 7;
++    addresses[0].bytes[0] = 0xfe;
++    addresses[0].bytes[1] = 0x80;
++    addresses[0].bytes[15] = 2;
++    addresses[1].family = DNSSD_MODEL_ADDR_IPV4;
++    addresses[1].length = 4;
++    addresses[1].interface_index = 7;
++    addresses[1].bytes[0] = 192;
++    addresses[1].bytes[1] = 0;
++    addresses[1].bytes[2] = 2;
++    addresses[1].bytes[3] = 20;
++    addresses[2] = addresses[1];
++    addresses[2].bytes[3] = 10;
++    addresses[3] = addresses[1];
++
++    memset(&service, 0, sizeof(service));
++    service.kind = DNSSD_MODEL_EVENT_RESOLVED;
++    service.incarnation = 0x11223344u;
++    service.session = 3;
++    service.operation = 9;
++    service.sequence = 17;
++    service.interface_index = 7;
++    service.ttl = 120;
++    service.priority = 1;
++    service.weight = 2;
++    service.port = 5004;
++    service.instance = span(instance, sizeof(instance));
++    service.service_type = span(type, sizeof(type));
++    service.domain = span(domain, sizeof(domain));
++    service.target = span(target, sizeof(target));
++    service.txt = span(txt, sizeof(txt));
++    service.addresses = addresses;
++    service.address_count = 4;
++
++    CHECK(sizeof(struct dnssd_model_message) == 96u &&
++          sizeof(struct dnssd_model_wire_address) == 24u,
++          "serialized layout is fixed across pointer widths");
++    CHECK(dnssd_model_measure(&service, &required) == DNSSD_MODEL_OK &&
++          required > sizeof(message), "measure valid canonical event");
++    CHECK(dnssd_model_build(&service, buffer, sizeof(message), &written) ==
++              DNSSD_MODEL_TOO_SMALL && written == required,
++          "sized builder reports required storage without partial output");
++    CHECK(dnssd_model_build(&service, buffer, sizeof(buffer), &written) ==
++              DNSSD_MODEL_OK && written <= required,
++          "build pointer-free canonical event");
++    CHECK(dnssd_model_validate(buffer, written) == DNSSD_MODEL_OK,
++          "validate canonical event envelope and payloads");
++
++    copy_header(&message, buffer);
++    CHECK(message.version == DNSSD_MODEL_VERSION &&
++          message.header_size == 96u && message.size == written &&
++          message.incarnation == service.incarnation &&
++          message.session == service.session &&
++          message.operation == service.operation &&
++          message.sequence == service.sequence,
++          "versioned envelope correlates daemon session and operation");
++    CHECK(message.instance.size == sizeof(instance) &&
++          memcmp(buffer + message.instance.offset, instance,
++                 sizeof(instance)) == 0,
++          "instance is counted data and preserves dots and backslashes");
++    CHECK(message.txt.size == sizeof(txt) &&
++          memcmp(buffer + message.txt.offset, txt, sizeof(txt)) == 0,
++          "TXT remains counted binary data");
++    CHECK(message.address_count == 3u &&
++          message.addresses.size == 3u *
++              sizeof(struct dnssd_model_wire_address),
++          "address set is deduplicated without a legacy projection");
++    CHECK(dnssd_model_copy_address(buffer, written, 0, &address) ==
++              DNSSD_MODEL_OK &&
++          address.family == DNSSD_MODEL_ADDR_IPV4 &&
++          address.interface_index == 7u && address.bytes[3] == 10u,
++          "addresses sort deterministically by interface family and bytes");
++    CHECK(dnssd_model_copy_address(buffer, written, 2, &address) ==
++              DNSSD_MODEL_OK &&
++          address.family == DNSSD_MODEL_ADDR_IPV6 &&
++          address.bytes[0] == 0xfe && address.bytes[15] == 2,
++          "IPv6 address and link scope survive serialization");
++
++    memcpy(malformed, buffer, written);
++    ((struct dnssd_model_message *)(void *)malformed)->version++;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject unknown private protocol version");
++    memcpy(malformed, buffer, written);
++    ((struct dnssd_model_message *)(void *)malformed)->kind = 0xffffu;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject unknown event kind within a known version");
++    memcpy(malformed, buffer, written);
++    ((struct dnssd_model_message *)(void *)malformed)->txt.offset = 4u;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject payload reference into the header");
++    memcpy(malformed, buffer, written);
++    ((struct dnssd_model_message *)(void *)malformed)->domain =
++        ((struct dnssd_model_message *)(void *)malformed)->service_type;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject overlapping counted payloads");
++    memcpy(malformed, buffer, written);
++    malformed[((struct dnssd_model_message *)(void *)malformed)->
++        service_type.offset] = 64u;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject malformed DNS wire names");
++    memcpy(malformed, buffer, written);
++    malformed[((struct dnssd_model_message *)(void *)malformed)->txt.offset] =
++        (uint8_t)((struct dnssd_model_message *)(void *)malformed)->txt.size;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject malformed binary TXT lengths");
++    memcpy(malformed, buffer, written);
++    ((struct dnssd_model_message *)(void *)malformed)->address_count++;
++    CHECK(dnssd_model_validate(malformed, written) ==
++              DNSSD_MODEL_BAD_MESSAGE,
++          "reject inconsistent address count and extent");
++    CHECK(dnssd_model_copy_address(buffer, written, 3, &address) ==
++              DNSSD_MODEL_BAD_ARGUMENT,
++          "reject address access beyond the counted set");
++
++    service.service_type = span(type, sizeof(type) - 1u);
++    CHECK(dnssd_model_measure(&service, &required) ==
++              DNSSD_MODEL_BAD_ARGUMENT,
++          "reject unterminated DNS wire names before serialization");
++    service.service_type = span(type, sizeof(type));
++    service.txt = span(txt, sizeof(txt) - 1u);
++    CHECK(dnssd_model_measure(&service, &required) ==
++              DNSSD_MODEL_BAD_ARGUMENT,
++          "reject malformed TXT before serialization");
++
++    if (failures == 0)
++        printf("DNS-SD canonical model: 0 failures\n");
++    return failures != 0;
++}
+diff --git a/developer/debug/test/dnssd/mmakefile.src b/developer/debug/test/dnssd/mmakefile.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..1094940e4cf290f9cc949e0f78408961a5d2581c
+--- /dev/null
++++ b/developer/debug/test/dnssd/mmakefile.src
+@@ -0,0 +1,18 @@
++# Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++include $(SRCDIR)/config/aros.cfg
++
++USER_CFLAGS := $(CFLAGS_GNU99) -Wall -Wextra -Werror
++USER_INCLUDES := -I$(SRCDIR)/workbench/network/mdns
++
++#MM- test : test-dnssd-model
++#MM- test-quick : test-dnssd-model
++#MM test-dnssd-model : includes linklibs
++#MM test-dnssd-model-quick : test-dnssd-model
++
++%build_prog mmake=test-dnssd-model \
++    progname=dnssdmodeltest \
++    files="dnssd_model_test $(SRCDIR)/workbench/network/mdns/dnssd_model" \
++    targetdir=$(AROS_TESTS)/dnssd
++
++%common
+diff --git a/workbench/network/mdns/dnssd_model.c b/workbench/network/mdns/dnssd_model.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..db8847e5263a0ae0385bc4dc075c353d3d832b20
+--- /dev/null
++++ b/workbench/network/mdns/dnssd_model.c
+@@ -0,0 +1,381 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ */
++
++#include "dnssd_model.h"
++
++#include <limits.h>
++#include <string.h>
++
++typedef char dnssd_model_message_size_must_be_96[
++    sizeof(struct dnssd_model_message) == 96u ? 1 : -1];
++typedef char dnssd_model_address_size_must_be_24[
++    sizeof(struct dnssd_model_wire_address) == 24u ? 1 : -1];
++
++static int add_size(size_t *total, size_t amount)
++{
++    if (amount > SIZE_MAX - *total)
++        return DNSSD_MODEL_OVERFLOW;
++    *total += amount;
++    return DNSSD_MODEL_OK;
++}
++
++static int align_size(size_t *total)
++{
++    size_t padding = (4u - (*total & 3u)) & 3u;
++
++    return add_size(total, padding);
++}
++
++static int valid_span(struct dnssd_model_span span)
++{
++    return span.size == 0u || span.data != NULL;
++}
++
++static int valid_kind(uint16_t kind)
++{
++    return kind >= DNSSD_MODEL_EVENT_ADD &&
++        kind <= DNSSD_MODEL_EVENT_TYPE;
++}
++
++static int valid_wire_name(const uint8_t *name, uint32_t size)
++{
++    uint32_t at = 0;
++
++    if (name == NULL || size == 0u || size > 256u)
++        return 0;
++    while (at < size) {
++        uint32_t length = name[at++];
++
++        if (length == 0u)
++            return at == size;
++        if (length > 63u || length > size - at)
++            return 0;
++        at += length;
++    }
++    return 0;
++}
++
++static int valid_txt(const uint8_t *txt, uint32_t size)
++{
++    uint32_t at = 0;
++
++    if (size != 0u && txt == NULL)
++        return 0;
++    while (at < size) {
++        uint32_t length = txt[at++];
++
++        if (length > size - at)
++            return 0;
++        at += length;
++    }
++    return 1;
++}
++
++static int valid_address(const struct dnssd_model_address *address)
++{
++    return address != NULL &&
++        ((address->family == DNSSD_MODEL_ADDR_IPV4 &&
++             address->length == 4u) ||
++         (address->family == DNSSD_MODEL_ADDR_IPV6 &&
++             address->length == 16u));
++}
++
++static int valid_service(const struct dnssd_model_service *service)
++{
++    uint32_t i;
++
++    if (service == NULL || !valid_kind(service->kind) ||
++        !valid_span(service->instance) ||
++        !valid_span(service->service_type) ||
++        !valid_span(service->domain) || !valid_span(service->target) ||
++        !valid_span(service->txt) || service->instance.size > 63u ||
++        !valid_wire_name(service->service_type.data,
++                         service->service_type.size) ||
++        !valid_wire_name(service->domain.data, service->domain.size) ||
++        (service->target.size != 0u &&
++            !valid_wire_name(service->target.data, service->target.size)) ||
++        !valid_txt(service->txt.data, service->txt.size) ||
++        service->address_count > UINT16_MAX ||
++        (service->address_count != 0u && service->addresses == NULL))
++        return 0;
++    for (i = 0; i < service->address_count; ++i) {
++        if (!valid_address(&service->addresses[i]))
++            return 0;
++    }
++    return 1;
++}
++
++static int measure_span(size_t *total, struct dnssd_model_span span)
++{
++    int result;
++
++    if (span.size == 0u)
++        return DNSSD_MODEL_OK;
++    result = align_size(total);
++    if (result != DNSSD_MODEL_OK)
++        return result;
++    return add_size(total, span.size);
++}
++
++int dnssd_model_measure(const struct dnssd_model_service *service,
++                        size_t *required)
++{
++    size_t total = sizeof(struct dnssd_model_message);
++    size_t addresses;
++    int result;
++
++    if (required == NULL || !valid_service(service))
++        return DNSSD_MODEL_BAD_ARGUMENT;
++    result = measure_span(&total, service->instance);
++    if (result == DNSSD_MODEL_OK)
++        result = measure_span(&total, service->service_type);
++    if (result == DNSSD_MODEL_OK)
++        result = measure_span(&total, service->domain);
++    if (result == DNSSD_MODEL_OK)
++        result = measure_span(&total, service->target);
++    if (result == DNSSD_MODEL_OK)
++        result = measure_span(&total, service->txt);
++    if (result != DNSSD_MODEL_OK)
++        return result;
++    result = align_size(&total);
++    if (result != DNSSD_MODEL_OK)
++        return result;
++    addresses = service->address_count;
++    if (addresses != 0u &&
++        sizeof(struct dnssd_model_wire_address) > SIZE_MAX / addresses)
++        return DNSSD_MODEL_OVERFLOW;
++    addresses *= sizeof(struct dnssd_model_wire_address);
++    result = add_size(&total, addresses);
++    if (result != DNSSD_MODEL_OK || total > UINT32_MAX)
++        return DNSSD_MODEL_OVERFLOW;
++    *required = total;
++    return DNSSD_MODEL_OK;
++}
++
++static void append_span(uint8_t *bytes, size_t *cursor,
++                        struct dnssd_model_ref *reference,
++                        struct dnssd_model_span span)
++{
++    if (span.size == 0u) {
++        reference->offset = 0u;
++        reference->size = 0u;
++        return;
++    }
++    *cursor = (*cursor + 3u) & ~(size_t)3u;
++    reference->offset = (uint32_t)*cursor;
++    reference->size = span.size;
++    memcpy(bytes + *cursor, span.data, span.size);
++    *cursor += span.size;
++}
++
++static int compare_address(const struct dnssd_model_wire_address *left,
++                           const struct dnssd_model_wire_address *right)
++{
++    int compared;
++
++    if (left->interface_index != right->interface_index)
++        return left->interface_index < right->interface_index ? -1 : 1;
++    if (left->family != right->family)
++        return left->family < right->family ? -1 : 1;
++    compared = memcmp(left->bytes, right->bytes, left->length);
++    if (compared != 0)
++        return compared;
++    return left->length == right->length ? 0 :
++        (left->length < right->length ? -1 : 1);
++}
++
++static uint16_t append_addresses(uint8_t *bytes, size_t *cursor,
++                                 struct dnssd_model_ref *reference,
++                                 const struct dnssd_model_address *addresses,
++                                 uint32_t count)
++{
++    struct dnssd_model_wire_address *output;
++    uint16_t used = 0;
++    uint32_t i;
++
++    *cursor = (*cursor + 3u) & ~(size_t)3u;
++    reference->offset = count == 0u ? 0u : (uint32_t)*cursor;
++    output = (struct dnssd_model_wire_address *)(void *)(bytes + *cursor);
++    for (i = 0; i < count; ++i) {
++        struct dnssd_model_wire_address item;
++        uint16_t at;
++
++        memset(&item, 0, sizeof(item));
++        item.family = addresses[i].family;
++        item.length = addresses[i].length;
++        item.interface_index = addresses[i].interface_index;
++        memcpy(item.bytes, addresses[i].bytes, item.length);
++        for (at = 0; at < used; ++at) {
++            int compared = compare_address(&item, &output[at]);
++
++            if (compared <= 0) {
++                if (compared == 0)
++                    break;
++                memmove(&output[at + 1u], &output[at],
++                        (size_t)(used - at) * sizeof(*output));
++                output[at] = item;
++                ++used;
++                break;
++            }
++        }
++        if (at == used) {
++            output[used++] = item;
++        }
++    }
++    reference->size = (uint32_t)((size_t)used * sizeof(*output));
++    *cursor += reference->size;
++    return used;
++}
++
++int dnssd_model_build(const struct dnssd_model_service *service,
++                      void *buffer, size_t capacity, size_t *written)
++{
++    struct dnssd_model_message *message;
++    uint8_t *bytes = buffer;
++    size_t required;
++    size_t cursor = sizeof(*message);
++    int result;
++
++    if (written == NULL)
++        return DNSSD_MODEL_BAD_ARGUMENT;
++    result = dnssd_model_measure(service, &required);
++    if (result != DNSSD_MODEL_OK)
++        return result;
++    *written = required;
++    if (buffer == NULL || capacity < required)
++        return DNSSD_MODEL_TOO_SMALL;
++    memset(buffer, 0, required);
++    message = buffer;
++    message->version = DNSSD_MODEL_VERSION;
++    message->header_size = (uint16_t)sizeof(*message);
++    message->kind = service->kind;
++    message->flags = service->flags;
++    message->incarnation = service->incarnation;
++    message->session = service->session;
++    message->operation = service->operation;
++    message->sequence = service->sequence;
++    message->interface_index = service->interface_index;
++    message->ttl = service->ttl;
++    message->priority = service->priority;
++    message->weight = service->weight;
++    message->port = service->port;
++    append_span(bytes, &cursor, &message->instance, service->instance);
++    append_span(bytes, &cursor, &message->service_type,
++                service->service_type);
++    append_span(bytes, &cursor, &message->domain, service->domain);
++    append_span(bytes, &cursor, &message->target, service->target);
++    append_span(bytes, &cursor, &message->txt, service->txt);
++    message->address_count = append_addresses(bytes, &cursor,
++        &message->addresses, service->addresses, service->address_count);
++    message->size = (uint32_t)cursor;
++    *written = cursor;
++    return DNSSD_MODEL_OK;
++}
++
++static int valid_ref(struct dnssd_model_ref reference, uint32_t total,
++                     uint32_t header)
++{
++    if (reference.size == 0u)
++        return reference.offset == 0u;
++    return reference.offset >= header && (reference.offset & 3u) == 0u &&
++        reference.offset <= total && reference.size <= total - reference.offset;
++}
++
++static int refs_overlap(struct dnssd_model_ref left,
++                        struct dnssd_model_ref right)
++{
++    uint32_t left_end;
++    uint32_t right_end;
++
++    if (left.size == 0u || right.size == 0u)
++        return 0;
++    left_end = left.offset + left.size;
++    right_end = right.offset + right.size;
++    return left.offset < right_end && right.offset < left_end;
++}
++
++static int validate_refs(const struct dnssd_model_message *message)
++{
++    const struct dnssd_model_ref refs[] = {
++        message->instance, message->service_type, message->domain,
++        message->target, message->txt, message->addresses
++    };
++    size_t i, j;
++
++    for (i = 0; i < sizeof(refs) / sizeof(refs[0]); ++i) {
++        if (!valid_ref(refs[i], message->size, message->header_size))
++            return 0;
++        for (j = 0; j < i; ++j) {
++            if (refs_overlap(refs[i], refs[j]))
++                return 0;
++        }
++    }
++    return 1;
++}
++
++int dnssd_model_validate(const void *buffer, size_t capacity)
++{
++    struct dnssd_model_message message;
++    const uint8_t *bytes = buffer;
++    uint32_t i;
++
++    if (buffer == NULL || capacity < sizeof(message))
++        return DNSSD_MODEL_BAD_MESSAGE;
++    memcpy(&message, buffer, sizeof(message));
++    if (message.version != DNSSD_MODEL_VERSION ||
++        message.header_size != sizeof(message) ||
++        !valid_kind(message.kind) ||
++        message.size < sizeof(message) || message.size > capacity ||
++        !validate_refs(&message) || message.instance.size > 63u ||
++        message.addresses.size != (uint32_t)message.address_count *
++            sizeof(struct dnssd_model_wire_address) ||
++        !valid_wire_name(bytes + message.service_type.offset,
++                         message.service_type.size) ||
++        !valid_wire_name(bytes + message.domain.offset, message.domain.size) ||
++        (message.target.size != 0u &&
++            !valid_wire_name(bytes + message.target.offset,
++                             message.target.size)) ||
++        !valid_txt(message.txt.size == 0u ? NULL :
++                      bytes + message.txt.offset,
++                   message.txt.size))
++        return DNSSD_MODEL_BAD_MESSAGE;
++    for (i = 0; i < message.address_count; ++i) {
++        struct dnssd_model_wire_address address;
++        const uint8_t *source = bytes + message.addresses.offset +
++            (size_t)i * sizeof(address);
++
++        memcpy(&address, source, sizeof(address));
++        if (!((address.family == DNSSD_MODEL_ADDR_IPV4 &&
++                  address.length == 4u) ||
++              (address.family == DNSSD_MODEL_ADDR_IPV6 &&
++                  address.length == 16u)))
++            return DNSSD_MODEL_BAD_MESSAGE;
++    }
++    return DNSSD_MODEL_OK;
++}
++
++int dnssd_model_copy_address(const void *buffer, size_t capacity,
++                             uint32_t index,
++                             struct dnssd_model_address *address)
++{
++    struct dnssd_model_message message;
++    struct dnssd_model_wire_address source;
++    const uint8_t *bytes = buffer;
++
++    if (address == NULL || dnssd_model_validate(buffer, capacity) !=
++            DNSSD_MODEL_OK)
++        return DNSSD_MODEL_BAD_MESSAGE;
++    memcpy(&message, buffer, sizeof(message));
++    if (index >= message.address_count)
++        return DNSSD_MODEL_BAD_ARGUMENT;
++    memcpy(&source, bytes + message.addresses.offset +
++        (size_t)index * sizeof(source), sizeof(source));
++    memset(address, 0, sizeof(*address));
++    address->family = source.family;
++    address->length = source.length;
++    address->interface_index = source.interface_index;
++    memcpy(address->bytes, source.bytes, source.length);
++    return DNSSD_MODEL_OK;
++}
+diff --git a/workbench/network/mdns/dnssd_model.h b/workbench/network/mdns/dnssd_model.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..783811c2d1a582b3426b52c83c2642483d53f6d2
+--- /dev/null
++++ b/workbench/network/mdns/dnssd_model.h
+@@ -0,0 +1,126 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * Private DNS-SD canonical-model canary.
++ *
++ * This is not a dnssd.library public header or an installed IPC contract.
++ * It tests the pointer-free, sized representation proposed for mdnsd D2.
++ */
++#ifndef DNSSD_MODEL_PROTOTYPE_H
++#define DNSSD_MODEL_PROTOTYPE_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++#define DNSSD_MODEL_VERSION 1u
++
++#define DNSSD_MODEL_ADDR_IPV4 4u
++#define DNSSD_MODEL_ADDR_IPV6 6u
++
++#define DNSSD_MODEL_EVENT_ADD            1u
++#define DNSSD_MODEL_EVENT_REMOVE         2u
++#define DNSSD_MODEL_EVENT_RESOLVED       3u
++#define DNSSD_MODEL_EVENT_RESOLVE_FAILED 4u
++#define DNSSD_MODEL_EVENT_TYPE           5u
++
++#define DNSSD_MODEL_FLAG_TRUNCATED 0x00000001u
++#define DNSSD_MODEL_FLAG_LOST      0x00000002u
++#define DNSSD_MODEL_FLAG_MORE      0x00000004u
++
++enum dnssd_model_result {
++    DNSSD_MODEL_OK = 0,
++    DNSSD_MODEL_BAD_ARGUMENT = -1,
++    DNSSD_MODEL_TOO_SMALL = -2,
++    DNSSD_MODEL_BAD_MESSAGE = -3,
++    DNSSD_MODEL_OVERFLOW = -4
++};
++
++struct dnssd_model_span {
++    const uint8_t *data;
++    uint32_t size;
++};
++
++struct dnssd_model_address {
++    uint16_t family;
++    uint16_t length;
++    uint32_t interface_index;
++    uint8_t bytes[16];
++};
++
++struct dnssd_model_service {
++    uint16_t kind;
++    uint16_t reserved;
++    uint32_t flags;
++    uint32_t incarnation;
++    uint32_t session;
++    uint32_t operation;
++    uint32_t sequence;
++    uint32_t interface_index;
++    uint32_t ttl;
++    uint16_t priority;
++    uint16_t weight;
++    uint16_t port;
++    uint16_t reserved2;
++    struct dnssd_model_span instance;
++    struct dnssd_model_span service_type;
++    struct dnssd_model_span domain;
++    struct dnssd_model_span target;
++    struct dnssd_model_span txt;
++    const struct dnssd_model_address *addresses;
++    uint32_t address_count;
++};
++
++/* Every serialized reference is an offset from the message start. */
++struct dnssd_model_ref {
++    uint32_t offset;
++    uint32_t size;
++};
++
++/*
++ * Same-host private representation. It is deliberately fixed-width and has
++ * no pointers, Task *, MsgPort * or borrowed cache storage. Byte order is the
++ * host's because this is an Exec IPC canary, not a network packet format.
++ */
++struct dnssd_model_message {
++    uint32_t size;
++    uint16_t version;
++    uint16_t header_size;
++    uint16_t kind;
++    uint16_t reserved;
++    uint32_t flags;
++    uint32_t incarnation;
++    uint32_t session;
++    uint32_t operation;
++    uint32_t sequence;
++    uint32_t interface_index;
++    uint32_t ttl;
++    uint16_t priority;
++    uint16_t weight;
++    uint16_t port;
++    uint16_t address_count;
++    struct dnssd_model_ref instance;
++    struct dnssd_model_ref service_type;
++    struct dnssd_model_ref domain;
++    struct dnssd_model_ref target;
++    struct dnssd_model_ref txt;
++    struct dnssd_model_ref addresses;
++};
++
++struct dnssd_model_wire_address {
++    uint16_t family;
++    uint16_t length;
++    uint32_t interface_index;
++    uint8_t bytes[16];
++};
++
++int dnssd_model_measure(const struct dnssd_model_service *service,
++                        size_t *required);
++int dnssd_model_build(const struct dnssd_model_service *service,
++                      void *buffer, size_t capacity, size_t *written);
++int dnssd_model_validate(const void *buffer, size_t capacity);
++int dnssd_model_copy_address(const void *buffer, size_t capacity,
++                             uint32_t index,
++                             struct dnssd_model_address *address);
++
++#endif

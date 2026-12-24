@@ -1,0 +1,25 @@
+From c5c19c1d842c0c2ad5f29efdf045200194614ae7 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 21 Nov 2026 14:34:23 -0300
+Subject: mdnsd: a version string
+
+The daemon had none, unlike the dnssd tools beside it: Version could
+not tell which mdnsd a system runs.
+---
+ workbench/network/mdns/mdnsd.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 5b99931d673e876c9faab1531f259327411f3b46..34bf3c07e45eea648827e2d36b48f47068bf037e 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -36,6 +36,9 @@
+ 
+ #include "mdnsd.h"
+ 
++static const char version_tag[] __attribute__((used)) =
++    "\0$VER: mdnsd 42.0 (21.11.2026)";
++
+ /* Seconds between looks at the stack's interfaces. */
+ #define MDNSD_RESCAN_SECONDS 3
+ /* Seconds between looks for clients that ended without closing the

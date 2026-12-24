@@ -1,0 +1,305 @@
+From f72cad374521ac0ff9a4ce0ca169d6346ee88b41 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 03:13:07 -0300
+Subject: Size hosted IPI queues from Linux CPU affinity
+
+---
+ arch/all-linux/kernel/kernel_ipiport.h  |  3 +-
+ arch/all-unix/bootstrap/h1_worker.c     | 11 +++-
+ arch/all-unix/bootstrap/hostinterface.c |  2 +-
+ arch/all-unix/kernel/hostinterface.h    |  2 +
+ arch/all-unix/kernel/kernel.c           | 18 +++++-
+ rom/kernel/kernel_ipicall.c             | 82 +++++++++++++++++++++----
+ rom/kernel/kernel_ipicall.h             |  5 +-
+ 7 files changed, 103 insertions(+), 20 deletions(-)
+
+diff --git a/arch/all-linux/kernel/kernel_ipiport.h b/arch/all-linux/kernel/kernel_ipiport.h
+index e62fb217e657ae17524469c29c60e0d11d339746..7906c29cdd907ae1016820983616392d7139040d 100644
+--- a/arch/all-linux/kernel/kernel_ipiport.h
++++ b/arch/all-linux/kernel/kernel_ipiport.h
+@@ -6,9 +6,8 @@
+ 
+ #ifdef AROS_LINUX_HOSTED_IPI
+ #define KRN_IPICALL
+-#define KRN_IPICALL_STATIC
++#define KRN_IPICALL_DYNAMIC
+ #define KRN_IPICALL_ADMISSION
+-#define KRN_IPICALL_MAXCPUS 2
+ #define KRN_IPIF_CALL 1U
+ 
+ ULONG krnIPIPortThisCPU(void);
+diff --git a/arch/all-unix/bootstrap/h1_worker.c b/arch/all-unix/bootstrap/h1_worker.c
+index 64ff96201cb8a41b7540c786d49cacb6f8297b24..91957f86ad754faec5522b09c365c921335b8126 100644
+--- a/arch/all-unix/bootstrap/h1_worker.c
++++ b/arch/all-unix/bootstrap/h1_worker.c
+@@ -508,6 +508,13 @@ int Host_H1_Start(void)
+     return start_worker();
+ }
+ 
++static unsigned int eligible_cpus;
++
++static unsigned int h2_eligible_cpus(void)
++{
++    return eligible_cpus;
++}
++
+ static int h2_start(void (*drain)(void))
+ {
+     const char *mode = getenv("AROS_HOSTED_H2");
+@@ -522,7 +529,8 @@ static int h2_start(void (*drain)(void))
+         fputs("[SMP] cannot determine Linux CPU affinity\n", stderr);
+         return -1;
+     }
+-    fprintf(stderr, "[SMP] available host logical CPUs=%u\n", affinity.count);
++    eligible_cpus = affinity.count;
++    fprintf(stderr, "[SMP] available host logical CPUs=%u\n", eligible_cpus);
+     host_cpu_affinity_release(&affinity);
+     if (directed && !install_ipi_signal())
+         return -1;
+@@ -593,5 +601,6 @@ const struct HostedIPI Host_H2_IPI =
+     .on_boot_stack = on_boot_stack,
+     .context_errno = h2_context_errno,
+     .exec_state = h2_exec_state,
++    .eligible_cpus = h2_eligible_cpus,
+ };
+ #endif
+diff --git a/arch/all-unix/bootstrap/hostinterface.c b/arch/all-unix/bootstrap/hostinterface.c
+index 412843251f843695a2feb766d87a0da98bd39979..dccdeb8eb2dae54e1d343b967b6e3156c7616fb0 100644
+--- a/arch/all-unix/bootstrap/hostinterface.c
++++ b/arch/all-unix/bootstrap/hostinterface.c
+@@ -61,7 +61,7 @@ static struct HostInterface _HostIFace =
+ {
+     AROS_ARCHITECTURE,
+ #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+-    HOSTINTERFACE_EXEC_STATE_VERSION,
++    HOSTINTERFACE_TOPOLOGY_VERSION,
+ #else
+     HOSTINTERFACE_VERSION,
+ #endif
+diff --git a/arch/all-unix/kernel/hostinterface.h b/arch/all-unix/kernel/hostinterface.h
+index 218feb2a6d1ca889fb705b8487ea78f1ecfce2bd..5eabdbb21689efa0d632662e108001e6a55bd27c 100644
+--- a/arch/all-unix/kernel/hostinterface.h
++++ b/arch/all-unix/kernel/hostinterface.h
+@@ -10,6 +10,7 @@
+ #define HOSTINTERFACE_STACK_VERSION 10
+ #define HOSTINTERFACE_CONTEXT_VERSION 11
+ #define HOSTINTERFACE_EXEC_STATE_VERSION 12
++#define HOSTINTERFACE_TOPOLOGY_VERSION 13
+ 
+ struct HostedExecState;
+ 
+@@ -30,6 +31,7 @@ struct HostedIPI
+     int (*on_boot_stack)(const void *address);
+     int *(*context_errno)(void);
+     struct HostedExecState *(*exec_state)(void);
++    unsigned int (*eligible_cpus)(void);
+ };
+ 
+ struct HostInterface
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index e4a9d4be480d9861f032d4ec5e867f6b9004be56..bc6aaf31fc84ff03c95a854478cc09c78d8f8406 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -491,13 +491,27 @@ static BOOL hosted_ipi_test(void)
+     ULONG observed[2] = { (ULONG)-1, (ULONG)-1 };
+     IPTR arg = (IPTR)observed;
+ 
+-    krnIPICallInit(2);
++    ULONG capacity = 2;
++    if (HostIFace->Version >= HOSTINTERFACE_TOPOLOGY_VERSION && hosted_ipi->eligible_cpus)
++    {
++        ULONG eligible = hosted_ipi->eligible_cpus();
++        AROS_HOST_BARRIER
++        /* H2 also runs with a single eligible host CPU as a control. */
++        if (eligible > capacity)
++            capacity = eligible;
++    }
++    if (!krnIPICallInit(capacity))
++        return FALSE;
++    nbug("[H2] shared IPI queue capacity=%u\n", capacity);
+     __atomic_store_n(&hosted_boot_polling, 1, __ATOMIC_RELEASE);
+     ULONG sent = krnIPICall(&hook, &mask, 1, FALSE, 1, &arg);
+     BOOL locks_ok = sent == 1 && hosted_spin_test();
+     BOOL slots_ok = !hosted_exec_slots || hosted_exec_slots_test();
++    ULONG parked_mask = 4;
++    BOOL offline_ok = capacity <= 2 ||
++        krnIPICall(&hook, &parked_mask, 1, FALSE, 1, &arg) == 0;
+     __atomic_store_n(&hosted_boot_polling, 0, __ATOMIC_RELEASE);
+-    if (sent != 1 || observed[0] != 1 || observed[1] != 0 || !locks_ok || !slots_ok)
++    if (sent != 1 || observed[0] != 1 || observed[1] != 0 || !locks_ok || !slots_ok || !offline_ok)
+         return FALSE;
+     nbug("[H2] shared IPI queue: synchronous round trip cpu=0 -> cpu=1 -> cpu=0\n");
+     if (hosted_cpu_local)
+diff --git a/rom/kernel/kernel_ipicall.c b/rom/kernel/kernel_ipicall.c
+index e6ea09218f1d6528bd4e153af89a0ad8be544d69..32913c47443ca17e7ca282bc5455f6c8f1e9fadf 100644
+--- a/rom/kernel/kernel_ipicall.c
++++ b/rom/kernel/kernel_ipicall.c
+@@ -61,6 +61,24 @@ struct KrnIPICPU
+     struct KrnIPICall   kcp_Pool[KRN_IPICALL_POOL];
+ };
+ 
++#ifdef KRN_IPICALL_DYNAMIC
++struct KrnIPITable
++{
++    ULONG count;
++    struct KrnIPICPU cpus[];
++};
++
++static struct KrnIPITable *krnIPITable;
++
++static ULONG krnIPICapacity(void)
++{
++    struct KrnIPITable *table = __atomic_load_n(&krnIPITable, __ATOMIC_ACQUIRE);
++
++    return table ? table->count : 0;
++}
++#else
++#define krnIPICapacity() KRN_IPICALL_MAXCPUS
++
+ static struct KrnIPICPU *krnIPICPUs[KRN_IPICALL_MAXCPUS];
+ 
+ #if defined(KRN_IPICALL_STATIC)
+@@ -68,11 +86,19 @@ static struct KrnIPICPU *krnIPICPUs[KRN_IPICALL_MAXCPUS];
+ static struct KrnIPICPU krnIPIStatic[KRN_IPICALL_MAXCPUS];
+ #endif
+ 
++#endif
++
+ static inline struct KrnIPICPU *krnIPIData(ULONG cpu)
+ {
++#ifdef KRN_IPICALL_DYNAMIC
++    struct KrnIPITable *table = __atomic_load_n(&krnIPITable, __ATOMIC_ACQUIRE);
++
++    return table && cpu < table->count ? &table->cpus[cpu] : NULL;
++#else
+     if (cpu >= KRN_IPICALL_MAXCPUS)
+         return NULL;
+     return __atomic_load_n(&krnIPICPUs[cpu], __ATOMIC_ACQUIRE);
++#endif
+ }
+ 
+ /*
+@@ -93,10 +119,44 @@ static inline BOOL krnIPIPush(struct KrnIPICall **list, struct KrnIPICall *call)
+     return (old == NULL);
+ }
+ 
+-void krnIPICallInit(ULONG cpus)
++static void krnIPIInitPool(struct KrnIPICPU *kcp, ULONG cpu)
+ {
+-    ULONG cpu, i;
++    ULONG i;
++
++    for (i = 0; i < KRN_IPICALL_POOL; i++)
++    {
++        kcp->kcp_Pool[i].kic_Owner = cpu;
++        kcp->kcp_Pool[i].kic_Next = kcp->kcp_Free;
++        kcp->kcp_Free = &kcp->kcp_Pool[i];
++    }
++}
++
++/* Called by the boot CPU before sending requests. */
++BOOL krnIPICallInit(ULONG cpus)
++{
++    ULONG cpu;
++
++#ifdef KRN_IPICALL_DYNAMIC
++    struct KrnIPITable *table;
++    IPTR bytes;
+ 
++    if (krnIPICapacity())
++        return cpus == krnIPICapacity();
++
++    if (!cpus || __builtin_mul_overflow((IPTR)cpus, sizeof(table->cpus[0]), &bytes) ||
++        __builtin_add_overflow(bytes, sizeof(*table), &bytes))
++        return FALSE;
++
++    table = AllocMem(bytes, MEMF_PUBLIC | MEMF_CLEAR);
++    if (!table)
++        return FALSE;
++
++    table->count = cpus;
++    for (cpu = 0; cpu < cpus; cpu++)
++        krnIPIInitPool(&table->cpus[cpu], cpu);
++
++    __atomic_store_n(&krnIPITable, table, __ATOMIC_RELEASE);
++#else
+     if (cpus > KRN_IPICALL_MAXCPUS)
+         cpus = KRN_IPICALL_MAXCPUS;
+ 
+@@ -112,18 +172,14 @@ void krnIPICallInit(ULONG cpus)
+ #else
+         kcp = AllocMem(sizeof(struct KrnIPICPU), MEMF_PUBLIC | MEMF_CLEAR);
+         if (!kcp)
+-            break;
++            return FALSE;
+ #endif
+ 
+-        for (i = 0; i < KRN_IPICALL_POOL; i++)
+-        {
+-            kcp->kcp_Pool[i].kic_Owner = cpu;
+-            kcp->kcp_Pool[i].kic_Next = kcp->kcp_Free;
+-            kcp->kcp_Free = &kcp->kcp_Pool[i];
+-        }
+-
++        krnIPIInitPool(kcp, cpu);
+         __atomic_store_n(&krnIPICPUs[cpu], kcp, __ATOMIC_RELEASE);
+     }
++#endif
++    return TRUE;
+ }
+ 
+ static void krnIPIPostAdmitted(ULONG cpu, ULONG bits)
+@@ -209,11 +265,12 @@ ULONG krnIPICall(struct Hook *hook, const ULONG *mask, ULONG words, BOOL async,
+ {
+     ULONG done = 0;
+     ULONG cpu, i, sent = 0;
++    ULONG capacity = krnIPICapacity();
+ 
+     if (!hook || !mask || (nargs > IPI_CALL_HOOK_MAX_ARGS))
+         return 0;
+ 
+-    for (cpu = 0; (cpu < words * 32) && (cpu < KRN_IPICALL_MAXCPUS); cpu++)
++    for (cpu = 0; (cpu / 32 < words) && (cpu < capacity); cpu++)
+     {
+         struct KrnIPICPU *target;
+         struct KrnIPICall *call;
+@@ -348,6 +405,7 @@ void krnIPICallCancel(APTR hookEntry, IPTR arg1)
+ {
+     ULONG cpu, i;
+     BOOL again;
++    ULONG capacity = krnIPICapacity();
+ 
+     /*
+      * A call that is running can queue another for the same argument (a
+@@ -361,7 +419,7 @@ void krnIPICallCancel(APTR hookEntry, IPTR arg1)
+     {
+     again = FALSE;
+ 
+-    for (cpu = 0; cpu < KRN_IPICALL_MAXCPUS; cpu++)
++    for (cpu = 0; cpu < capacity; cpu++)
+     {
+         struct KrnIPICPU *kcp = krnIPIData(cpu);
+ 
+diff --git a/rom/kernel/kernel_ipicall.h b/rom/kernel/kernel_ipicall.h
+index a6d633ab299b90ded10d73c999738951a93a0411..0802a620dfe880739ac3001ad76b36f0d07fc532 100644
+--- a/rom/kernel/kernel_ipicall.h
++++ b/rom/kernel/kernel_ipicall.h
+@@ -24,7 +24,8 @@
+     for ports with one CPU):
+ 
+         KRN_IPICALL                     defined, to build this code
+-        KRN_IPICALL_MAXCPUS             the most CPUs the port can have
++        KRN_IPICALL_DYNAMIC             size and allocate the table at boot
++        KRN_IPICALL_MAXCPUS             the most CPUs a fixed-capacity port can have
+         KRN_IPICALL_STATIC              optional: keep the queues in the kernel's
+                                         own data, for a port that sets them up
+                                         before exec's allocator can be used
+@@ -67,7 +68,7 @@ struct IPIHook
+ #if defined(KRN_IPICALL)
+ 
+ /* Set up the queues of the first 'cpus' CPUs. Needs exec's allocator; can be called again for more. */
+-void krnIPICallInit(ULONG cpus);
++BOOL krnIPICallInit(ULONG cpus);
+ 
+ /*
+  * Make 'bits' pending for a CPU and interrupt it for those that were not

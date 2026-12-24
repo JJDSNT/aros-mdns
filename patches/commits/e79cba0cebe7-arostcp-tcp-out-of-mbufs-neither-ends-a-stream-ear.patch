@@ -1,0 +1,59 @@
+From e79cba0cebe725dd1d1717b1e4cc966a041cc54c Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 12:35:32 -0300
+Subject: AROSTCP: TCP out of mbufs neither ends a stream early nor stops
+
+tcp_output() without the memory to copy a segment's data sent the segment
+without it. With a FIN in it, the peer took the stream for ended, short of
+that data, and the sender saw no error. No segment is sent now; the data
+waits, as when there is no mbuf for the header.
+
+In that case nothing was left to send it again: with nothing in flight
+there is no ACK to come, and the retransmission timer is only set once a
+segment was made. It is set there too, as in FreeBSD.
+---
+ .../AROSTCP/bsdsocket/netinet/tcp_output.c    | 24 +++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+index 8fd2a28aef50b6e28b9ffa8e56330c98b76f40a9..d9709ec0be02d2d702b62590a8afd2ed348bf3ba 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+@@ -596,8 +596,16 @@ skip_sack:
+             m->m_len += len;
+         } else {
+             m->m_next = m_copy(so->so_snd.sb_mb, off, (int) len);
+-            if(m->m_next == 0)
+-                len = 0;
++            if(m->m_next == 0) {
++                /*
++                 * Not a segment without its data (len = 0, as in Net/2):
++                 * with a FIN in it the peer took the stream for ended,
++                 * short of this data.
++                 */
++                (void) m_free(m);
++                error = ENOBUFS;
++                goto out;
++            }
+         }
+ #endif
+         /*
+@@ -855,6 +863,18 @@ out:
+                 tp->t_flags |= TF_DELACK;
+             } else {
+                 tcp_quench(tp->t_inpcb, 0);
++                /*
++                 * With nothing in flight no ACK is coming to try again
++                 * on, and the segment did not get to where the timer is
++                 * set: the connection stood still (FreeBSD sets it here
++                 * too).
++                 */
++                if(tp->t_timer[TCPT_REXMT] == 0 &&
++                        tp->t_timer[TCPT_PERSIST] == 0) {
++                    tp->t_flagsext &= ~TF_PTO;  /* the RTO, not a probe */
++                    tp->t_timer[TCPT_REXMT] = TCPT_REXMT_ARM(tp);
++                    TCP_UTO_START(tp);
++                }
+             }
+             return (0);
+         }

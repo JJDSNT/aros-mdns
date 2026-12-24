@@ -1,0 +1,67 @@
+From 34aab8346a3e20e43ee74d337d60835ef95ab2ea Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 17:53:14 -0300
+Subject: AROSTCP: errno after if_indextoname() and if_nameindex()
+
+miami.library's if_indextoname() set errno to 0 when it succeeded, which
+no function is to do, and if_nameindex() left it as it was when there was
+no memory: that is ENOMEM.
+---
+ .../network/stacks/AROSTCP/bsdsocket/api/if_indextoname.c    | 5 +----
+ .../network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c      | 5 ++++-
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_indextoname.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_indextoname.c
+index d7f072bd78a65ef896c48f580b59947fc9a334c4..d6448a93c842410d4ba9555f31fa86360df65f92 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_indextoname.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_indextoname.c
+@@ -75,7 +75,6 @@ AROS_LH2(char *, if_indextoname,
+     AROS_LIBFUNC_INIT
+ 
+     struct ifaddrs *ifaddrs, *ifa;
+-    int error = 0;
+ 
+     if(getifaddrs(&ifaddrs, MiamiBase->_SocketBase) < 0)
+         return(NULL);	/* getifaddrs properly set errno */
+@@ -88,7 +87,7 @@ AROS_LH2(char *, if_indextoname,
+     }
+ 
+     if(ifa == NULL) {
+-        error = ENXIO;
++        writeErrnoValue(MiamiBase->_SocketBase, ENXIO);
+         ifname = NULL;
+     } else {
+         size_t nlen = strnlen(ifa->ifa_name, IFNAMSIZ - 1);
+@@ -97,8 +96,6 @@ AROS_LH2(char *, if_indextoname,
+     }
+ 
+     freeifaddrs(ifaddrs);
+-
+-    writeErrnoValue(MiamiBase->_SocketBase, error);
+     return(ifname);
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
+index 5580c03528b820fda29cc518ecbf2c1d63ece058..74b629e09ef0156e10f74ddb302db6698d1a1cd4 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/if_nameindex.c
+@@ -40,6 +40,7 @@
+ #include <api/amiga_api.h>
+ #include <api/ifaddrs.h>
+ #include <string.h>
++#include <errno.h>
+ 
+ #include "miami_api.h"
+ 
+@@ -119,8 +120,10 @@ AROS_LH0(struct if_nameindex *, if_nameindex,
+      */
+     cp = bsd_malloc((ni + 1) * sizeof(struct if_nameindex) + nbytes, NULL, NULL);
+     ifni = (struct if_nameindex *)cp;
+-    if(ifni == NULL)
++    if(ifni == NULL) {
++        writeErrnoValue(MiamiBase->_SocketBase, ENOMEM);
+         goto out;
++    }
+     cp += (ni + 1) * sizeof(struct if_nameindex);
+ 
+     /*

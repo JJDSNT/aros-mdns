@@ -1,0 +1,88 @@
+From e0db4573df491f08bf30b4ae7c4cfbeb30b96606 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 11:00:56 -0300
+Subject: AROSTCP: an RTT sample from the handshake of a passive open
+
+A connection opened from the SYN cache had no RTT until it sent
+data and had it acknowledged: one that only receives kept the
+initial RTO (1 s) and an srtt of 0 for its whole life. The final ACK
+of the handshake echoes the timestamp our SYN-ACK carried; that is
+now the first sample, as in FreeBSD's tcp_input(). The active side
+already took its sample from the SYN-ACK.
+
+cunit-net-tcpinfo: the accepted side of a loopback connection has
+an RTT before any data (it had 0, and an RTO of 1 s).
+---
+ .../debug/test/net/socket/cunit-net-tcpinfo.c  | 18 ++++++++++++++++++
+ .../network/stacks/AROSTCP/bsdsocket/Readme.md |  4 +++-
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c      |  6 ++++++
+ 3 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpinfo.c b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+index 9ff5a48843b38c8ee60e72045f0cbd126b0c559b..fec33901ed784eafbd82cfe29d3408ffde950957 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+@@ -612,6 +612,23 @@ void testTCPINFO_WINDOW_NO_SCALE(void)
+     CloseSocket(s);
+ }
+ 
++/* The accepted side of a connection has an RTT from the handshake (the
++ * timestamp its SYN-ACK carried, echoed in the final ACK), before any
++ * data; it used to have none until it sent some. */
++void testTCPINFO_PASSIVE_RTT(void)
++{
++    struct tcp_info ti;
++    int c, s;
++
++    CU_ASSERT_EQUAL_FATAL(st_tcp_pair(AF_INET, &c, &s), 0);
++    CU_ASSERT_EQUAL(info(s, &ti, NULL), 0);
++    printf("\n    accepted side: rtt %lu us, rto %lu us\n",
++           (unsigned long)ti.tcpi_rtt, (unsigned long)ti.tcpi_rto);
++    CU_ASSERT(ti.tcpi_rtt > 0);
++    CloseSocket(c);
++    CloseSocket(s);
++}
++
+ /* A listening socket reports LISTEN. */
+ void testTCPINFO_LISTEN(void)
+ {
+@@ -661,6 +678,7 @@ int main(int argc, char **argv)
+         !CU_add_test(p, "a short buffer gets the start", testTCPINFO_SHORT) ||
+         !CU_add_test(p, "a full reassembly queue takes the segment that fills its hole", testTCPINFO_REASS_FULL) ||
+         !CU_add_test(p, "without window scaling the window offered is 65535, not its low bits", testTCPINFO_WINDOW_NO_SCALE) ||
++        !CU_add_test(p, "the accepted side has an RTT from the handshake", testTCPINFO_PASSIVE_RTT) ||
+         !CU_add_test(p, "a listening socket reports LISTEN", testTCPINFO_LISTEN))
+     {
+         CU_cleanup_registry();
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 0ddb4344e28e2c818da9a235b15e49e1c13271af..0af125c47b32394fc2ea3b3b04f606eceaa62ba0 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -329,7 +329,9 @@ section 5.4), a keyed hash of its addresses and ports with a key that is not the
+ TSval tells neither the time since the stack started nor how two connections relate; the SYN cache
+ keeps it (`sc_tsoff`) for the connection it makes. An ACK that takes `snd_una` forward gives an RTT
+ sample from the timestamp it echoes, or else from the segment being timed (`t_rtttime`, its send
+-time; never a retransmitted one: Karn), the SYN's included. `tcp_xmit_timer()` keeps SRTT and RTTVAR
++time; never a retransmitted one: Karn), the SYN's included. A connection the SYN cache makes takes its
++first sample from the final ACK of the handshake, which echoes its SYN-ACK's timestamp (as FreeBSD):
++one that only receives would otherwise have none. `tcp_xmit_timer()` keeps SRTT and RTTVAR
+ as RFC 6298 section 2 and FreeBSD do (scaled by 32 and 16), and the RTO is `SRTT + max(G, 4 *
+ RTTVAR)`, G the fast tick, between `net.inet.tcp.rexmit_min` (200 ms; RFC 6298 section 2.4 says it
+ SHOULD be 1 s, FreeBSD and Linux use about 200 ms, and so does this stack) and 64 s, doubled on
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index c549cb1b9d46d71fd41d386c841c856d3c1eff58..35c1663a70d11566052dfd08559dc2a513425d68 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -1101,6 +1101,12 @@ findpcb:
+                     inp = (struct inpcb *)so->so_pcb;
+                     tp = intotcpcb(inp);
+                     tiwin = ti->ti_win << tp->snd_scale;
++                    /* the handshake's RTT, from the timestamp our SYN-ACK
++                     * carried (as FreeBSD's tcp_input()): else the
++                     * connection has none until it sends data */
++                    if(optp)
++                        tcp_dooptions(tp, optp, optlen, ti, &to);
++                    tcp_ack_rtt(tp, &to, ti->ti_ack);
+                     goto step6;
+                 case 0:
+                     goto dropwithreset;

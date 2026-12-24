@@ -1,0 +1,1756 @@
+From 53ad8e193ad9e72c3a2b35577106806ff3a12b4c Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 21 Nov 2026 07:24:29 -0300
+Subject: mdns tools: in the user's language, one catalog for all of them
+
+dnssd, Nearby, Share and Handshake said everything in English, built
+into each. Their words now come from one catalog, DNSSD.catalog in
+LOCALE:Catalogs/<language>/System/C, as one catalog serves the
+commodities in Tools/Commodities: the tools share the words of
+sd_common and sd_types (the kinds of service, what an error means), and
+so will the commodity that comes next.
+
+catalogs/ holds DNSSD.cd, catalog_version.h and the makefile; like the
+other new catalogs, the translations (*.ct) are picked up when they
+are added.
+
+Each tool opens the catalog first, so that what it says about its
+arguments is translated too, and then dnssd.library (SDAppOpen() now
+opens only the library). SDMsg(MSG_NAME) gives a message with its
+English from strings.h at the call, not from a table of all of them:
+each tool carries the text of the messages it uses alone. m68k text,
+-Os: dnssd 18972 -> 19932 bytes, Nearby 14164 -> 15138, Share 13712 ->
+14708, Handshake 13624 -> 14542.
+
+dnssd translates what it says to people - notes, errors, its usage, what
+it is doing - and keeps what it reports as it was, in the manner of
+dns-sd, for whoever reads it in a script: the ADD, UPDATE, REMOVE and
+TYPE lines, RESOLVED, Registered, and the records of -Z and -q. Nearby,
+Share and Handshake are translated whole. In English the output is the
+same as before; the TXT messages no longer show a backslash, which a
+catalog string cannot carry through to C, and say "two hex digits".
+
+sd_common also gains SDFormat() and SDTXTText(), formatted output and
+TXT data into text, and sd_types SDTypeAt(), the types it knows one by
+one, for the commodity.
+
+dnssd, Nearby, Share and Handshake: 42.2.
+---
+ .gitignore                                    |   3 +
+ workbench/network/mdns/catalogs/DNSSD.cd      | 433 ++++++++++++++++++
+ .../network/mdns/catalogs/catalog_version.h   |   3 +
+ workbench/network/mdns/catalogs/mmakefile.src |  10 +
+ workbench/network/mdns/tools/dnssd.c          | 134 +++---
+ workbench/network/mdns/tools/handshake.c      |  34 +-
+ workbench/network/mdns/tools/mmakefile.src    |   8 +-
+ workbench/network/mdns/tools/nearby.c         |  41 +-
+ workbench/network/mdns/tools/sd_common.c      | 158 +++++--
+ workbench/network/mdns/tools/sd_common.h      |  28 ++
+ workbench/network/mdns/tools/sd_types.c       | 101 ++--
+ workbench/network/mdns/tools/sd_types.h       |   6 +
+ workbench/network/mdns/tools/share.c          |  36 +-
+ 13 files changed, 815 insertions(+), 180 deletions(-)
+ create mode 100644 workbench/network/mdns/catalogs/DNSSD.cd
+ create mode 100644 workbench/network/mdns/catalogs/catalog_version.h
+ create mode 100644 workbench/network/mdns/catalogs/mmakefile.src
+
+diff --git a/.gitignore b/.gitignore
+index 935cbc9f4bfd1c2bebcd269a9cb4d00d9868c8bb..64c7b77c4b2b3b822a6b4ebe6a5af8ce7ef90e2a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2648,6 +2648,9 @@
+ # /workbench/network/WirelessManager/wpa_supplicant/
+ /workbench/network/WirelessManager/wpa_supplicant/mmakefile
+ 
++# /workbench/network/mdns/
++/workbench/network/mdns/strings.h
++
+ # /workbench/network/smbfs/
+ /workbench/network/smbfs/mmakefile
+ 
+diff --git a/workbench/network/mdns/catalogs/DNSSD.cd b/workbench/network/mdns/catalogs/DNSSD.cd
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f4729c0ad83dadf407034a42e7197c2e37e0194
+--- /dev/null
++++ b/workbench/network/mdns/catalogs/DNSSD.cd
+@@ -0,0 +1,433 @@
++; DNSSD.cd - the words of NetServices and the mDNS tools (dnssd, Nearby,
++; Handshake, Share), one catalog for all of them
++;
++MSG_ERR_NOENGINE (//)
++mdnsd is not running
++;
++MSG_ERR_BADPARAM (//)
++bad argument
++;
++MSG_ERR_NOMEM (//)
++out of memory
++;
++MSG_ERR_BUSY (//)
++too much at once; run it again
++;
++MSG_ERR_STALE (//)
++mdnsd restarted
++;
++MSG_ERR_TIMEOUT (//)
++timed out
++;
++MSG_ERR_NOTFOUND (//)
++not found
++;
++MSG_ERR_CANCELLED (//)
++stopped
++;
++MSG_ERR_BADNAME (//)
++not a name DNS can carry
++;
++MSG_ERR_EXISTS (//)
++name already in use here
++;
++MSG_ERR_CONFLICT (//)
++another host has the name
++;
++MSG_ERR_OTHER (//)
++error
++;
++MSG_CANT_OPEN_LIBRARY (//)
++Cannot open %s version %ld.\n
++;
++MSG_OP_BROWSE (//)
++browse
++;
++MSG_OP_RESOLVE (//)
++resolve
++;
++MSG_OP_LOOKUP (//)
++lookup
++;
++MSG_OP_QUERY (//)
++query
++;
++MSG_OP_REGISTER (//)
++register
++;
++MSG_OP_CONTACT (//)
++contact
++;
++MSG_OP_ADVERTISE (//)
++advertise
++;
++MSG_DNSSD_DOMAIN_NOTE (//)
++(note: domain "%s" is not served; using local)\n
++;
++MSG_DNSSD_DOMAIN_NOTE_REGISTER (//)
++(note: domain "%s" is not served; registering in local)\n
++;
++MSG_DNSSD_TOO_MANY (//)
++\n%s: more answers came than could be kept; run it again.\n
++;
++MSG_DNSSD_ENGINE_ENDED (//)
++\n%s: mdnsd ended.\n
++;
++MSG_DNSSD_DOMAINS (//)
++Domains for %s:\n
++;
++MSG_DNSSD_FOR_REGISTRATION (//)
++registration
++;
++MSG_DNSSD_FOR_BROWSING (//)
++browsing
++;
++MSG_DNSSD_ONLY_LOCAL (//)
++\n(multicast DNS serves only the local domain)\n
++;
++MSG_DNSSD_BROWSING (//)
++Browsing %s (Ctrl-C to stop)...\n\n
++;
++MSG_DNSSD_RESOLVING (//)
++Resolving "%s" %s (Ctrl-C to stop)...\n
++;
++MSG_DNSSD_NOT_RESOLVED (//)
++Not resolved.\n
++;
++MSG_DNSSD_FAMILY (//)
++dnssd -G: v4, v6 or v4v6\n
++;
++MSG_DNSSD_RRTYPE (//)
++dnssd -q: unknown record type "%s"\n
++;
++MSG_DNSSD_ASKING (//)
++Asking for %s %s (Ctrl-C to stop)...\n\n
++;
++MSG_DNSSD_TTL (//)
++dnssd: TTL must be 1-4500 seconds.\n
++;
++MSG_DNSSD_TXT (//)
++dnssd: TXT record is too long, or an escape in it is not two hex digits.\n
++;
++MSG_DNSSD_DEREGISTER_HINT (//)
++Press Ctrl-C to deregister...\n
++;
++MSG_DNSSD_DEREGISTERED (//)
++Deregistered.\n
++;
++MSG_DNSSD_NEEDS_TYPE (//)
++dnssd %s needs a <type>\n
++;
++MSG_DNSSD_NEEDS_L (//)
++dnssd -L needs <name> <type> [domain]\n
++;
++MSG_DNSSD_NEEDS_Q (//)
++dnssd -q needs <name> <rrtype>\n
++;
++MSG_DNSSD_NEEDS_G (//)
++dnssd -G needs v4|v6|v4v6 <hostname>\n
++;
++MSG_DNSSD_NEEDS_R (//)
++dnssd -R needs <name> <type> <domain> <port>\n
++;
++MSG_DNSSD_NEEDS_P (//)
++dnssd -P needs <name> <type> <domain> <port> <host> <ip>\n
++;
++MSG_DNSSD_PORT (//)
++dnssd: port must be 1-65535.\n
++;
++MSG_DNSSD_UNKNOWN_MODE (//)
++Unknown mode: %s\n
++;
++MSG_DNSSD_USAGE (//)
++dnssd - DNS-SD tool (dnssd.library)\n\n\
++  dnssd -E                      list registration domains\n\
++  dnssd -F                      list browsing domains\n\
++  dnssd -R name type dom port [-t seconds] [k=v ...]  register a service\n\
++  dnssd -P name type dom port host ip [k=v ...]  register for another host\n\
++                                (ip: IPv4, or IPv6 - fe80::1%%2 with its interface)\n\
++  dnssd -B type [domain]        browse a service type\n\
++  dnssd -L name type [domain]   look up (resolve) an instance\n\
++  dnssd -Z type [domain]        browse, complete zone records\n\
++  dnssd -q name rrtype          ask for any DNS record\n\
++  dnssd -G v4|v6|v4v6 hostname  look up a host's addresses\n\
++  dnssd -V                      show library version\n\
++  dnssd -h                      this help\n\n\
++Examples:\n\
++  dnssd -B _http._tcp\n\
++  dnssd -B _services._dns-sd._udp     (list service types)\n\
++  dnssd -L "My Mac" _companion-link._tcp\n\
++  dnssd -q _http._tcp.local PTR\n\
++  dnssd -G v4 printer.local\n\
++  dnssd -R AmigaShare _http._tcp . 80 path=/ vers=1\n
++;
++MSG_NEARBY_GONE (//)
++  gone: %s\n
++;
++MSG_NEARBY_PORT (//)
++  %-26s port %ld
++;
++MSG_NEARBY_INFO (//)
++      info: 
++;
++MSG_NEARBY_KINDS (//)
++Kinds of service on your local network
++;
++MSG_NEARBY_LOOKING (//)
++Looking for %s
++;
++MSG_NEARBY_SECONDS (//)
++ (%ld seconds)...\n\n
++;
++MSG_NEARBY_CTRL_C (//)
++ (Ctrl-C to stop)...\n\n
++;
++MSG_NEARBY_DONE (//)
++\nDone.\n
++;
++MSG_HANDSHAKE_CONTACTING (//)
++Contacting "%s" (%s)...\n
++;
++MSG_HANDSHAKE_REACHED (//)
++\nReached "%s":\n
++;
++MSG_HANDSHAKE_HOST (//)
++  Host:  %s\n
++;
++MSG_HANDSHAKE_IP (//)
++  IP:    %s\n
++;
++MSG_HANDSHAKE_PORT (//)
++  Port:  %ld\n
++;
++MSG_HANDSHAKE_INFO (//)
++  Info:  
++;
++MSG_HANDSHAKE_NOT_REACHED (//)
++\nCould not reach "%s".  Is it switched on and advertising?\n
++;
++MSG_SHARE_TXT (//)
++Share: TEXT is too long, or an escape in it is not two hex digits.\n
++;
++MSG_SHARE_PORT (//)
++Share: PORT must be 1-65535.\n
++;
++MSG_SHARE_SHARING (//)
++Now sharing "%s" (%s) on port %ld.\n
++;
++MSG_SHARE_SEEN_AS (//)
++Others see it as: %s.%s.local\n
++;
++MSG_SHARE_INFO (//)
++Info advertised:  %s\n
++;
++MSG_SHARE_CTRL_C (//)
++\nSharing... press Ctrl-C to stop.\n
++;
++MSG_SHARE_STOPPED (//)
++Stopped sharing "%s".\n
++;
++MSG_TYPE_HTTP (//)
++Web server (HTTP)
++;
++MSG_TYPE_HTTPS (//)
++Secure web (HTTPS)
++;
++MSG_TYPE_AFP (//)
++Apple file share
++;
++MSG_TYPE_SMB (//)
++Windows file share (SMB)
++;
++MSG_TYPE_NFS (//)
++NFS share
++;
++MSG_TYPE_WEBDAV (//)
++WebDAV share
++;
++MSG_TYPE_FTP (//)
++FTP server
++;
++MSG_TYPE_SSH (//)
++SSH login
++;
++MSG_TYPE_SFTP (//)
++SFTP (SSH file transfer)
++;
++MSG_TYPE_TELNET (//)
++Telnet login
++;
++MSG_TYPE_RFB (//)
++Screen sharing (VNC)
++;
++MSG_TYPE_IPP (//)
++Printer (IPP)
++;
++MSG_TYPE_IPPS (//)
++Secure printer (IPPS)
++;
++MSG_TYPE_LPR (//)
++Printer (LPR)
++;
++MSG_TYPE_SCANNER (//)
++Scanner
++;
++MSG_TYPE_AIRPLAY (//)
++AirPlay
++;
++MSG_TYPE_RAOP (//)
++AirPlay audio (RAOP)
++;
++MSG_TYPE_CAST (//)
++Chromecast
++;
++MSG_TYPE_SPOTIFY (//)
++Spotify Connect
++;
++MSG_TYPE_COMPANION (//)
++Apple companion device
++;
++MSG_TYPE_HAP (//)
++HomeKit accessory
++;
++MSG_TYPE_WORKSTATION (//)
++Workstation
++;
++MSG_TYPE_DEVICE (//)
++Device info
++;
++MSG_TYPE_TIME (//)
++Time/date service
++;
++MSG_TYPE_ENVOY (//)
++Envoy host
++;
++MSG_NS_CX_TITLE (//)
++Network services
++;
++MSG_NS_CX_DESCRIPTION (//)
++Find, reach and share services on the network
++;
++MSG_NS_WINDOW_TITLE (//)
++NetServices: Hot Key = <%s>
++;
++MSG_NS_MENU_PROJECT (//)
++Project
++;
++MSG_NS_MENU_HIDE (//)
++H\0Hide
++;
++MSG_NS_MENU_QUIT (//)
++Q\0Quit
++;
++MSG_NS_NEARBY_TITLE (//)
++Nearby: services on the network
++;
++MSG_NS_HANDSHAKE_TITLE (//)
++Handshake: how to reach a service
++;
++MSG_NS_SHARE_TITLE (//)
++Share: a service of this computer
++;
++MSG_NS_ALL_KINDS (//)
++All kinds
++;
++MSG_NS_BROWSE (//)
++Browse
++;
++MSG_NS_STOP (//)
++Stop
++;
++MSG_NS_REACH (//)
++Handshake
++;
++MSG_NS_SHARE (//)
++Share
++;
++MSG_NS_NAME (//)
++Name
++;
++MSG_NS_KIND (//)
++Kind
++;
++MSG_NS_PORT_LABEL (//)
++Port
++;
++MSG_NS_INFO_LABEL (//)
++Info
++;
++MSG_NS_SHARE_DEFAULT (//)
++Amiga
++;
++MSG_NS_ROW (//)
++%s  (%s)
++;
++MSG_NS_ROW_PORT (//)
++%s  (port %ld)
++;
++MSG_NS_HOST (//)
++Host: %s
++;
++MSG_NS_ADDRESS (//)
++Address: %s
++;
++MSG_NS_PORT (//)
++Port: %ld
++;
++MSG_NS_INFO (//)
++Info: %s
++;
++MSG_NS_INFO_MORE (//)
++      %s
++;
++MSG_NS_READY (//)
++Ready.
++;
++MSG_NS_NO_LIBRARY (//)
++Cannot open %s.
++;
++MSG_NS_BROWSING_KINDS (//)
++Looking for the kinds of service on the network...
++;
++MSG_NS_BROWSING (//)
++Looking for %s...
++;
++MSG_NS_STOPPED (//)
++Stopped looking.
++;
++MSG_NS_BROWSE_FAILED (//)
++Cannot look: %s.
++;
++MSG_NS_REACHING (//)
++Contacting "%s"...
++;
++MSG_NS_REACHED (//)
++Reached "%s".
++;
++MSG_NS_NOT_REACHED (//)
++Could not reach "%s". Is it switched on and advertising?
++;
++MSG_NS_REACH_FAILED (//)
++Cannot contact: %s.
++;
++MSG_NS_SHARING (//)
++Announcing "%s"...
++;
++MSG_NS_SHARED (//)
++Sharing "%s" (%s) on port %ld.
++;
++MSG_NS_UNSHARED (//)
++Stopped sharing.
++;
++MSG_NS_SHARE_FAILED (//)
++Cannot share: %s.
++;
++MSG_NS_BAD_PORT (//)
++The port must be 1-65535.
++;
++MSG_NS_BAD_INFO (//)
++Info is too long, or one of its escapes is wrong.
++;
++MSG_NS_SESSION_FAILED (//)
++Lost contact with mdnsd: %s.
++;
+diff --git a/workbench/network/mdns/catalogs/catalog_version.h b/workbench/network/mdns/catalogs/catalog_version.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5172171ff78334fc5af577073ef5331f444ca9c
+--- /dev/null
++++ b/workbench/network/mdns/catalogs/catalog_version.h
+@@ -0,0 +1,3 @@
++// CT files must match the version or they won't be opened
++
++#define CATALOG_VERSION  1
+diff --git a/workbench/network/mdns/catalogs/mmakefile.src b/workbench/network/mdns/catalogs/mmakefile.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb622de3bdbc497377177f43360644b07e6e00d8
+--- /dev/null
++++ b/workbench/network/mdns/catalogs/mmakefile.src
+@@ -0,0 +1,10 @@
++# Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++include $(SRCDIR)/config/aros.cfg
++
++# One catalog for NetServices and the mDNS tools: they share the words of
++# sd_common and sd_types (the kinds of service, the errors). strings.h, the
++# message numbers and built-in English, is made in the directory above.
++# Translations (*.ct) are picked up when they are added
++%build_catalogs mmake=workbench-network-mdns-catalogs \
++    name=DNSSD subdir=System/C
+diff --git a/workbench/network/mdns/tools/dnssd.c b/workbench/network/mdns/tools/dnssd.c
+index 16ecb5110c24199cc7a8943b2f63e6ec73931c2d..a1888f00d0815090369ed17a0599cad2871be76d 100644
+--- a/workbench/network/mdns/tools/dnssd.c
++++ b/workbench/network/mdns/tools/dnssd.c
+@@ -94,8 +94,12 @@
+ 
+ #include "sd_common.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: dnssd 42.1 (20.11.2026)";
++    "\0$VER: dnssd 42.2 (21.11.2026)";
+ 
+ #define DS_DNS_A       1
+ #define DS_DNS_PTR     12
+@@ -128,7 +132,7 @@ static void
+ DSDomainNote(CONST_STRPTR domain)
+ {
+     if (!DSDomainLocal(domain)) {
+-        SDPrintf("(note: domain \"%s\" is not served; using local)\n", domain);
++        SDPrintf(SDMsg(MSG_DNSSD_DOMAIN_NOTE), domain);
+     }
+ }
+ 
+@@ -137,10 +141,9 @@ static int
+ DSEnded(CONST_STRPTR what, LONG rc)
+ {
+     if (rc == DNSSD_ERR_BUSY) {
+-        SDPrintf("\n%s: more answers came than could be kept; run it again.\n",
+-            what);
++        SDPrintf(SDMsg(MSG_DNSSD_TOO_MANY), what);
+     } else if (rc == DNSSD_ERR_STALE || rc == DNSSD_ERR_NOENGINE) {
+-        SDPrintf("\n%s: mdnsd ended.\n", what);
++        SDPrintf(SDMsg(MSG_DNSSD_ENGINE_ENDED), what);
+     } else {
+         SDAppPrintError(what, rc);
+     }
+@@ -186,9 +189,9 @@ DSPrintService(CONST_STRPTR action, const struct SDService *sv)
+ static int
+ DSEnumDomains(CONST_STRPTR which)
+ {
+-    SDPrintf("Domains for %s:\n", which);
++    SDPrintf(SDMsg(MSG_DNSSD_DOMAINS), which);
+     SDPrintf("  Added     local\n");
+-    SDPrintf("\n(multicast DNS serves only the local domain)\n");
++    SDPrintf(SDMsg(MSG_DNSSD_ONLY_LOCAL));
+     return 0;
+ }
+ 
+@@ -340,24 +343,24 @@ DSBrowse(CONST_STRPTR type, CONST_STRPTR domain, int zone)
+     DSDomainNote(domain);
+     sv = AllocVec(sizeof(*sv), MEMF_ANY | MEMF_CLEAR);
+     if (sv == NULL) {
+-        SDAppPrintError("browse", DNSSD_ERR_NOMEM);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), DNSSD_ERR_NOMEM);
+         return 20;
+     }
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+         FreeVec(sv);
+-        SDAppPrintError("browse", rc);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+         return 20;
+     }
+     if ((rc = SDFinderStart(&finder, &session, type)) != DNSSD_OK) {
+         SDSessionClose(&session);
+         FreeVec(sv);
+-        SDAppPrintError("browse", rc);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+         return 20;
+     }
+     if (zone) {
+         SDPrintf("; browsing %s (Ctrl-C to stop)\n\n", type);
+     } else {
+-        SDPrintf("Browsing %s (Ctrl-C to stop)...\n\n", type);
++        SDPrintf(SDMsg(MSG_DNSSD_BROWSING), type);
+         SDPrintf("%-8s %-28s %-22s %-15s %5s  TXT\n",
+             "Event", "Instance", "Type", "Address", "Port");
+     }
+@@ -396,12 +399,12 @@ DSBrowse(CONST_STRPTR type, CONST_STRPTR domain, int zone)
+                 }
+                 break;
+             case SD_FOUND_END:
+-                result = DSEnded((CONST_STRPTR)"browse", rc);
++                result = DSEnded(SDMsg(MSG_OP_BROWSE), rc);
+                 break;
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            result = DSEnded((CONST_STRPTR)"browse", rc);
++            result = DSEnded(SDMsg(MSG_OP_BROWSE), rc);
+         }
+     }
+     if (result < 0) {
+@@ -428,16 +431,16 @@ DSResolve(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain)
+ 
+     DSDomainNote(domain);
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+-        SDAppPrintError("resolve", rc);
++        SDAppPrintError(SDMsg(MSG_OP_RESOLVE), rc);
+         return 20;
+     }
+     rc = DNSSD_Resolve(session.bs_Session, name, type, &op, TAG_DONE);
+     if (rc != DNSSD_OK) {
+         SDSessionClose(&session);
+-        SDAppPrintError("resolve", rc);
++        SDAppPrintError(SDMsg(MSG_OP_RESOLVE), rc);
+         return 20;
+     }
+-    SDPrintf("Resolving \"%s\" %s (Ctrl-C to stop)...\n", name, type);
++    SDPrintf(SDMsg(MSG_DNSSD_RESOLVING), name, type);
+     while (result < 0 && (why = SDSessionWait(&session)) == SD_WAIT_EVENTS) {
+         const struct DNSSDEvent *e;
+ 
+@@ -463,12 +466,12 @@ DSResolve(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain)
+                 }
+                 result = 0;
+             } else if (e->de_Kind == DNSSD_EVENT_END) {
+-                SDPrintf("Not resolved.\n");
++                SDPrintf(SDMsg(MSG_DNSSD_NOT_RESOLVED));
+                 result = 5;
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            result = DSEnded((CONST_STRPTR)"resolve", rc);
++            result = DSEnded(SDMsg(MSG_OP_RESOLVE), rc);
+         }
+     }
+     if (result < 0) {
+@@ -497,14 +500,14 @@ DSLookup(CONST_STRPTR family, CONST_STRPTR host)
+     } else if (SDStrEqual(family, "v4v6")) {
+         which = DNSSD_FAMILY_ANY;
+     } else {
+-        SDPrintf("dnssd -G: v4, v6 or v4v6\n");
++        SDPrintf(SDMsg(MSG_DNSSD_FAMILY));
+         return 5;
+     }
+     DSLocalName(host, name, (LONG)sizeof(name));
+     rc = DNSSD_LookupAddressSync((CONST_STRPTR)name, addresses, &count,
+         DNSSD_Family, which, TAG_DONE);
+     if (rc != DNSSD_OK) {
+-        SDAppPrintError("lookup", rc);
++        SDAppPrintError(SDMsg(MSG_OP_LOOKUP), rc);
+         return rc == DNSSD_ERR_TIMEOUT ? 5 : 20;
+     }
+     for (i = 0; i < count; i++) {
+@@ -529,22 +532,22 @@ DSQuery(CONST_STRPTR name, CONST_STRPTR typeWord)
+     int result = -1;
+ 
+     if (type == 0) {
+-        SDPrintf("dnssd -q: unknown record type \"%s\"\n", typeWord);
++        SDPrintf(SDMsg(MSG_DNSSD_RRTYPE), typeWord);
+         return 5;
+     }
+     DSLocalName(name, owner, (LONG)sizeof(owner));
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+-        SDAppPrintError("query", rc);
++        SDAppPrintError(SDMsg(MSG_OP_QUERY), rc);
+         return 20;
+     }
+     rc = DNSSD_QueryRecord(session.bs_Session, (CONST_STRPTR)owner, type, &op,
+         TAG_DONE);
+     if (rc != DNSSD_OK) {
+         SDSessionClose(&session);
+-        SDAppPrintError("query", rc);
++        SDAppPrintError(SDMsg(MSG_OP_QUERY), rc);
+         return 20;
+     }
+-    SDPrintf("Asking for %s %s (Ctrl-C to stop)...\n\n", owner, typeWord);
++    SDPrintf(SDMsg(MSG_DNSSD_ASKING), owner, typeWord);
+     while (result < 0 && (why = SDSessionWait(&session)) == SD_WAIT_EVENTS) {
+         const struct DNSSDEvent *e;
+ 
+@@ -553,12 +556,12 @@ DSQuery(CONST_STRPTR name, CONST_STRPTR typeWord)
+                 DSPrintRecord(e);
+             } else if (e->de_Kind == DNSSD_EVENT_END ||
+                        e->de_Kind == DNSSD_EVENT_LOST) {
+-                result = DSEnded((CONST_STRPTR)"query",
++                result = DSEnded(SDMsg(MSG_OP_QUERY),
+                     e->de_Kind == DNSSD_EVENT_LOST ? DNSSD_ERR_BUSY : e->de_Result);
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            result = DSEnded((CONST_STRPTR)"query", rc);
++            result = DSEnded(SDMsg(MSG_OP_QUERY), rc);
+         }
+     }
+     if (result < 0) {
+@@ -590,18 +593,17 @@ DSRegister(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain,
+     /* "-t seconds" before the text: how long the records may live */
+     if (txtArgc >= 2 && SDStrEqual(txtArgv[0], "-t")) {
+         if (!SDParseNum(txtArgv[1], &ttl) || ttl < 1 || ttl > 4500) {
+-            SDPrintf("dnssd: TTL must be 1-4500 seconds.\n");
++            SDPrintf(SDMsg(MSG_DNSSD_TTL));
+             return 5;
+         }
+         txtArgv += 2;
+     }
+     if (!DSDomainLocal(domain)) {
+-        SDPrintf("(note: domain \"%s\" is not served; registering in local)\n",
+-            domain);
++        SDPrintf(SDMsg(MSG_DNSSD_DOMAIN_NOTE_REGISTER), domain);
+     }
+     txtLength = SDTXTFromItems(txt, (LONG)sizeof(txt), txtArgv);
+     if (txtLength < 0) {
+-        SDPrintf("dnssd: TXT record is too long, or an escape is not \\xNN.\n");
++        SDPrintf(SDMsg(MSG_DNSSD_TXT));
+         return 5;
+     }
+     SDItemsText(items, (LONG)sizeof(items), txtArgv);
+@@ -626,13 +628,13 @@ DSRegister(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain,
+     tags[nt].ti_Data = 0;
+ 
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+-        SDAppPrintError("register", rc);
++        SDAppPrintError(SDMsg(MSG_OP_REGISTER), rc);
+         return 20;
+     }
+     rc = DNSSD_RegisterA(session.bs_Session, name, type, port, &op, tags);
+     if (rc != DNSSD_OK) {
+         SDSessionClose(&session);
+-        SDAppPrintError("register", rc);
++        SDAppPrintError(SDMsg(MSG_OP_REGISTER), rc);
+         return 20;
+     }
+     while (result < 0 && (why = SDSessionWait(&session)) == SD_WAIT_EVENTS) {
+@@ -655,19 +657,20 @@ DSRegister(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain,
+                 if (items[0] != '\0') {
+                     SDPrintf(" txt=\"%s\"", items);
+                 }
+-                SDPrintf("\nPress Ctrl-C to deregister...\n");
++                SDPrintf("\n");
++                SDPrintf(SDMsg(MSG_DNSSD_DEREGISTER_HINT));
+             } else if (e->de_Kind == DNSSD_EVENT_END) {
+-                result = DSEnded((CONST_STRPTR)"register", e->de_Result);
++                result = DSEnded(SDMsg(MSG_OP_REGISTER), e->de_Result);
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            result = DSEnded((CONST_STRPTR)"register", rc);
++            result = DSEnded(SDMsg(MSG_OP_REGISTER), rc);
+         }
+     }
+     DNSSD_Cancel(op);
+     SDSessionClose(&session);
+     if (result < 0) {
+-        SDPrintf("Deregistered.\n");
++        SDPrintf(SDMsg(MSG_DNSSD_DEREGISTERED));
+         result = 0;
+     }
+     return result;
+@@ -676,30 +679,11 @@ DSRegister(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain,
+ static void
+ DSUsage(void)
+ {
+-    SDPrintf("dnssd - DNS-SD tool (dnssd.library)\n\n");
+-    SDPrintf("  dnssd -E                      list registration domains\n");
+-    SDPrintf("  dnssd -F                      list browsing domains\n");
+-    SDPrintf("  dnssd -R name type dom port [-t seconds] [k=v ...]  register a service\n");
+-    SDPrintf("  dnssd -P name type dom port host ip [k=v ...]  register for another host\n");
+-    SDPrintf("                                (ip: IPv4, or IPv6 - fe80::1%%2 with its interface)\n");
+-    SDPrintf("  dnssd -B type [domain]        browse a service type\n");
+-    SDPrintf("  dnssd -L name type [domain]   look up (resolve) an instance\n");
+-    SDPrintf("  dnssd -Z type [domain]        browse, complete zone records\n");
+-    SDPrintf("  dnssd -q name rrtype          ask for any DNS record\n");
+-    SDPrintf("  dnssd -G v4|v6|v4v6 hostname  look up a host's addresses\n");
+-    SDPrintf("  dnssd -V                      show library version\n");
+-    SDPrintf("  dnssd -h                      this help\n\n");
+-    SDPrintf("Examples:\n");
+-    SDPrintf("  dnssd -B _http._tcp\n");
+-    SDPrintf("  dnssd -B _services._dns-sd._udp     (list service types)\n");
+-    SDPrintf("  dnssd -L \"My Mac\" _companion-link._tcp\n");
+-    SDPrintf("  dnssd -q _http._tcp.local PTR\n");
+-    SDPrintf("  dnssd -G v4 printer.local\n");
+-    SDPrintf("  dnssd -R AmigaShare _http._tcp . 80 path=/ vers=1\n");
++    SDPrintf(SDMsg(MSG_DNSSD_USAGE));
+ }
+ 
+-int
+-main(int argc, char **argv)
++static int
++DSRun(int argc, char **argv)
+ {
+     struct DNSSDAddress proxyAddr;
+     LONG port = 0;
+@@ -715,33 +699,33 @@ main(int argc, char **argv)
+     }
+     if ((SDStrEqual(argv[1], "-B") || SDStrEqual(argv[1], "-Z")) &&
+         argc < 3) {
+-        SDPrintf("dnssd %s needs a <type>\n", argv[1]);
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_TYPE), argv[1]);
+         return 5;
+     }
+     if (SDStrEqual(argv[1], "-L") && argc < 4) {
+-        SDPrintf("dnssd -L needs <name> <type> [domain]\n");
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_L));
+         return 5;
+     }
+     if (SDStrEqual(argv[1], "-q") && argc < 4) {
+-        SDPrintf("dnssd -q needs <name> <rrtype>\n");
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_Q));
+         return 5;
+     }
+     if (SDStrEqual(argv[1], "-G") && argc < 4) {
+-        SDPrintf("dnssd -G needs v4|v6|v4v6 <hostname>\n");
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_G));
+         return 5;
+     }
+     if (SDStrEqual(argv[1], "-R") && argc < 6) {
+-        SDPrintf("dnssd -R needs <name> <type> <domain> <port>\n");
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_R));
+         return 5;
+     }
+     if (SDStrEqual(argv[1], "-P") &&
+         (argc < 8 || !SDParseAddress(argv[7], &proxyAddr))) {
+-        SDPrintf("dnssd -P needs <name> <type> <domain> <port> <host> <ip>\n");
++        SDPrintf(SDMsg(MSG_DNSSD_NEEDS_P));
+         return 5;
+     }
+     if ((SDStrEqual(argv[1], "-R") || SDStrEqual(argv[1], "-P")) &&
+         (!SDParseNum(argv[5], &port) || port < 1 || port > 65535)) {
+-        SDPrintf("dnssd: port must be 1-65535.\n");
++        SDPrintf(SDMsg(MSG_DNSSD_PORT));
+         return 5;
+     }
+     if (!SDStrEqual(argv[1], "-B") && !SDStrEqual(argv[1], "-Z") &&
+@@ -749,21 +733,21 @@ main(int argc, char **argv)
+         !SDStrEqual(argv[1], "-P") && !SDStrEqual(argv[1], "-E") &&
+         !SDStrEqual(argv[1], "-F") && !SDStrEqual(argv[1], "-V") &&
+         !SDStrEqual(argv[1], "-q") && !SDStrEqual(argv[1], "-G")) {
+-        SDPrintf("Unknown mode: %s\n", argv[1]);
++        SDPrintf(SDMsg(MSG_DNSSD_UNKNOWN_MODE), argv[1]);
+         DSUsage();
+         return 5;
+     }
+ 
+     if (!SDAppOpen()) {
+-        SDPrintf("Cannot open %s version %ld\n", DNSSDNAME, (LONG)DNSSD_VERSION);
++        SDAppPrintNoLibrary();
+         return 20;
+     }
+     if (SDStrEqual(argv[1], "-V")) {
+         result = DSVersion();
+     } else if (SDStrEqual(argv[1], "-E")) {
+-        result = DSEnumDomains((CONST_STRPTR)"registration");
++        result = DSEnumDomains(SDMsg(MSG_DNSSD_FOR_REGISTRATION));
+     } else if (SDStrEqual(argv[1], "-F")) {
+-        result = DSEnumDomains((CONST_STRPTR)"browsing");
++        result = DSEnumDomains(SDMsg(MSG_DNSSD_FOR_BROWSING));
+     } else if (SDStrEqual(argv[1], "-B") || SDStrEqual(argv[1], "-Z")) {
+         result = DSBrowse((CONST_STRPTR)argv[2],
+             argc > 3 ? (CONST_STRPTR)argv[3] : NULL,
+@@ -788,3 +772,15 @@ main(int argc, char **argv)
+     SDAppClose();
+     return result;
+ }
++
++int
++main(int argc, char **argv)
++{
++    int result;
++
++    /* the catalog first: what is said about the arguments is translated */
++    SDLocaleOpen();
++    result = DSRun(argc, argv);
++    SDLocaleClose();
++    return result;
++}
+diff --git a/workbench/network/mdns/tools/handshake.c b/workbench/network/mdns/tools/handshake.c
+index ee4c10f96ef8cedc623de9ece3ab21fa14f343ad..ca1b1e3cac3f3863e74a42a1fb5990c1c467edd7 100644
+--- a/workbench/network/mdns/tools/handshake.c
++++ b/workbench/network/mdns/tools/handshake.c
+@@ -63,6 +63,10 @@
+ #include "sd_common.h"
+ #include "sd_types.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
+ #define ARG_NAME    0
+ #define ARG_TYPE    1
+ #define ARG_DOMAIN  2
+@@ -71,7 +75,7 @@
+ 
+ static const char *HandshakeTemplate = "NAME/A,TYPE/A,DOMAIN/K,TIME/N/K";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Handshake 42.1 (20.11.2026)";
++    "\0$VER: Handshake 42.2 (21.11.2026)";
+ 
+ static void
+ HandshakeReport(CONST_STRPTR name, const struct DNSSDEvent *e)
+@@ -81,17 +85,17 @@ HandshakeReport(CONST_STRPTR name, const struct DNSSDEvent *e)
+     char target[256];
+ 
+     SDEventName(e, &e->de_Target, target, (LONG)sizeof(target));
+-    SDPrintf("\nReached \"%s\":\n", name);
+-    SDPrintf("  Host:  %s\n", target);
++    SDPrintf(SDMsg(MSG_HANDSHAKE_REACHED), name);
++    SDPrintf(SDMsg(MSG_HANDSHAKE_HOST), target);
+     for (i = 0; i < count; i++) {
+         char text[64];
+ 
+         SDAddressText(&addresses[i], text, (LONG)sizeof(text));
+-        SDPrintf("  IP:    %s\n", text);
++        SDPrintf(SDMsg(MSG_HANDSHAKE_IP), text);
+     }
+-    SDPrintf("  Port:  %ld\n", (LONG)e->de_Port);
++    SDPrintf(SDMsg(MSG_HANDSHAKE_PORT), (LONG)e->de_Port);
+     if (e->de_TXT.dr_Size > 1) {
+-        SDPrintf("  Info:  ");
++        SDPrintf(SDMsg(MSG_HANDSHAKE_INFO));
+         SDPrintTXT(SDEventPart(e, &e->de_TXT), (LONG)e->de_TXT.dr_Size);
+         SDPrintf("\n");
+     }
+@@ -113,17 +117,17 @@ HandshakeRun(CONST_STRPTR name, CONST_STRPTR word, LONG timeSecs)
+         timeSecs = 60;
+     }
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+-        SDAppPrintError("contact", rc);
++        SDAppPrintError(SDMsg(MSG_OP_CONTACT), rc);
+         return 20;
+     }
+     rc = DNSSD_Resolve(session.bs_Session, name, type, &op,
+         DNSSD_Timeout, timeSecs, TAG_DONE);
+     if (rc != DNSSD_OK) {
+         SDSessionClose(&session);
+-        SDAppPrintError("contact", rc);
++        SDAppPrintError(SDMsg(MSG_OP_CONTACT), rc);
+         return 20;
+     }
+-    SDPrintf("Contacting \"%s\" (%s)...\n", name, SDTypeFriendly(type));
++    SDPrintf(SDMsg(MSG_HANDSHAKE_CONTACTING), name, SDTypeFriendly(type));
+     while (result < 0 && (why = SDSessionWait(&session)) == SD_WAIT_EVENTS) {
+         const struct DNSSDEvent *e;
+ 
+@@ -136,13 +140,12 @@ HandshakeRun(CONST_STRPTR name, CONST_STRPTR word, LONG timeSecs)
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            SDAppPrintError("contact", rc);
++            SDAppPrintError(SDMsg(MSG_OP_CONTACT), rc);
+             result = 20;
+         }
+     }
+     if (result == 5) {
+-        SDPrintf("\nCould not reach \"%s\".  Is it switched on and "
+-            "advertising?\n", name);
++        SDPrintf(SDMsg(MSG_HANDSHAKE_NOT_REACHED), name);
+     }
+     DNSSD_Cancel(op);
+     SDSessionClose(&session);
+@@ -161,8 +164,11 @@ main(void)
+     for (i = 0; i < ARG_COUNT; i++) {
+         args[i] = 0;
+     }
++    /* the catalog first: what is said about the arguments is translated */
++    SDLocaleOpen();
+     rda = ReadArgs((STRPTR)HandshakeTemplate, args, NULL);
+     if (rda == NULL) {
++        SDLocaleClose();
+         PrintFault(IoErr(), (CONST_STRPTR)"Handshake");
+         return 20;
+     }
+@@ -170,13 +176,15 @@ main(void)
+         timeSecs = *((LONG *)args[ARG_TIME]);
+     }
+     if (!SDAppOpen()) {
+-        SDPrintf("Cannot open %s version %ld.\n", DNSSDNAME, (LONG)DNSSD_VERSION);
++        SDAppPrintNoLibrary();
+         FreeArgs(rda);
++        SDLocaleClose();
+         return 20;
+     }
+     result = HandshakeRun((CONST_STRPTR)args[ARG_NAME],
+         (CONST_STRPTR)args[ARG_TYPE], timeSecs);
+     SDAppClose();
+     FreeArgs(rda);
++    SDLocaleClose();
+     return result;
+ }
+diff --git a/workbench/network/mdns/tools/mmakefile.src b/workbench/network/mdns/tools/mmakefile.src
+index f66523addf473e06adf8cf34d132b3ddf48de102..d8e5b67c97d4f6caaf26b212d6839c6fb30c650a 100644
+--- a/workbench/network/mdns/tools/mmakefile.src
++++ b/workbench/network/mdns/tools/mmakefile.src
+@@ -16,13 +16,13 @@ USER_CFLAGS := $(CFLAGS_GNU99)
+ #MM      workbench-network-mdns-tools-handshake
+ 
+ #MM workbench-network-mdns-tools-dnssd : workbench-network-mdns-includes \
+-#MM      workbench-network-mdns-dnssd-includes
++#MM      workbench-network-mdns-dnssd-includes workbench-network-mdns-catalogs
+ #MM workbench-network-mdns-tools-nearby : workbench-network-mdns-includes \
+-#MM      workbench-network-mdns-dnssd-includes
++#MM      workbench-network-mdns-dnssd-includes workbench-network-mdns-catalogs
+ #MM workbench-network-mdns-tools-share : workbench-network-mdns-includes \
+-#MM      workbench-network-mdns-dnssd-includes
++#MM      workbench-network-mdns-dnssd-includes workbench-network-mdns-catalogs
+ #MM workbench-network-mdns-tools-handshake : workbench-network-mdns-includes \
+-#MM      workbench-network-mdns-dnssd-includes
++#MM      workbench-network-mdns-dnssd-includes workbench-network-mdns-catalogs
+ 
+ %build_prog mmake=workbench-network-mdns-tools-dnssd \
+     progname=dnssd targetdir=$(AROS_C) \
+diff --git a/workbench/network/mdns/tools/nearby.c b/workbench/network/mdns/tools/nearby.c
+index 3d7eb2128c11fd5166dd4977505f95985efbf8df..f1fa5c588e39ce92bea45bc561892cc4fe55da5c 100644
+--- a/workbench/network/mdns/tools/nearby.c
++++ b/workbench/network/mdns/tools/nearby.c
+@@ -69,6 +69,10 @@
+ #include "sd_common.h"
+ #include "sd_types.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
+ #define ARG_TYPE    0
+ #define ARG_ALL     1
+ #define ARG_DOMAIN  2
+@@ -79,13 +83,13 @@
+ 
+ static const char *NearbyTemplate = "TYPE,ALL/S,DOMAIN/K,TIME/N/K,RAW/S,PORTS/S";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Nearby 42.1 (20.11.2026)";
++    "\0$VER: Nearby 42.2 (21.11.2026)";
+ 
+ static void
+ NearbyPrintKind(const struct SDService *sv, BOOL gone, BOOL raw)
+ {
+     if (gone) {
+-        SDPrintf("  gone: %s\n", SDTypeFriendly((CONST_STRPTR)sv->sv_Type));
++        SDPrintf(SDMsg(MSG_NEARBY_GONE), SDTypeFriendly((CONST_STRPTR)sv->sv_Type));
+     } else if (raw) {
+         SDPrintf("  %-26s  %s\n", SDTypeFriendly((CONST_STRPTR)sv->sv_Type),
+             sv->sv_Type);
+@@ -98,7 +102,7 @@ static void
+ NearbyPrint(const struct SDService *sv, BOOL gone, BOOL raw, BOOL ports)
+ {
+     if (gone) {
+-        SDPrintf("  gone: %s\n", sv->sv_Name);
++        SDPrintf(SDMsg(MSG_NEARBY_GONE), sv->sv_Name);
+         return;
+     }
+     if (!ports) {
+@@ -109,7 +113,7 @@ NearbyPrint(const struct SDService *sv, BOOL gone, BOOL raw, BOOL ports)
+         }
+         return;
+     }
+-    SDPrintf("  %-26s port %ld", sv->sv_Name, (LONG)sv->sv_Port);
++    SDPrintf(SDMsg(MSG_NEARBY_PORT), sv->sv_Name, (LONG)sv->sv_Port);
+     if (sv->sv_AddressCount != 0) {
+         UWORD i;
+ 
+@@ -125,7 +129,7 @@ NearbyPrint(const struct SDService *sv, BOOL gone, BOOL raw, BOOL ports)
+     }
+     SDPrintf("\n");
+     if (sv->sv_TXTLength > 1) {
+-        SDPrintf("      info: ");
++        SDPrintf(SDMsg(MSG_NEARBY_INFO));
+         SDPrintTXT(sv->sv_TXT, sv->sv_TXTLength);
+         SDPrintf("\n");
+     }
+@@ -145,29 +149,29 @@ NearbyRun(CONST_STRPTR word, BOOL all, LONG timeSecs, BOOL raw, BOOL ports)
+ 
+     sv = AllocVec(sizeof(*sv), MEMF_ANY | MEMF_CLEAR);
+     if (sv == NULL) {
+-        SDAppPrintError("browse", DNSSD_ERR_NOMEM);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), DNSSD_ERR_NOMEM);
+         return 20;
+     }
+     if ((rc = SDSessionOpen(&session, timeSecs)) != DNSSD_OK) {
+         FreeVec(sv);
+-        SDAppPrintError("browse", rc);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+         return 20;
+     }
+     if ((rc = SDFinderStart(&finder, &session, type)) != DNSSD_OK) {
+         SDSessionClose(&session);
+         FreeVec(sv);
+-        SDAppPrintError("browse", rc);
++        SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+         return 20;
+     }
+     if (kinds) {
+-        SDPrintf("Kinds of service on your local network");
++        SDPrintf(SDMsg(MSG_NEARBY_KINDS));
+     } else {
+-        SDPrintf("Looking for %s", SDTypeFriendly(type));
++        SDPrintf(SDMsg(MSG_NEARBY_LOOKING), SDTypeFriendly(type));
+     }
+     if (timeSecs > 0) {
+-        SDPrintf(" (%ld seconds)...\n\n", timeSecs);
++        SDPrintf(SDMsg(MSG_NEARBY_SECONDS), timeSecs);
+     } else {
+-        SDPrintf(" (Ctrl-C to stop)...\n\n");
++        SDPrintf(SDMsg(MSG_NEARBY_CTRL_C));
+     }
+     while (result < 0 && SDSessionWait(&session) == SD_WAIT_EVENTS) {
+         const struct DNSSDEvent *e;
+@@ -188,18 +192,18 @@ NearbyRun(CONST_STRPTR word, BOOL all, LONG timeSecs, BOOL raw, BOOL ports)
+                 NearbyPrint(sv, TRUE, raw, ports);
+                 break;
+             case SD_FOUND_END:
+-                SDAppPrintError("browse", rc);
++                SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+                 result = 20;
+                 break;
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            SDAppPrintError("browse", rc);
++            SDAppPrintError(SDMsg(MSG_OP_BROWSE), rc);
+             result = 20;
+         }
+     }
+     if (result < 0) {
+-        SDPrintf("\nDone.\n");
++        SDPrintf(SDMsg(MSG_NEARBY_DONE));
+         result = 0;
+     }
+     SDFinderStop(&finder);
+@@ -220,8 +224,11 @@ main(void)
+     for (i = 0; i < ARG_COUNT; i++) {
+         args[i] = 0;
+     }
++    /* the catalog first: what is said about the arguments is translated */
++    SDLocaleOpen();
+     rda = ReadArgs((STRPTR)NearbyTemplate, args, NULL);
+     if (rda == NULL) {
++        SDLocaleClose();
+         PrintFault(IoErr(), (CONST_STRPTR)"Nearby");
+         return 20;
+     }
+@@ -229,13 +236,15 @@ main(void)
+         timeSecs = *((LONG *)args[ARG_TIME]);
+     }
+     if (!SDAppOpen()) {
+-        SDPrintf("Cannot open %s version %ld.\n", DNSSDNAME, (LONG)DNSSD_VERSION);
++        SDAppPrintNoLibrary();
+         FreeArgs(rda);
++        SDLocaleClose();
+         return 20;
+     }
+     result = NearbyRun((CONST_STRPTR)args[ARG_TYPE], args[ARG_ALL] != 0,
+         timeSecs, args[ARG_RAW] != 0, args[ARG_PORTS] != 0);
+     SDAppClose();
+     FreeArgs(rda);
++    SDLocaleClose();
+     return result;
+ }
+diff --git a/workbench/network/mdns/tools/sd_common.c b/workbench/network/mdns/tools/sd_common.c
+index dc48ca1bf73c0343f935cc7d0d802119b681224e..6d4b8d10a469f0b825514341e9ca52bf15126db9 100644
+--- a/workbench/network/mdns/tools/sd_common.c
++++ b/workbench/network/mdns/tools/sd_common.c
+@@ -14,14 +14,50 @@
+ #include <exec/memory.h>
+ #include <exec/rawfmt.h>
+ #include <dos/dos.h>
++#include <libraries/locale.h>
+ #include <proto/exec.h>
+ #include <proto/dos.h>
++#include <proto/locale.h>
+ #include <proto/dnssd.h>
+ #include <stdarg.h>
+ 
+ #include "sd_common.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++#include "../catalogs/catalog_version.h"
++
+ struct Library *DNSSDBase = NULL;
++static struct Catalog *SDCatalog;
++
++/*------------------------------------------------------------------------*/
++/* The catalog */
++
++void
++SDLocaleOpen(void)
++{
++    /* without locale.library or the catalog, the built-in English */
++    if (LocaleBase != NULL) {
++        SDCatalog = OpenCatalog(NULL, (CONST_STRPTR)SD_CATALOG_NAME,
++            OC_Version, CATALOG_VERSION, TAG_DONE);
++    }
++}
++
++void
++SDLocaleClose(void)
++{
++    if (SDCatalog != NULL) {
++        CloseCatalog(SDCatalog);
++        SDCatalog = NULL;
++    }
++}
++
++CONST_STRPTR
++SDMsgText(LONG id, CONST_STRPTR english)
++{
++    return SDCatalog != NULL ? GetCatalogStr(SDCatalog, id, english) : english;
++}
+ 
+ /*------------------------------------------------------------------------*/
+ /* The library */
+@@ -42,37 +78,47 @@ SDAppClose(void)
+     }
+ }
+ 
+-static CONST_STRPTR
+-SDErrorName(LONG code)
++CONST_STRPTR
++SDErrorText(LONG code)
+ {
+     switch (code) {
+-    case DNSSD_ERR_NOENGINE:  return (CONST_STRPTR)"mdnsd is not running";
+-    case DNSSD_ERR_BADPARAM:  return (CONST_STRPTR)"bad argument";
+-    case DNSSD_ERR_NOMEM:     return (CONST_STRPTR)"out of memory";
+-    case DNSSD_ERR_BUSY:      return (CONST_STRPTR)"too much at once; run it again";
+-    case DNSSD_ERR_STALE:     return (CONST_STRPTR)"mdnsd restarted";
+-    case DNSSD_ERR_TIMEOUT:   return (CONST_STRPTR)"timed out";
+-    case DNSSD_ERR_NOTFOUND:  return (CONST_STRPTR)"not found";
+-    case DNSSD_ERR_CANCELLED: return (CONST_STRPTR)"stopped";
+-    case DNSSD_ERR_BADNAME:   return (CONST_STRPTR)"not a name DNS can carry";
+-    case DNSSD_ERR_EXISTS:    return (CONST_STRPTR)"name already in use here";
+-    case DNSSD_ERR_CONFLICT:  return (CONST_STRPTR)"another host has the name";
+-    default:                  return (CONST_STRPTR)"error";
++    case DNSSD_ERR_NOENGINE:  return SDMsg(MSG_ERR_NOENGINE);
++    case DNSSD_ERR_BADPARAM:  return SDMsg(MSG_ERR_BADPARAM);
++    case DNSSD_ERR_NOMEM:     return SDMsg(MSG_ERR_NOMEM);
++    case DNSSD_ERR_BUSY:      return SDMsg(MSG_ERR_BUSY);
++    case DNSSD_ERR_STALE:     return SDMsg(MSG_ERR_STALE);
++    case DNSSD_ERR_TIMEOUT:   return SDMsg(MSG_ERR_TIMEOUT);
++    case DNSSD_ERR_NOTFOUND:  return SDMsg(MSG_ERR_NOTFOUND);
++    case DNSSD_ERR_CANCELLED: return SDMsg(MSG_ERR_CANCELLED);
++    case DNSSD_ERR_BADNAME:   return SDMsg(MSG_ERR_BADNAME);
++    case DNSSD_ERR_EXISTS:    return SDMsg(MSG_ERR_EXISTS);
++    case DNSSD_ERR_CONFLICT:  return SDMsg(MSG_ERR_CONFLICT);
++    default:                  return SDMsg(MSG_ERR_OTHER);
+     }
+ }
+ 
+ void
+ SDAppPrintError(CONST_STRPTR where, LONG code)
+ {
+-    SDPrintf("%s: %s (%ld)\n", where, SDErrorName(code), code);
++    SDPrintf("%s: %s (%ld)\n", where, SDErrorText(code), code);
++}
++
++void
++SDAppPrintNoLibrary(void)
++{
++    SDPrintf(SDMsg(MSG_CANT_OPEN_LIBRARY), (CONST_STRPTR)DNSSDNAME, (LONG)DNSSD_VERSION);
+ }
+ 
+ /*------------------------------------------------------------------------*/
+ /* Native formatted output, streamed to dos.library. */
+ 
++/* Into a file, through a small buffer; or, with bo_Text, into that text,
++ * cut at bo_Max - 1 bytes and always ended. */
+ struct SDOutput
+ {
+     BPTR  bo_File;
++    char *bo_Text;
++    LONG  bo_Max;
+     UBYTE bo_Buffer[128];
+     LONG  bo_Length;
+ };
+@@ -82,6 +128,18 @@ SDPutChar(APTR data, UBYTE c)
+ {
+     struct SDOutput *out = (struct SDOutput *)data;
+ 
++    if (out->bo_Text != NULL) {
++        if (c == '\0' || out->bo_Length < out->bo_Max - 1) {
++            out->bo_Text[out->bo_Length] = (char)c;
++        } else {
++            out->bo_Text[out->bo_Length] = '\0';
++            return data;
++        }
++        if (c != '\0') {
++            out->bo_Length++;
++        }
++        return data;
++    }
+     if (c != '\0') {
+         out->bo_Buffer[out->bo_Length++] = c;
+     }
+@@ -106,6 +164,7 @@ SDPrintf(CONST_STRPTR fmt, ...)
+     va_list args;
+ 
+     out.bo_File = Output();
++    out.bo_Text = NULL;
+     out.bo_Length = 0;
+     va_start(args, fmt);
+     VNewRawDoFmt(fmt, (VOID_FUNC)SDPutChar, &out, args);
+@@ -113,15 +172,30 @@ SDPrintf(CONST_STRPTR fmt, ...)
+ }
+ 
+ void
+-SDPrintTXT(const UBYTE *txt, LONG length)
++SDFormat(char *text, LONG max, CONST_STRPTR fmt, ...)
+ {
+-    static const char hex[] = "0123456789abcdef";
+     struct SDOutput out;
+-    LONG pos = 0;
++    va_list args;
+ 
+-    /* each string escaped straight into the output buffer, no copy of it */
+-    out.bo_File = Output();
++    if (max <= 0) {
++        return;
++    }
++    out.bo_File = BNULL;
++    out.bo_Text = text;
++    out.bo_Max = max;
+     out.bo_Length = 0;
++    va_start(args, fmt);
++    VNewRawDoFmt(fmt, (VOID_FUNC)SDPutChar, &out, args);
++    va_end(args);
++}
++
++/* each string escaped straight into the output, no copy of it */
++static void
++SDPutTXT(struct SDOutput *out, const UBYTE *txt, LONG length)
++{
++    static const char hex[] = "0123456789abcdef";
++    LONG pos = 0;
++
+     while (pos < length) {
+         LONG n = txt[pos++];
+         LONG i;
+@@ -130,26 +204,52 @@ SDPrintTXT(const UBYTE *txt, LONG length)
+             break;                  /* a string longer than the record */
+         }
+         if (pos > 1) {
+-            SDPutChar(&out, ' ');
++            SDPutChar(out, ' ');
+         }
+         for (i = 0; i < n; i++) {
+             UBYTE c = txt[pos + i];
+ 
+             if (c == ' ' || c == '\\') {
+-                SDPutChar(&out, '\\');
+-                SDPutChar(&out, c);
++                SDPutChar(out, '\\');
++                SDPutChar(out, c);
+             } else if (c > 0x20 && c < 0x7f) {
+-                SDPutChar(&out, c);
++                SDPutChar(out, c);
+             } else {
+-                SDPutChar(&out, '\\');
+-                SDPutChar(&out, 'x');
+-                SDPutChar(&out, hex[c >> 4]);
+-                SDPutChar(&out, hex[c & 15]);
++                SDPutChar(out, '\\');
++                SDPutChar(out, 'x');
++                SDPutChar(out, hex[c >> 4]);
++                SDPutChar(out, hex[c & 15]);
+             }
+         }
+         pos += n;
+     }
+-    SDPutChar(&out, '\0');          /* writes what is left */
++    SDPutChar(out, '\0');           /* writes, or ends, what is there */
++}
++
++void
++SDPrintTXT(const UBYTE *txt, LONG length)
++{
++    struct SDOutput out;
++
++    out.bo_File = Output();
++    out.bo_Text = NULL;
++    out.bo_Length = 0;
++    SDPutTXT(&out, txt, length);
++}
++
++void
++SDTXTText(const UBYTE *txt, LONG length, char *text, LONG max)
++{
++    struct SDOutput out;
++
++    if (max <= 0) {
++        return;
++    }
++    out.bo_File = BNULL;
++    out.bo_Text = text;
++    out.bo_Max = max;
++    out.bo_Length = 0;
++    SDPutTXT(&out, txt, length);
+ }
+ 
+ static LONG
+diff --git a/workbench/network/mdns/tools/sd_common.h b/workbench/network/mdns/tools/sd_common.h
+index cc4f068264bde10aa33542b79cd79f9617853a38..0d5b91ada31a1251620ad37ebc19046f8da67c18 100644
+--- a/workbench/network/mdns/tools/sd_common.h
++++ b/workbench/network/mdns/tools/sd_common.h
+@@ -30,23 +30,51 @@
+ /* What a browse for the types on the link asks for (RFC 6763 section 9). */
+ #define SD_TYPE_SERVICES    "_services._dns-sd._udp"
+ 
++/*------------------------------------------------------------------------*/
++/* The catalog: the words of the tools and the commodity, in the user's
++ * language (catalogs/DNSSD.cd); the message numbers are in "../strings.h". */
++
++#define SD_CATALOG_NAME     "System/C/DNSSD.catalog"
++
++void SDLocaleOpen(void);
++void SDLocaleClose(void);
++/* A message, translated when the catalog has it, else the English given. */
++CONST_STRPTR SDMsgText(LONG id, CONST_STRPTR english);
++/*
++ * SDMsg(MSG_NAME): a message by its name, with "../strings.h" included after
++ * CATCOMP_NUMBERS and CATCOMP_STRINGS. The English comes with each use: a
++ * program carries the text of the messages it uses, not of all of them.
++ */
++#define SDMsg(id)   SDMsgText((id), (CONST_STRPTR)id##_STR)
++
+ /*------------------------------------------------------------------------*/
+ /* The library */
+ 
+ extern struct Library *DNSSDBase;
+ 
++/* A tool opens the catalog first (SDLocaleOpen()), so that what it says
++ * about its arguments is translated too; then the library. */
+ int  SDAppOpen(void);
+ void SDAppClose(void);
++/* What a DNSSD_ERR_* means, in words. */
++CONST_STRPTR SDErrorText(LONG code);
++/* "where: what the error means (code)"; where is a translated word. */
+ void SDAppPrintError(CONST_STRPTR where, LONG code);
++/* "Cannot open dnssd.library version 1." */
++void SDAppPrintNoLibrary(void);
+ 
+ /*------------------------------------------------------------------------*/
+ /* Native output and string helpers (no stdio / string.h) */
+ 
+ void SDPrintf(CONST_STRPTR fmt, ...);
++/* The same into text, cut to max - 1 bytes and always ended. */
++void SDFormat(char *text, LONG max, CONST_STRPTR fmt, ...);
+ /* TXT data, as it is on the wire, as its items with a space between; a
+  * space or backslash in an item after a backslash, a byte that cannot be
+  * printed as \xNN (binary values are allowed, RFC 6763 section 6.5). */
+ void SDPrintTXT(const UBYTE *txt, LONG length);
++/* The same into text, cut to max - 1 bytes and always ended. */
++void SDTXTText(const UBYTE *txt, LONG length, char *text, LONG max);
+ /* An address as text: "192.168.1.2", "2001:db8::1", "fe80::1%2" with the
+  * interface of a link-local one. */
+ void SDAddressText(const struct DNSSDAddress *a, char *text, LONG max);
+diff --git a/workbench/network/mdns/tools/sd_types.c b/workbench/network/mdns/tools/sd_types.c
+index 30a553e72a97fcfb5e09a5067c6315e6980d20c7..44a3987c92285295ab2ac46902f3bed94e8ce724 100644
+--- a/workbench/network/mdns/tools/sd_types.c
++++ b/workbench/network/mdns/tools/sd_types.c
+@@ -1,58 +1,67 @@
+ /*
+  * SPDX-License-Identifier: BSD-2-Clause
+  * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
+  *
+  * sd_types.c - plain-English service-type aliases (see sd_types.h).
+  */
+ 
+ #include <exec/types.h>
+ 
++#include "sd_common.h"
+ #include "sd_types.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
+ struct SDServiceType
+ {
+-    const char *bt_Alias;       /* short word the user may type (or NULL) */
++    const char *bt_Alias;       /* short word the user may type */
+     const char *bt_Type;        /* DNS-SD service type */
+-    const char *bt_Friendly;    /* human description */
++    LONG        bt_Friendly;    /* its description: a catalog message */
++    const char *bt_English;     /* and its English */
+ };
+ 
++#define SD_TYPE(alias, type, msg)   { alias, type, msg, msg##_STR }
++
+ /*
+- * Ordered so the first entry for a given type carries the description used by
+- * SDTypeFriendly().  Several aliases may point at the same type.
++ * The first entry of a type is the one SDTypeAt() counts; several aliases
++ * may point at the same type.
+  */
+ static const struct SDServiceType SDServiceTypes[] =
+ {
+-    { "web",         "_http._tcp",           "Web server (HTTP)" },
+-    { "http",        "_http._tcp",           "Web server (HTTP)" },
+-    { "https",       "_https._tcp",          "Secure web (HTTPS)" },
+-    { "files",       "_afpovertcp._tcp",     "Apple file share" },
+-    { "afp",         "_afpovertcp._tcp",     "Apple file share" },
+-    { "smb",         "_smb._tcp",            "Windows file share (SMB)" },
+-    { "nfs",         "_nfs._tcp",            "NFS share" },
+-    { "webdav",      "_webdav._tcp",         "WebDAV share" },
+-    { "ftp",         "_ftp._tcp",            "FTP server" },
+-    { "ssh",         "_ssh._tcp",            "SSH login" },
+-    { "sftp",        "_sftp-ssh._tcp",       "SFTP (SSH file transfer)" },
+-    { "telnet",      "_telnet._tcp",         "Telnet login" },
+-    { "vnc",         "_rfb._tcp",            "Screen sharing (VNC)" },
+-    { "rfb",         "_rfb._tcp",            "Screen sharing (VNC)" },
+-    { "printer",     "_ipp._tcp",            "Printer (IPP)" },
+-    { "ipp",         "_ipp._tcp",            "Printer (IPP)" },
+-    { "ipps",        "_ipps._tcp",           "Secure printer (IPPS)" },
+-    { "lpr",         "_printer._tcp",        "Printer (LPR)" },
+-    { "scanner",     "_scanner._tcp",        "Scanner" },
+-    { "airplay",     "_airplay._tcp",        "AirPlay" },
+-    { "airtunes",    "_raop._tcp",           "AirPlay audio (RAOP)" },
+-    { "cast",        "_googlecast._tcp",     "Chromecast" },
+-    { "chromecast",  "_googlecast._tcp",     "Chromecast" },
+-    { "spotify",     "_spotify-connect._tcp","Spotify Connect" },
+-    { "companion",   "_companion-link._tcp", "Apple companion device" },
+-    { "homekit",     "_hap._tcp",            "HomeKit accessory" },
+-    { "workstation", "_workstation._tcp",    "Workstation" },
+-    { "device",      "_device-info._tcp",    "Device info" },
+-    { "time",        "_timedate._tcp",       "Time/date service" },
+-    { "envoy",       "_envoy-nipc._tcp",     "Envoy host" },
+-    { NULL,          NULL,                   NULL }
++    SD_TYPE("web",         "_http._tcp",            MSG_TYPE_HTTP),
++    SD_TYPE("http",        "_http._tcp",            MSG_TYPE_HTTP),
++    SD_TYPE("https",       "_https._tcp",           MSG_TYPE_HTTPS),
++    SD_TYPE("files",       "_afpovertcp._tcp",      MSG_TYPE_AFP),
++    SD_TYPE("afp",         "_afpovertcp._tcp",      MSG_TYPE_AFP),
++    SD_TYPE("smb",         "_smb._tcp",             MSG_TYPE_SMB),
++    SD_TYPE("nfs",         "_nfs._tcp",             MSG_TYPE_NFS),
++    SD_TYPE("webdav",      "_webdav._tcp",          MSG_TYPE_WEBDAV),
++    SD_TYPE("ftp",         "_ftp._tcp",             MSG_TYPE_FTP),
++    SD_TYPE("ssh",         "_ssh._tcp",             MSG_TYPE_SSH),
++    SD_TYPE("sftp",        "_sftp-ssh._tcp",        MSG_TYPE_SFTP),
++    SD_TYPE("telnet",      "_telnet._tcp",          MSG_TYPE_TELNET),
++    SD_TYPE("vnc",         "_rfb._tcp",             MSG_TYPE_RFB),
++    SD_TYPE("rfb",         "_rfb._tcp",             MSG_TYPE_RFB),
++    SD_TYPE("printer",     "_ipp._tcp",             MSG_TYPE_IPP),
++    SD_TYPE("ipp",         "_ipp._tcp",             MSG_TYPE_IPP),
++    SD_TYPE("ipps",        "_ipps._tcp",            MSG_TYPE_IPPS),
++    SD_TYPE("lpr",         "_printer._tcp",         MSG_TYPE_LPR),
++    SD_TYPE("scanner",     "_scanner._tcp",         MSG_TYPE_SCANNER),
++    SD_TYPE("airplay",     "_airplay._tcp",         MSG_TYPE_AIRPLAY),
++    SD_TYPE("airtunes",    "_raop._tcp",            MSG_TYPE_RAOP),
++    SD_TYPE("cast",        "_googlecast._tcp",      MSG_TYPE_CAST),
++    SD_TYPE("chromecast",  "_googlecast._tcp",      MSG_TYPE_CAST),
++    SD_TYPE("spotify",     "_spotify-connect._tcp", MSG_TYPE_SPOTIFY),
++    SD_TYPE("companion",   "_companion-link._tcp",  MSG_TYPE_COMPANION),
++    SD_TYPE("homekit",     "_hap._tcp",             MSG_TYPE_HAP),
++    SD_TYPE("workstation", "_workstation._tcp",     MSG_TYPE_WORKSTATION),
++    SD_TYPE("device",      "_device-info._tcp",     MSG_TYPE_DEVICE),
++    SD_TYPE("time",        "_timedate._tcp",        MSG_TYPE_TIME),
++    SD_TYPE("envoy",       "_envoy-nipc._tcp",      MSG_TYPE_ENVOY),
++    { NULL,          NULL,                    0, NULL }
+ };
+ 
+ BOOL
+@@ -114,8 +123,28 @@ SDTypeFriendly(CONST_STRPTR type)
+     }
+     for (i = 0; SDServiceTypes[i].bt_Type != NULL; i++) {
+         if (SDStrEqualCI((const char *)type, SDServiceTypes[i].bt_Type)) {
+-            return (CONST_STRPTR)SDServiceTypes[i].bt_Friendly;
++            return SDMsgText(SDServiceTypes[i].bt_Friendly,
++                (CONST_STRPTR)SDServiceTypes[i].bt_English);
+         }
+     }
+     return type;
+ }
++
++CONST_STRPTR
++SDTypeAt(LONG n)
++{
++    LONG i, j;
++
++    for (i = 0; SDServiceTypes[i].bt_Type != NULL; i++) {
++        BOOL first = TRUE;
++
++        for (j = 0; j < i && first; j++) {
++            first = !SDStrEqualCI(SDServiceTypes[j].bt_Type,
++                SDServiceTypes[i].bt_Type);
++        }
++        if (first && n-- == 0) {
++            return (CONST_STRPTR)SDServiceTypes[i].bt_Type;
++        }
++    }
++    return NULL;
++}
+diff --git a/workbench/network/mdns/tools/sd_types.h b/workbench/network/mdns/tools/sd_types.h
+index 0832bebbfbce5f3e385f0c7b273a1bb16cfdc5f6..29b37d333862eae91227ba72fdb3aae95fa15585 100644
+--- a/workbench/network/mdns/tools/sd_types.h
++++ b/workbench/network/mdns/tools/sd_types.h
+@@ -30,6 +30,12 @@ CONST_STRPTR SDTypeFromAlias(CONST_STRPTR word);
+  */
+ CONST_STRPTR SDTypeFriendly(CONST_STRPTR type);
+ 
++/*
++ * The n-th type the table knows (from 0), each once, in the table's order;
++ * NULL past the last. For a list to choose from.
++ */
++CONST_STRPTR SDTypeAt(LONG n);
++
+ /* Case-insensitive string equality (native, no utility.library). */
+ BOOL SDStrEqualCI(const char *a, const char *b);
+ 
+diff --git a/workbench/network/mdns/tools/share.c b/workbench/network/mdns/tools/share.c
+index 47d86f45388a54dcd71aae2d82d176c3ba127738..84ccc94f5163e9b24c74f7aa456c0973278def2e 100644
+--- a/workbench/network/mdns/tools/share.c
++++ b/workbench/network/mdns/tools/share.c
+@@ -74,6 +74,10 @@
+ #include "sd_common.h"
+ #include "sd_types.h"
+ 
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
+ #define ARG_NAME    0
+ #define ARG_TYPE    1
+ #define ARG_PORT    2
+@@ -85,7 +89,7 @@
+ static const char *ShareTemplate =
+     "NAME/A,TYPE/A,PORT/N/A,DOMAIN/K,TEXT/M,QUIET/S";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Share 42.1 (20.11.2026)";
++    "\0$VER: Share 42.2 (21.11.2026)";
+ 
+ static int
+ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+@@ -102,12 +106,12 @@ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+ 
+     txtLength = SDTXTFromItems(txt, (LONG)sizeof(txt), (char **)textv);
+     if (txtLength < 0) {
+-        SDPrintf("Share: TEXT is too long, or an escape is not \\xNN.\n");
++        SDPrintf(SDMsg(MSG_SHARE_TXT));
+         return 20;
+     }
+     SDItemsText(items, (LONG)sizeof(items), (char **)textv);
+     if ((rc = SDSessionOpen(&session, 0)) != DNSSD_OK) {
+-        SDAppPrintError("advertise", rc);
++        SDAppPrintError(SDMsg(MSG_OP_ADVERTISE), rc);
+         return 20;
+     }
+     if (txtLength != 0) {
+@@ -118,7 +122,7 @@ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+     }
+     if (rc != DNSSD_OK) {
+         SDSessionClose(&session);
+-        SDAppPrintError("advertise", rc);
++        SDAppPrintError(SDMsg(MSG_OP_ADVERTISE), rc);
+         return 20;
+     }
+     while (result < 0 && (why = SDSessionWait(&session)) == SD_WAIT_EVENTS) {
+@@ -134,20 +138,20 @@ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+                     as[i] = (char)label[i];
+                 }
+                 as[i] = '\0';
+-                SDPrintf("Now sharing \"%s\" (%s) on port %ld.\n",
++                SDPrintf(SDMsg(MSG_SHARE_SHARING),
+                     as, SDTypeFriendly(type), (LONG)port);
+-                SDPrintf("Others see it as: %s.%s.local\n", as, type);
++                SDPrintf(SDMsg(MSG_SHARE_SEEN_AS), as, type);
+                 if (items[0] != '\0') {
+-                    SDPrintf("Info advertised:  %s\n", items);
++                    SDPrintf(SDMsg(MSG_SHARE_INFO), items);
+                 }
+-                SDPrintf("\nSharing... press Ctrl-C to stop.\n");
++                SDPrintf(SDMsg(MSG_SHARE_CTRL_C));
+             } else if (e->de_Kind == DNSSD_EVENT_END) {
+-                SDAppPrintError("advertise", e->de_Result);
++                SDAppPrintError(SDMsg(MSG_OP_ADVERTISE), e->de_Result);
+                 result = 20;
+             }
+         }
+         if (result < 0 && rc != DNSSD_ERR_EMPTY) {
+-            SDAppPrintError("advertise", rc);
++            SDAppPrintError(SDMsg(MSG_OP_ADVERTISE), rc);
+             result = 20;
+         }
+     }
+@@ -155,7 +159,7 @@ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+     SDSessionClose(&session);
+     if (result < 0) {
+         if (!quiet) {
+-            SDPrintf("Stopped sharing \"%s\".\n", name);
++            SDPrintf(SDMsg(MSG_SHARE_STOPPED), name);
+         }
+         result = 0;
+     }
+@@ -174,25 +178,31 @@ main(void)
+     for (i = 0; i < ARG_COUNT; i++) {
+         args[i] = 0;
+     }
++    /* the catalog first: what is said about the arguments is translated */
++    SDLocaleOpen();
+     rda = ReadArgs((STRPTR)ShareTemplate, args, NULL);
+     if (rda == NULL) {
++        SDLocaleClose();
+         PrintFault(IoErr(), (CONST_STRPTR)"Share");
+         return 20;
+     }
+     portNum = (args[ARG_PORT] != 0) ? *((LONG *)args[ARG_PORT]) : 0;
+     if (portNum < 1 || portNum > 65535) {
+-        SDPrintf("Share: PORT must be 1-65535.\n");
++        SDPrintf(SDMsg(MSG_SHARE_PORT));
+         FreeArgs(rda);
++        SDLocaleClose();
+         return 20;
+     }
+     if (!SDAppOpen()) {
+-        SDPrintf("Cannot open %s version %ld.\n", DNSSDNAME, (LONG)DNSSD_VERSION);
++        SDAppPrintNoLibrary();
+         FreeArgs(rda);
++        SDLocaleClose();
+         return 20;
+     }
+     result = ShareRun((CONST_STRPTR)args[ARG_NAME], (CONST_STRPTR)args[ARG_TYPE],
+         (UWORD)portNum, (STRPTR *)args[ARG_TEXT], args[ARG_QUIET] != 0);
+     SDAppClose();
+     FreeArgs(rda);
++    SDLocaleClose();
+     return result;
+ }

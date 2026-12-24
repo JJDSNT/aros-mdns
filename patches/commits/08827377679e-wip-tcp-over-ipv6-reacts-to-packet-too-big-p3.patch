@@ -1,0 +1,160 @@
+From 08827377679e3024b3a65a695f62da49680683d8 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 31 Oct 2026 19:58:16 -0300
+Subject: WIP: TCP over IPv6 reacts to Packet Too Big (P3)
+
+---
+ .../AROSTCP/bsdsocket/netinet/tcp_subr.c      | 53 ++++++++++++++++++-
+ .../stacks/AROSTCP/bsdsocket/netinet6/icmp6.c | 20 ++++++-
+ .../AROSTCP/bsdsocket/netinet6/in6_var.h      |  3 ++
+ .../AROSTCP/bsdsocket/netinet6/udp6_usrreq.c  |  4 ++
+ 4 files changed, 77 insertions(+), 3 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+index 6f5c1e9168befc813e8e55c8d35132e44c3ffa46..e91b0545cec0d884cf1957f52202bcec92c6f7a6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_subr.c
+@@ -803,16 +803,40 @@ void *arg;
+ }
+ 
+ #if INET6
++void tcp_mtudisc6(struct tcpcb *, u_int32_t);
++
+ /*
+  * tcp6_ctlinput - an ICMPv6 error about a TCP/IPv6 segment we sent
+  * (icmp6_notify_error()): sa is its destination, arg an ip6ctlparam with
+- * its source and ports. tcp_notify() keeps it as a soft error.
++ * its source and ports. tcp_notify() keeps it as a soft error; a Packet
++ * Too Big (PRC_MSGSIZE) about a segment still unacknowledged makes the
++ * connection send smaller ones (tcp_mtudisc6()).
+  */
+ void
+ tcp6_ctlinput(int cmd, struct sockaddr *sa, void *arg)
+ {
+     struct ip6ctlparam *ip6cp = arg;
+ 
++    if(cmd == PRC_MSGSIZE) {
++        /* a Packet Too Big about a segment of a connection under way */
++        struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)sa;
++        struct inpcb *inp;
++        struct tcpcb *tp;
++
++        if(ip6cp == NULL || !ip6cp->ip6c_haveseq)
++            return;
++        inp = in6_pcblookup(&tcb, &sin6->sin6_addr, ip6cp->ip6c_dport,
++                            &ip6cp->ip6c_src, ip6cp->ip6c_sport);
++        if(inp == NULL || (tp = intotcpcb(inp)) == NULL)
++            return;
++        /* only for a segment that is still unacknowledged: anything else
++         * is old, or forged blind (RFC 5927 section 7.2) */
++        if(SEQ_LT(ip6cp->ip6c_seq, tp->snd_una) ||
++                SEQ_GEQ(ip6cp->ip6c_seq, tp->snd_max))
++            return;
++        tcp_mtudisc6(tp, ip6cp->ip6c_mtu);
++        return;
++    }
+     if(ip6cp != NULL)
+         in6_pcbnotify(&tcb, (struct sockaddr_in6 *)sa, ip6cp->ip6c_dport,
+                       &ip6cp->ip6c_src, ip6cp->ip6c_sport, cmd, tcp_notify);
+@@ -822,6 +846,33 @@ tcp6_ctlinput(int cmd, struct sockaddr *sa, void *arg)
+ }
+ #endif
+ 
++#if INET6
++/*
++ * tcp_mtudisc6 - the path to tp's peer takes packets of at most mtu bytes
++ * (RFC 8201 section 5.2): send segments that fit, and resend what was not
++ * acknowledged, as FreeBSD's tcp_mtudisc() does. The MSS is set as
++ * tcp_mss() sets it; only ever lowered.
++ */
++void
++tcp_mtudisc6(struct tcpcb *tp, u_int32_t mtu)
++{
++    int mss = (int)mtu - (int)(sizeof(struct ip6_hdr) + sizeof(struct tcphdr));
++
++    if(mss <= 0 || mss >= tp->t_maxopd)
++        return;
++    tp->t_maxopd = mss;
++    if((tp->t_flags & (TF_REQ_TSTMP | TF_NOOPT)) == TF_REQ_TSTMP &&
++            (tp->t_flags & TF_RCVD_TSTMP) == TF_RCVD_TSTMP)
++        mss -= TCPOLEN_TSTAMP_APPA;
++    if(mss >= tp->t_maxseg)
++        return;
++    tp->t_maxseg = mss;
++    tp->t_rtt = 0;                  /* do not time the resent segment */
++    tp->snd_nxt = tp->snd_una;
++    (void)tcp_output(tp);
++}
++#endif
++
+ /*
+  * When a source quench is received, close congestion window
+  * to one segment.  We will gradually open it again as we proceed.
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+index 8d59309eefa594e2b08cbe935e1ac1712203e8b6..07d9c5d0e6bca4ef297599e890362586150e2162 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+@@ -229,6 +229,20 @@ icmp6_notify_error(struct mbuf *m, int off, int cmd)
+         ip6cp.ip6c_sport = ports[0];
+         ip6cp.ip6c_dport = ports[1];
+     }
++    if(oip6.ip6_nxt == IPPROTO_TCP &&
++            m->m_pkthdr.len >= qoff + (int)sizeof(oip6) + 8) {
++        u_int32_t seq;          /* after the ports */
++
++        m_copydata(m, qoff + sizeof(oip6) + 4, sizeof(seq), (caddr_t)&seq);
++        ip6cp.ip6c_seq = ntohl(seq);
++        ip6cp.ip6c_haveseq = 1;
++    }
++    if(cmd == PRC_MSGSIZE) {
++        u_int32_t mtu;          /* the Packet Too Big's MTU field */
++
++        m_copydata(m, off + 4, sizeof(mtu), (caddr_t)&mtu);
++        ip6cp.ip6c_mtu = ntohl(mtu) < IPV6_MMTU ? IPV6_MMTU : ntohl(mtu);
++    }
+ 
+     bzero(&sa6, sizeof(sa6));
+     sa6.sin6_len    = sizeof(sa6);
+@@ -359,9 +373,11 @@ icmp6_input(void *args, ...)
+              * unaligned access occurs on strict-alignment architectures. */
+             bcopy(&oip6->ip6_dst, &odst, sizeof(odst));
+             bcopy(&ic6->icmp6_mtu, &omtu, sizeof(omtu));
+-            /* the route keeps the path MTU, which ip6_output() and
+-             * tcp_mss() use: no socket needs to be told */
++            /* the route keeps the path MTU, which ip6_output() and a new
++             * connection's tcp_mss() use; a TCP connection under way is
++             * told too, to send smaller segments (tcp6_ctlinput()) */
+             icmp6_update_pmtu(&odst, ntohl(omtu));
++            icmp6_notify_error(m, off, PRC_MSGSIZE);
+             break;
+         }
+         return;			/* m_pullup freed the mbuf */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_var.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_var.h
+index 599966b2e4c3730ae909f5910c22edbb9a09a18b..02696b072003e7040166dd1a8ba5c2eff82c2cf2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_var.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_var.h
+@@ -212,6 +212,9 @@ struct ip6ctlparam {
+ 	struct in6_addr ip6c_src;	/* the quoted packet's source (ours) */
+ 	u_int16_t ip6c_sport;		/* its ports, network byte order; */
+ 	u_int16_t ip6c_dport;		/* 0 when not known */
++	u_int32_t ip6c_seq;		/* TCP: its sequence number, host order */
++	int ip6c_haveseq;		/* ip6c_seq was quoted */
++	u_int32_t ip6c_mtu;		/* PRC_MSGSIZE: the path MTU, >= IPV6_MMTU */
+ };
+ struct inpcb;
+ struct inpcbhead;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/udp6_usrreq.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/udp6_usrreq.c
+index 391f2a4984dcf4aa19c485c0e0a7a27c824f6ff8..f94a8a8a3ef2669daf18938fba8e66a69a7b3313 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/udp6_usrreq.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/udp6_usrreq.c
+@@ -634,6 +634,10 @@ udp6_ctlinput(int cmd, struct sockaddr *sa, void *arg)
+ {
+     struct ip6ctlparam *ip6cp = arg;
+ 
++    /* a Packet Too Big is not an error for a datagram socket: the route
++     * keeps the path MTU, and ip6_output() fragments to it */
++    if(cmd == PRC_MSGSIZE)
++        return;
+     if(ip6cp != NULL)
+         in6_pcbnotify(&udb, (struct sockaddr_in6 *)sa, ip6cp->ip6c_dport,
+                       &ip6cp->ip6c_src, ip6cp->ip6c_sport, cmd, udp6_notify);

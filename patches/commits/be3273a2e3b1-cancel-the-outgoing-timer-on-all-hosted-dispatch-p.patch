@@ -1,0 +1,34 @@
+From be3273a2e3b1cfcf2e68ef6c85ce0d327bf67b55 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 20 Dec 2026 13:29:48 -0300
+Subject: Cancel the outgoing timer on all hosted dispatch paths
+
+---
+ arch/all-unix/kernel/kernel_cpu.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/arch/all-unix/kernel/kernel_cpu.c b/arch/all-unix/kernel/kernel_cpu.c
+index b19d700af83ae7b359e427e13ca1c20a98441925..449fdcc34d3ee88ee7720258ef9ff5802525d0b0 100644
+--- a/arch/all-unix/kernel/kernel_cpu.c
++++ b/arch/all-unix/kernel/kernel_cpu.c
+@@ -140,9 +140,6 @@ void cpu_Switch(regs_t *regs)
+     D(PRINT_SC(regs));
+ 
+     int saved_errno = *context_errno(KernelBase->kb_PlatformData);
+-#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
+-    core_HostedCancelDispatchQuantum();
+-#endif
+     int accounted = HostIFace->host_GetTime(task_clock, &seconds, &ns) == 0;
+ 
+ #if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
+@@ -180,6 +177,10 @@ void cpu_Dispatch(regs_t *regs)
+     struct Task *task;
+     sigset_t sigs;
+ 
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++    core_HostedCancelDispatchQuantum();
++#endif
++
+     /* This macro relies on 'pd' being present */
+     SIGEMPTYSET(&sigs);
+ #if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)

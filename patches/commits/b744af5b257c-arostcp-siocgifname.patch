@@ -1,0 +1,33 @@
+From b744af5b257c902179e5ad8eb234e3bd3c076791 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 17:53:14 -0300
+Subject: AROSTCP: SIOCGIFNAME
+
+<sys/ioctl.h> has had the request, the name of the interface of an index,
+and the stack did not know it: it looked for an interface of the name the
+request came with. ifr_index goes in, ifr_name comes out; an index no
+interface has is ENXIO.
+---
+ workbench/network/stacks/AROSTCP/bsdsocket/net/if.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index b4721e58329d08ec416ab7eadd13fe36eec757d0..c0f4e05293f021b9a9bf15de438c59662b9b3fb6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -638,6 +638,15 @@ caddr_t data;
+     case SIOCGIFCONF:
+         return (ifconf(cmd, data));
+ 
++    case SIOCGIFNAME:           /* the other way round: ifr_index to ifr_name */
++        ifr = (struct ifreq *)data;
++        for(ifp = ifnet; ifp; ifp = ifp->if_next)
++            if(ifp->if_index == (u_short)ifr->ifr_index) {
++                if_fullname(ifp, ifr->ifr_name, sizeof(ifr->ifr_name));
++                return (0);
++            }
++        return (ENXIO);
++
+ #if INET6
+     case SIOCGLIFADDR:
+         return (netfamily_control(AF_INET6, so, cmd, data, NULL));

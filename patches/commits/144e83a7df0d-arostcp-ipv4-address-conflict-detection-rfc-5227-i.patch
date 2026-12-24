@@ -1,0 +1,1877 @@
+From 144e83a7df0d7c8f77d8d7a45248e7705aa26ae2 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Thu, 12 Nov 2026 17:31:41 -0300
+Subject: AROSTCP: IPv4 address conflict detection (RFC 5227), IPv4LL through
+ it
+
+An IPv4 address was used the moment it was configured, whoever else had
+it: a host using ours as its ARP sender was only logged ("duplicate IP
+address"), and the address kept, while an IPv6 address waits for
+duplicate address detection (RFC 4862). RFC 5227 says a host MUST probe an IPv4 address before it
+uses it, whether configured by hand, by DHCP or otherwise.
+
+As NetBSD (sys/netinet/if_arp.c arp_dad_*, IN_IFF_*, SIOCGIFAFLAG_IN,
+net.inet.ip.dad_count): an address added to an ARP interface is
+IN_IFF_TENTATIVE until dad_count (3) ARP probes from 0.0.0.0 - after a
+random wait below 1 s, 1-2 s apart, and 2 s more - have gone unanswered,
+3 to 7 s while the interface is up. Meanwhile it is not a source
+(ip_output() drops the packet; a TCP SYN goes again once it is ready),
+not a destination (ip_input()), not answered for in ARP, and ARP requests
+go from a ready address of the interface; it can be bound. Then it is
+announced twice. A host that answers a probe, or probes for it at the
+same time, makes it IN_IFF_DUPLICATED: unused, bind() and sends give
+EADDRNOTAVAIL. An address that is not ready is not this host's: a
+socket with no address takes a ready address of the outgoing interface
+as its source instead (in_readyia(), as NetBSD's in_selectsrc()), what is
+sent to it goes out on the link to its owner (arpresolve() does not loop
+it back), and the owner's ARP packets make its entry. A host address
+(/32) or one of a /31 pair has no network or broadcast address of its
+own (in_broadcast()): what is sent to such an alias was taken for a
+broadcast and refused (EACCES), the owner's echo replies among it.
+
+An address in use another host claims is defended once in 10 s; a second
+claim within them is handled by where the address came from (section
+2.4), which each address keeps (ia_origin): one added with SIOCAIFADDR or
+SIOCSIFADDR is configured by hand; SIOCAIFADDR_ORIGIN (struct
+in_originreq: the in_aliasreq and IN_ORIGIN_DHCP or _LINKLOCAL) adds one
+saying where it came from, as dhclient and autoip do. One configured by
+hand is kept and defended again once 10 s are
+past - never given up once in use, so no host on the link can take it
+away (2.4 (c)), on a DHCP interface too; a DHCP one is duplicated and goes back to dhclient (next
+commit); an IPv4LL one goes back to autoip. A duplicated address is
+probed again every minute and is ready once no one answers. An in-place
+reload deletes and adds the addresses again: one that was in use and
+comes back within 30 s keeps its state and is not probed again (IPv4
+remembers what it gives back between NFE_UNCONFIGURE_PRE and the end of
+NFE_UNCONFIGURE; a link that went, NFE_LINKDOWN, is not remembered). Each change is
+an RTM_NEWADDR and the SBTC_SIG_ADDRESS_CHANGE_MASK signal, as IPv6's
+DAD. SIOCGIFAFLAG_IN reads the flags (ifr_addrflags); ifconfig shows
+"tentative" or "duplicated". dad_count 0 turns the probes off (net.inet.ip.dad_count, registered by IPv4). The
+state lives in the in_ifaddr (ia4_flags, the probe counters), the timer
+is IP's pr_fasttimo.
+
+IPv4LL (RFC 3927, IP=AUTO) had a state machine of its own for the same
+probes, announcements and defence, with the same constants. autoip now
+only picks a 169.254/16 address and adds it; conflict detection probes,
+announces and defends it - always, whatever dad_count says - and gives it
+back to autoip when it is duplicated, for another. This fixes three
+faults of the old one:
+- a second conflict within DEFEND_INTERVAL was ignored (only the BOUND
+  state reacted, not DEFEND): the address was never given up (RFC 3927
+  section 2.5 (b));
+- the link going down stopped autoip for good: the link coming back
+  (NFE_LINKUP) restarted it only if it was not stopped (ss_autoip.wanted
+  now says IP=AUTO, set by NFE_AUTOADDR);
+- it probed and announced from the moment autoip started, link or not:
+  at boot on hosted, no ARP frame of it reached the wire before it took
+  the address. Probes now wait for the interface to be up.
+With two interfaces on IP=AUTO each gets its address, probed; the
+routing table holds 169.254/16 once (rtinit()'s EEXIST for the second),
+so link-local peers are reached by the interface that has the route
+(RFC 3927 section 3.2), and that is logged.
+
+cunit-net-acd: a free address is tentative, then ready after 4.4-6.2 s;
+the tap host's own address, which it defends, is duplicated after
+0.1-0.7 s, cannot be bound, and a datagram to the host still goes out on
+the link (before: looped back, the host never reached); dad_count 0
+gives a ready address at once; the sysctl's limits; an unknown address
+is EADDRNOTAVAIL; after an in-place reload the interface's address is
+ready at once (before: tentative); the host's address as a /32 alias,
+duplicated: a socket with no address connected to the host has the
+interface's address, and a datagram from that address to the host goes
+out on the link (before: from the alias, refused; and taken for a
+broadcast, refused); SIOCAIFADDR_ORIGIN adds an address, and refuses an
+origin that is none.
+aros-matter tests/ipv4/alias_owner.sh (the host's 192.168.166.1 added as
+a /32 alias, duplicated, while the host pings AROS): 10 of 10 echoes
+answered (before: none).
+aros-matter tests/ipv4/acd_reprobe_probe.py: an alias the host holds is
+duplicated, the host gives it up, and the alias is probed again a minute
+after and ready 5 s later (before: duplicated for good).
+aros-matter tests/ipv4/acd_probe.py (an intruder on the host claiming
+AROS's addresses twice, 3 s apart): eth0's 192.168.166.2, configured by
+hand, is defended and stays in use, answering pings; eth1's 169.254
+address is defended, then given up for another. Master: no
+defence, eth0 keeps answering with the address another host has, and
+no ARP frame of autoip on eth1.
+---
+ .../debug/test/net/socket/cunit-net-acd.c     | 439 ++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ workbench/network/common/C/ifconfig.c         |  16 +
+ workbench/network/common/include/net/if.h     |   2 +
+ .../network/common/include/netinet/in_var.h   |  34 ++
+ workbench/network/common/include/sys/ioctl.h  |   2 +
+ workbench/network/common/include/sys/sysctl.h |   3 +-
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  40 ++
+ .../stacks/AROSTCP/bsdsocket/net/if_sana.h    |   6 +-
+ .../stacks/AROSTCP/bsdsocket/net/sana2arp.c   | 482 +++++++++++++-----
+ .../stacks/AROSTCP/bsdsocket/net/sana2arp.h   |  48 +-
+ .../stacks/AROSTCP/bsdsocket/netinet/in.c     |  99 +++-
+ .../AROSTCP/bsdsocket/netinet/in_family_pcb.c |  20 +-
+ .../AROSTCP/bsdsocket/netinet/in_proto.c      |   4 +-
+ .../AROSTCP/bsdsocket/netinet/ip_input.c      |  21 +-
+ .../AROSTCP/bsdsocket/netinet/ip_output.c     |  30 +-
+ .../bsdsocket/protos/netinet/in_protos.h      |   1 +
+ .../protos/netinet/ip_output_protos.h         |   4 -
+ 18 files changed, 1094 insertions(+), 158 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-acd.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-acd.c b/developer/debug/test/net/socket/cunit-net-acd.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..28211fa156d4180b24255547808742848df9ca2d
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-acd.c
+@@ -0,0 +1,439 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for IPv4 address conflict detection (RFC 5227): an address
++    added to an ARP interface is tentative until it has been probed, then
++    ready; one another host has is duplicated, and cannot be bound;
++    SIOCGIFAFLAG_IN (NetBSD) reports its state; net.inet.ip.dad_count 0
++    turns the probes off. The host on the other side of the interface
++    (the tap's 192.168.166.1) answers a probe for its own address.
++    Usage:  cunit-net-acd [IFNAME]  (default eth0). Without an IPv4
++    address on the interface the tests are skipped.
++*/
++
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <proto/miami.h>
++#include <bsdsocket/netcontrol.h>
++#include <net/if.h>
++#include <net/if_arp.h>
++#include <netinet/in_var.h>
++#include <sys/sysctl.h>
++
++struct Library *SocketBase = NULL;
++struct Library *MiamiBase = NULL;
++
++static const char *ifname = "eth0";
++static struct in_addr ifaddr4;          /* the interface's own address */
++static int ready;
++
++#define NEED_IF() do { if (!ready) { CU_PASS("no IPv4 address on the interface - skipping"); return; } } while (0)
++
++static int ipctl(int leaf, LONG *val, LONG *nval)
++{
++    LONG mib[4] = { CTL_NET, PF_INET, IPPROTO_IP, 0 };
++    LONG len = sizeof(*val);
++
++    mib[3] = leaf;
++
++    return MiamiSysCtl(mib, 4, val, &len, nval, nval ? sizeof(*nval) : 0, 0);
++}
++
++/* The address's IN_IFF_* flags, or -1 and errno. */
++static int aflags(struct in_addr a)
++{
++    struct ifreq ifr;
++    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
++    int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++    if (s < 0)
++        return -1;
++    bzero(&ifr, sizeof(ifr));
++    snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++    sin->sin_len = sizeof(*sin);
++    sin->sin_family = AF_INET;
++    sin->sin_addr = a;
++    r = IoctlSocket(s, SIOCGIFAFLAG_IN, (char *)&ifr);
++    CloseSocket(s);
++    return r == 0 ? ifr.ifr_addrflags : -1;
++}
++
++/* Add (add 1) or delete (add 0) the IPv4 alias a, with mask, on the
++ * interface. */
++static int aliasm(int add, struct in_addr a, ULONG mask)
++{
++    int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++    if (s < 0)
++        return -1;
++    if (add) {
++        struct in_aliasreq ifra;
++
++        bzero(&ifra, sizeof(ifra));
++        snprintf(ifra.ifra_name, sizeof(ifra.ifra_name), "%s", ifname);
++        ifra.ifra_addr.sin_len = sizeof(ifra.ifra_addr);
++        ifra.ifra_addr.sin_family = AF_INET;
++        ifra.ifra_addr.sin_addr = a;
++        ifra.ifra_mask.sin_len = sizeof(ifra.ifra_mask);
++        ifra.ifra_mask.sin_family = AF_INET;
++        ifra.ifra_mask.sin_addr.s_addr = htonl(mask);
++        r = IoctlSocket(s, SIOCAIFADDR, (char *)&ifra);
++    } else {
++        struct ifreq ifr;
++        struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
++
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++        sin->sin_len = sizeof(*sin);
++        sin->sin_family = AF_INET;
++        sin->sin_addr = a;
++        r = IoctlSocket(s, SIOCDIFADDR, (char *)&ifr);
++    }
++    CloseSocket(s);
++    return r;
++}
++
++/* The alias a/24. */
++static int alias4(int add, struct in_addr a)
++{
++    return aliasm(add, a, 0xffffff00);
++}
++
++/* Wait up to secs for the flags to leave IN_IFF_TENTATIVE; the time it took
++ * in ticks, or -1. */
++static long settle(struct in_addr a, int secs, int *flags)
++{
++    long t;
++
++    for (t = 0; t <= secs * TICKS_PER_SECOND; t += 5) {
++        *flags = aflags(a);
++        if (*flags < 0 || !(*flags & IN_IFF_TENTATIVE))
++            return t;
++        Delay(5);
++    }
++    return -1;
++}
++
++static int bind4(struct in_addr a)
++{
++    struct sockaddr_in sin;
++    int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++    bzero(&sin, sizeof(sin));
++    sin.sin_len = sizeof(sin);
++    sin.sin_family = AF_INET;
++    sin.sin_addr = a;
++    r = bind(s, (struct sockaddr *)&sin, sizeof(sin));
++    if (r != 0)
++        r = Errno();
++    CloseSocket(s);
++    return r;
++}
++
++/* Delete (del 1) or look up the ARP entry for a; 1 if it is complete. */
++static int arpent(int del, struct in_addr a)
++{
++    struct arpreq ar;
++    struct sockaddr_in *sin = (struct sockaddr_in *)&ar.arp_pa;
++    int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++    if (s < 0)
++        return 0;
++    bzero(&ar, sizeof(ar));
++    sin->sin_len = sizeof(*sin);
++    sin->sin_family = AF_INET;
++    sin->sin_addr = a;
++    r = IoctlSocket(s, del ? SIOCDARP : SIOCGARP, (char *)&ar);
++    CloseSocket(s);
++    return r == 0 && !del && (ar.arp_flags & ATF_COM);
++}
++
++/* A datagram to a's discard port, from the interface's own address. */
++static void send4(struct in_addr a)
++{
++    struct sockaddr_in sin;
++    int s = socket(AF_INET, SOCK_DGRAM, 0);
++
++    bzero(&sin, sizeof(sin));
++    sin.sin_len = sizeof(sin);
++    sin.sin_family = AF_INET;
++    sin.sin_addr = ifaddr4;
++    bind(s, (struct sockaddr *)&sin, sizeof(sin));
++    sin.sin_addr = a;
++    sin.sin_port = htons(9);
++    sendto(s, "x", 1, 0, (struct sockaddr *)&sin, sizeof(sin));
++    CloseSocket(s);
++}
++
++/* Reload the stack in place through its control port. */
++static int net_reload(void)
++{
++    struct MsgPort *reply = CreateMsgPort(), *port;
++    struct NetControlMsg msg;
++    int rc = -1;
++
++    if (reply == NULL)
++        return -1;
++    bzero(&msg, sizeof(msg));
++    msg.ncm_Msg.mn_ReplyPort = reply;
++    msg.ncm_Msg.mn_Length = sizeof(msg);
++    msg.ncm_Command = NCMD_RELOAD;
++    Forbid();
++    if ((port = FindPort((STRPTR)AROSTCP_CTRLPORT_NAME)) != NULL)
++        PutMsg(port, &msg.ncm_Msg);
++    Permit();
++    if (port != NULL) {
++        WaitPort(reply);
++        GetMsg(reply);
++        rc = msg.ncm_Result;
++    }
++    DeleteMsgPort(reply);
++    return rc;
++}
++
++int init_suite(void) { return SocketBase != NULL && MiamiBase != NULL ? 0 : -1; }
++int clean_suite(void) { return 0; }
++
++/* The interface's own address has been probed by the time the tests run. */
++void testACD_OWN_READY(void)
++{
++    NEED_IF();
++    CU_ASSERT_EQUAL(aflags(ifaddr4), 0);
++}
++
++/* A free address is tentative at once, can be bound, and is ready after
++ * the probes: a wait below 1 s, three probes 1-2 s apart, 2 s more. */
++void testACD_FREE(void)
++{
++    struct in_addr a;
++    long t;
++    int f;
++
++    NEED_IF();
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(77);
++    CU_ASSERT_EQUAL_FATAL(alias4(1, a), 0);
++    f = aflags(a);
++    CU_ASSERT_EQUAL(f, IN_IFF_TENTATIVE);
++    CU_ASSERT_EQUAL(bind4(a), 0);
++    t = settle(a, 10, &f);
++    printf("\n    %s: ready after %ld.%02ld s, flags %d\n", inet_ntoa(a),
++           t / TICKS_PER_SECOND, t % TICKS_PER_SECOND * 2, f);
++    CU_ASSERT(t >= 3 * TICKS_PER_SECOND && t <= 8 * TICKS_PER_SECOND);
++    CU_ASSERT_EQUAL(f, 0);
++    CU_ASSERT_EQUAL(alias4(0, a), 0);
++}
++
++/* The host's own address: it answers a probe, and the address is
++ * duplicated - not bound, not tentative - and does not catch what is
++ * sent to the host: that goes out on the link (an ARP entry for the host
++ * is made), not to this host itself. */
++void testACD_HOST(void)
++{
++    struct in_addr a;
++    long t;
++    int f;
++
++    NEED_IF();
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(1);
++    arpent(1, a);
++    CU_ASSERT_EQUAL_FATAL(alias4(1, a), 0);
++    t = settle(a, 10, &f);
++    printf("\n    %s (the host's): flags %d after %ld.%02ld s\n", inet_ntoa(a), f,
++           t / TICKS_PER_SECOND, t % TICKS_PER_SECOND * 2);
++    CU_ASSERT(t >= 0 && t <= 3 * TICKS_PER_SECOND);
++    CU_ASSERT_EQUAL(f, IN_IFF_DUPLICATED);
++    CU_ASSERT_EQUAL(bind4(a), EADDRNOTAVAIL);
++    arpent(1, a);
++    send4(a);
++    Delay(TICKS_PER_SECOND);
++    f = arpent(0, a);
++    printf("    a datagram to it went %s\n", f ? "out on the link" : "nowhere on the link");
++    CU_ASSERT(f);
++    CU_ASSERT_EQUAL(alias4(0, a), 0);
++}
++
++/*
++ * The host's own address as a host alias (/32), which has a route of its
++ * own: duplicated, it must not cut the host off. A socket with no address
++ * that sends to the host goes out from a ready address of the interface
++ * (not the alias, as NetBSD's in_selectsrc()), and what goes from the
++ * interface's address to the host - the reply to the host's ping - leaves
++ * on the link.
++ */
++void testACD_HOST_ROUTE(void)
++{
++    struct sockaddr_in sin, me;
++    socklen_t len = sizeof(me);
++    struct in_addr a;
++    int f, s;
++
++    NEED_IF();
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(1);
++    arpent(1, a);
++    CU_ASSERT_EQUAL_FATAL(aliasm(1, a, 0xffffffff), 0);
++    CU_ASSERT(settle(a, 10, &f) >= 0);
++    CU_ASSERT_EQUAL(f, IN_IFF_DUPLICATED);
++
++    s = socket(AF_INET, SOCK_DGRAM, 0);
++    bzero(&sin, sizeof(sin));
++    sin.sin_len = sizeof(sin);
++    sin.sin_family = AF_INET;
++    sin.sin_addr = a;
++    sin.sin_port = htons(9);
++    CU_ASSERT_EQUAL(connect(s, (struct sockaddr *)&sin, sizeof(sin)), 0);
++    CU_ASSERT_EQUAL(getsockname(s, (struct sockaddr *)&me, &len), 0);
++    printf("\n    to %s (duplicated here)", inet_ntoa(a));
++    printf(" from %s\n", inet_ntoa(me.sin_addr));
++    CU_ASSERT_EQUAL(me.sin_addr.s_addr, ifaddr4.s_addr);
++    CU_ASSERT_EQUAL(send(s, "x", 1, 0), 1);
++    CloseSocket(s);
++
++    arpent(1, a);
++    send4(a);
++    Delay(TICKS_PER_SECOND);
++    f = arpent(0, a);
++    printf("    from %s to it: %s\n", inet_ntoa(ifaddr4), f ? "out on the link" : "nowhere");
++    CU_ASSERT(f);
++    CU_ASSERT_EQUAL(alias4(0, a), 0);
++}
++
++/*
++ * SIOCAIFADDR_ORIGIN: an address added saying where it came from (here a
++ * DHCP lease's) is probed and ready as any; an origin that is none of
++ * IN_ORIGIN_* is refused.
++ */
++void testACD_ORIGIN(void)
++{
++    struct in_originreq ifro;
++    struct in_addr a;
++    int s, f;
++
++    NEED_IF();
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(201);
++    s = socket(AF_INET, SOCK_DGRAM, 0);
++    bzero(&ifro, sizeof(ifro));
++    snprintf(ifro.ifro_ifra.ifra_name, sizeof(ifro.ifro_ifra.ifra_name), "%s", ifname);
++    ifro.ifro_ifra.ifra_addr.sin_len = sizeof(ifro.ifro_ifra.ifra_addr);
++    ifro.ifro_ifra.ifra_addr.sin_family = AF_INET;
++    ifro.ifro_ifra.ifra_addr.sin_addr = a;
++    ifro.ifro_ifra.ifra_mask.sin_len = sizeof(ifro.ifro_ifra.ifra_mask);
++    ifro.ifro_ifra.ifra_mask.sin_family = AF_INET;
++    ifro.ifro_ifra.ifra_mask.sin_addr.s_addr = htonl(0xffffff00);
++    ifro.ifro_origin = IN_ORIGIN_LINKLOCAL + 1;
++    CU_ASSERT_EQUAL(IoctlSocket(s, SIOCAIFADDR_ORIGIN, (char *)&ifro), -1);
++    CU_ASSERT_EQUAL(Errno(), EINVAL);
++    CU_ASSERT(aflags(a) < 0);
++    ifro.ifro_origin = IN_ORIGIN_DHCP;
++    CU_ASSERT_EQUAL(IoctlSocket(s, SIOCAIFADDR_ORIGIN, (char *)&ifro), 0);
++    CloseSocket(s);
++    CU_ASSERT(settle(a, 10, &f) >= 0);
++    CU_ASSERT_EQUAL(f, 0);
++    CU_ASSERT_EQUAL(alias4(0, a), 0);
++}
++
++/* net.inet.ip.dad_count 0: no probes, ready at once. */
++void testACD_OFF(void)
++{
++    LONG old = 0, zero = 0;
++    struct in_addr a;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL_FATAL(ipctl(IPCTL_DAD_COUNT, &old, &zero), 0);
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(78);
++    CU_ASSERT_EQUAL(alias4(1, a), 0);
++    CU_ASSERT_EQUAL(aflags(a), 0);
++    CU_ASSERT_EQUAL(alias4(0, a), 0);
++    CU_ASSERT_EQUAL(ipctl(IPCTL_DAD_COUNT, &zero, &old), 0);
++    printf("\n    dad_count was %ld\n", (long)old);
++    CU_ASSERT_EQUAL(old, 3);
++}
++
++/* The sysctl takes 0 to 10; SIOCGIFAFLAG_IN of an address the interface
++ * does not have is EADDRNOTAVAIL. */
++void testACD_LIMITS(void)
++{
++    LONG v = 0, big = 11, neg = -1;
++    struct in_addr a;
++
++    CU_ASSERT_EQUAL(ipctl(IPCTL_DAD_COUNT, &v, NULL), 0);
++    CU_ASSERT_NOT_EQUAL(ipctl(IPCTL_DAD_COUNT, &v, &big), 0);
++    CU_ASSERT_NOT_EQUAL(ipctl(IPCTL_DAD_COUNT, &v, &neg), 0);
++    NEED_IF();
++    a.s_addr = (ifaddr4.s_addr & htonl(0xffffff00)) | htonl(79);
++    CU_ASSERT_EQUAL(aflags(a), -1);
++    CU_ASSERT_EQUAL(Errno(), EADDRNOTAVAIL);
++}
++
++/* An in-place reload deletes and adds the addresses again: the
++ * interface's own address, in use before, is back ready at once, not
++ * probed again (tentative for seconds). */
++void testACD_RELOAD(void)
++{
++    int f;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL_FATAL(aflags(ifaddr4), 0);
++    CU_ASSERT_EQUAL_FATAL(net_reload(), 0);
++    f = aflags(ifaddr4);
++    printf("\n    after a reload: flags %d\n", f);
++    CU_ASSERT_EQUAL(f, 0);
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++
++    if (argc > 1)
++        ifname = argv[1];
++    SocketBase = OpenLibrary("bsdsocket.library", 3);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping ACD tests\n");
++        return 0;
++    }
++    MiamiBase = OpenLibrary("miami.library", 0);
++    {
++        struct ifreq ifr;
++        int s = socket(AF_INET, SOCK_DGRAM, 0);
++
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++        if (s >= 0 && IoctlSocket(s, SIOCGIFADDR, (char *)&ifr) == 0) {
++            ifaddr4 = ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr;
++            ready = ifaddr4.s_addr != INADDR_ANY;
++        }
++        if (s >= 0)
++            CloseSocket(s);
++    }
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("ACD_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "the interface's address is ready", testACD_OWN_READY) ||
++        !CU_add_test(p, "a free address is tentative, then ready", testACD_FREE) ||
++        !CU_add_test(p, "the host's address is duplicated", testACD_HOST) ||
++        !CU_add_test(p, "the host's address as a host alias does not cut it off", testACD_HOST_ROUTE) ||
++        !CU_add_test(p, "SIOCAIFADDR_ORIGIN", testACD_ORIGIN) ||
++        !CU_add_test(p, "dad_count 0: ready at once", testACD_OFF) ||
++        !st_add_test(p, "the sysctl's limits, an unknown address", testACD_LIMITS, ST_V4) ||
++        !CU_add_test(p, "a reload keeps an address in use ready", testACD_RELOAD))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-ACD");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    if (MiamiBase)
++        CloseLibrary(MiamiBase);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index 604bc30b7d2cbb054e32fc1ed2c1f5d766e168ef..becb24968784b7ce8ef0c6ff774adb57d5a81962 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -12,6 +12,7 @@ EXEDIR := $(AROS_TESTS)/Socket
+ CUNITEXEDIR := $(AROS_TESTS)/cunit/net/socket
+ 
+ CUNITSOCKETTESTFILES := \
++    cunit-net-acd \
+     cunit-net-addr6 \
+     cunit-net-addrflags6 \
+     cunit-net-addrsig \
+diff --git a/workbench/network/common/C/ifconfig.c b/workbench/network/common/C/ifconfig.c
+index 8c77a806bde67a6bb2d79b054ee81369a6bc15a7..750856604035e629439e9fe5814afa4502e06aae 100644
+--- a/workbench/network/common/C/ifconfig.c
++++ b/workbench/network/common/C/ifconfig.c
+@@ -1152,6 +1152,7 @@ in_status(force)
+ 	int force;
+ {
+ 	struct sockaddr_in *sin;
++	struct in_addr addr;
+ 
+ 	getsock(AF_INET);
+ 	if (s < 0) {
+@@ -1173,6 +1174,7 @@ in_status(force)
+ 	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+ 	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+ 	sin = (struct sockaddr_in *)&ifr.ifr_addr;
++	addr = sin->sin_addr;
+ 	printf("\tinet %s ", inet_ntoa(sin->sin_addr));
+ 	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+ 	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+@@ -1212,6 +1214,20 @@ in_status(force)
+ 		if (sin->sin_addr.s_addr != 0)
+ 			printf("broadcast %s", inet_ntoa(sin->sin_addr));
+ 	}
++	/* conflict detection's state (RFC 5227; NetBSD's SIOCGIFAFLAG_IN) */
++	(void) memset(&ifr, 0, sizeof(ifr));
++	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
++	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
++	sin = (struct sockaddr_in *)&ifr.ifr_addr;
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	sin->sin_addr = addr;
++	if (IoctlSocket(s, SIOCGIFAFLAG_IN, (caddr_t)&ifr) == 0) {
++		if (ifr.ifr_addrflags & IN_IFF_TENTATIVE)
++			printf(" tentative");
++		if (ifr.ifr_addrflags & IN_IFF_DUPLICATED)
++			printf(" duplicated");
++	}
+ 	putchar('\n');
+ }
+ 
+diff --git a/workbench/network/common/include/net/if.h b/workbench/network/common/include/net/if.h
+index 06a41e5410aedffd734dcc2c8e4bd319d3856b85..3314ee2e6d93c199df0267ea5cbc776d57ccab54 100644
+--- a/workbench/network/common/include/net/if.h
++++ b/workbench/network/common/include/net/if.h
+@@ -486,6 +486,7 @@ struct	ifreq {
+ 		int	ifru_metric;
+ 		int	ifru_mtu;
+ 		caddr_t	ifru_data;
++		int	ifru_addrflags;		/* IN_IFF_* (SIOCGIFAFLAG_IN) */
+ 	} ifr_ifru;
+ #define	ifr_addr	ifr_ifru.ifru_addr	/* address */
+ #define	ifr_dstaddr	ifr_ifru.ifru_dstaddr	/* other end of p-to-p link */
+@@ -493,6 +494,7 @@ struct	ifreq {
+ #define	ifr_flags	ifr_ifru.ifru_flags	/* flags */
+ #define	ifr_metric	ifr_ifru.ifru_metric	/* metric */
+ #define	ifr_mtu		ifr_ifru.ifru_mtu	/* mtu */
++#define	ifr_addrflags	ifr_ifru.ifru_addrflags	/* an address's IN_IFF_* flags */
+ #define	ifr_data	ifr_ifru.ifru_data	/* for use by interface */
+ #define ifr_index	ifr_ifru.ifru_index	/* interface index */
+ #define ifr_ifindex	ifr_ifru.ifru_index	/* interface index (alias) */
+diff --git a/workbench/network/common/include/netinet/in_var.h b/workbench/network/common/include/netinet/in_var.h
+index 7184622922cd4866f275f96cac038529cc5f7e0e..dc96c6acdb7c3f65bda587436212cf40d98923b8 100644
+--- a/workbench/network/common/include/netinet/in_var.h
++++ b/workbench/network/common/include/netinet/in_var.h
+@@ -57,8 +57,25 @@ struct in_ifaddr {
+ 	struct	sockaddr_in ia_dstaddr; /* reserve space for broadcast addr */
+ #define	ia_broadaddr	ia_dstaddr
+ 	struct	sockaddr_in ia_sockmask; /* reserve space for general netmask */
++	/*
++	 * Address conflict detection (RFC 5227, as NetBSD's ia4_flags): an
++	 * address on an ARP interface is tentative until it has been probed,
++	 * and duplicated if another host has it (net/sana2arp.c).
++	 */
++	u_int	ia4_flags;		/* IN_IFF_* */
++	u_short	ia_dad_ticks;		/* fast ticks to the next step (0: none) */
++	u_char	ia_dad_probes;		/* probes sent */
++	u_char	ia_dad_count;		/* probes to send (ip_dad_count at the start) */
++	u_char	ia_dad_announces;	/* announcements still to send */
++	u_char	ia_origin;		/* IN_ORIGIN_*: where the address came from */
++	u_long	ia_dad_defended;	/* arp_dad_now when last defended (0: never) */
+ };
+ 
++/* ia4_flags (the NetBSD values) */
++#define	IN_IFF_TENTATIVE	0x01	/* tentative address: being probed */
++#define	IN_IFF_DUPLICATED	0x02	/* another host has the address */
++#define	IN_IFF_NOTREADY		(IN_IFF_TENTATIVE | IN_IFF_DUPLICATED)
++
+ struct	in_aliasreq {
+ 	char	ifra_name[IFNAMSIZ];		/* if name, e.g. "en0" */
+ 	struct	sockaddr_in ifra_addr;
+@@ -66,6 +83,23 @@ struct	in_aliasreq {
+ #define ifra_dstaddr ifra_broadaddr
+ 	struct	sockaddr_in ifra_mask;
+ };
++
++/*
++ * Where an IPv4 address came from (ia_origin) decides what a conflict over
++ * it does once it is in use (RFC 5227 section 2.4): one configured by hand
++ * is defended and kept; a DHCP lease is given up to the DHCP client, which
++ * declines it; an IPv4 link-local one (RFC 3927) moves to another. An
++ * address added with SIOCAIFADDR, or SIOCSIFADDR, is configured by hand;
++ * SIOCAIFADDR_ORIGIN adds it saying where it came from.
++ */
++#define	IN_ORIGIN_MANUAL	0
++#define	IN_ORIGIN_DHCP		1
++#define	IN_ORIGIN_LINKLOCAL	2
++
++struct	in_originreq {
++	struct	in_aliasreq ifro_ifra;		/* as SIOCAIFADDR's */
++	u_int	ifro_origin;			/* IN_ORIGIN_* */
++};
+ /*
+  * Given a pointer to an in_ifaddr (ifaddr),
+  * return a pointer to the addr as a sockaddr_in.
+diff --git a/workbench/network/common/include/sys/ioctl.h b/workbench/network/common/include/sys/ioctl.h
+index 12d09b476cc14e9c6c2571106ad06f1c352e3fc2..08ed38e39297aa7851d1716ffe1f988716e94c4a 100644
+--- a/workbench/network/common/include/sys/ioctl.h
++++ b/workbench/network/common/include/sys/ioctl.h
+@@ -130,6 +130,8 @@ __END_DECLS
+  */
+ #define SIOCAIFADDR_IN6	 _IOW ('i', 26, struct in6_aliasreq) /* add/chg IPv6 alias */
+ #define SIOCDIFADDR_IN6  _IOW ('i', 25, struct in6_ifreq)   /* delete IPv6 addr */
++#define SIOCGIFAFLAG_IN	 _IOWR('i', 39, struct ifreq)       /* an address's IN_IFF_* flags (NetBSD) */
++#define SIOCAIFADDR_ORIGIN _IOW('i', 26, struct in_originreq) /* SIOCAIFADDR with its IN_ORIGIN_* */
+ #define SIOCGIFADDR_IN6	 _IOWR('i', 33, struct in6_ifreq)   /* get IPv6 address */
+ #define SIOCGIFDSTADDR_IN6 _IOWR('i', 34, struct in6_ifreq) /* get IPv6 p-p addr */
+ #define SIOCGIFNETMASK_IN6 _IOWR('i', 37, struct in6_ifreq) /* get IPv6 netmask */
+diff --git a/workbench/network/common/include/sys/sysctl.h b/workbench/network/common/include/sys/sysctl.h
+index fcd765934aeaf9935beaf6f4129232e3012614e2..0d85476721e3f25d17a7a0096e1c51ee07c8dcc7 100644
+--- a/workbench/network/common/include/sys/sysctl.h
++++ b/workbench/network/common/include/sys/sysctl.h
+@@ -38,7 +38,8 @@
+ #define IPCTL_SENDREDIRECTS     2       /* may send redirects when forwarding */
+ #define IPCTL_DEFTTL            3       /* default TTL */
+ #define IPCTL_STATS             4       /* ipstat structure (read-only) */
+-#define IPCTL_MAXID             5
++#define IPCTL_DAD_COUNT         5       /* RFC 5227 probes for a new address (0: none) */
++#define IPCTL_MAXID             6
+ 
+ /* net.inet.tcp (TCPCTL_*) leaves live in <netinet/tcp_var.h>. */
+ /* net.inet.udp (UDPCTL_*) leaves live in <netinet/udp_var.h>. */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index d9e347414c6da8629f9a0eeb3eebe760c35913e2..3c663f2cc99db2a3401b9643de07ef26ec135a05 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -1024,6 +1024,46 @@ locals before summing rather than reading them through a `u_int16_t *` taken fro
+   entry (`at_hold`, chained through `m_nextpkt`, oldest dropped first) and all are sent when the reply
+   comes, so the fragments of a datagram all leave; the request is sent again at most once a second
+   (RFC 1122 section 2.3.2.1), not for every packet queued.
++- **IPv4 address conflict detection** (RFC 5227, as NetBSD; `sana2arp.c` `arp_dad_*`). An address
++  added to an ARP interface - by hand, from `db/interfaces`, by DHCP or by autoip - is tentative
++  (`IN_IFF_TENTATIVE` in `ia4_flags`) until `net.inet.ip.dad_count` (3) ARP probes from 0.0.0.0,
++  after a random wait below 1 s and 1-2 s apart, and 2 s more, have gone unanswered: 3 to 7 s, while
++  the interface is up. Meanwhile it is not a source (`ip_output()` drops the packet: a TCP SYN goes
++  again once it is ready), not a destination (`ip_input()`), not answered for in ARP, and
++  `arpwhohas()` asks from a ready address of the interface (0.0.0.0 if none); it can be bound. Then
++  it is announced twice, 2 s apart. A host that answers a probe, or probes for the address at the
++  same time, makes it `IN_IFF_DUPLICATED`: not used, `bind()` gives `EADDRNOTAVAIL`, a send from it
++  too. An address that is not ready is not this host's: a socket with no address of its own takes
++  a ready address of the outgoing interface as its source instead (`in_readyia()`, as NetBSD's
++  `in_selectsrc()`), `arpresolve()` sends what is addressed to it out on the link, to its owner,
++  and the owner's ARP packets make its entry as any neighbour's. (A host address, /32, or one of a
++  /31 pair has no network or broadcast address of its own - `in_broadcast()` - so what goes to such
++  an alias is not taken for a broadcast.)
++  An address in use that another host claims is defended once in 10 s with an announcement; what a
++  second claim within them does depends on where the address came from (RFC 5227 section 2.4),
++  which each address keeps (`ia_origin`, `IN_ORIGIN_*` in `<netinet/in_var.h>`): one added with
++  `SIOCAIFADDR` or `SIOCSIFADDR` is configured by hand, and `SIOCAIFADDR_ORIGIN` (a
++  `struct in_originreq`: the `in_aliasreq` and the origin) adds one saying it is a DHCP lease or an
++  IPv4LL address. One configured by hand is kept - defended again once 10 s are past, never given
++  up once in use, so that no host on the link can take it away (2.4 (c)), on a DHCP interface too;
++  a DHCP lease is duplicated, and `dhclient` - woken by the `SBTC_SIG_ADDRESS_CHANGE_MASK` signal
++  in its `WaitSelect()`, reading the lease's flags with `SIOCGIFAFLAG_IN`, with no routing socket
++  - declines it and asks for another (2.4 (b)); an IPv4LL one goes back to autoip for another. A duplicated address is probed
++  again every minute and is ready once no one answers. An in-place reload deletes and adds the
++  addresses again: one that was in use and comes back within 30 s keeps its state and is not
++  probed again (`arp_dad_forget()`/`arp_dad_kept()`; the window covers `dhclient` applying its
++  lease again after the reload). Each change is an `RTM_NEWADDR` and the
++  `SBTC_SIG_ADDRESS_CHANGE_MASK` signal, as IPv6's DAD; `SIOCGIFAFLAG_IN` (NetBSD,
++  `ifr_addrflags`) reads the flags, and `ifconfig` shows `tentative` or `duplicated`.
++  `net.inet.ip.dad_count` 0 turns the probes off: an address is ready at once, announced, and a
++  conflict only logged. The timer is IP's `pr_fasttimo` (50 ms ticks).
++- **IPv4 link-local addresses** (RFC 3927, `IP=AUTO`): autoip picks a 169.254/16 address (seeded by
++  the hardware address, so the same one again after a restart) and adds it; conflict detection
++  probes, announces and defends it as any other - always, whatever `dad_count` says - and when it
++  is duplicated autoip takes it off and picks another; after 10 conflicts, one a minute. The link
++  coming back starts autoip again (`ss_autoip.wanted`). With two interfaces on `IP=AUTO` each gets
++  its address, probed, but the routing table holds 169.254/16 once: link-local peers are reached by
++  the interface that has the route (RFC 3927 section 3.2), as IPv6's `fe80::/64` before scopes.
+ - **Tunnel pseudo-interface.** `if_stf.c` provides a deviceless 6in4 (SIT) interface that
+   encapsulates IPv6 in IPv4 (protocol 41) over the existing IPv4 stack — no SANA-II device is bound.
+   See §6.5.
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
+index 99d21f117fe796d324fcd35ef25c00f911df1c24..660c73e8d101b70dc6bbe13b54284d5e8471dbe6 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if_sana.h
+@@ -161,10 +161,10 @@ struct sana_softc {
+   struct arptable    *ss_arp_table;   /* ARP/IP table */
+   struct {                          /* IPv4LL / RFC 3927 state */
+     UBYTE          state;           /* AUTOIP_xxx state */
+-    UBYTE          count;           /* probe/announce counter */
+-    UBYTE          ticks;           /* 1-second countdown */
++    UBYTE          wanted;          /* IP=AUTO: run again when the link is back */
++    UBYTE          ticks;           /* 1-second countdown (AUTOIP_WAIT) */
+     UBYTE          conflicts;       /* conflict counter */
+-    struct in_addr candidate;       /* candidate/bound address */
++    struct in_addr candidate;       /* the address claimed */
+   } ss_autoip;
+ #endif	/* INET */
+ #if	ISO
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
+index 769fb90cb9a5e270c9dfb8cbd7fccb6ffbfaa2a7..2c7301f49028ecf684781ea7dc34816ab7225629 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
+@@ -60,6 +60,9 @@
+ #include <net/netmodule.h>
+ 
+ #include <net/if_loop_protos.h>
++#include <protos/kern/kern_random_protos.h>
++#include <protos/net/rtsock_protos.h>
++#include <netinet/in_protos.h>              /* in_control() */
+ #include <net/netcore_map.h>        /* always the last include */
+ 
+ /* ARP's packet hook point, registered by IPv4 (netinet/in_proto.c) */
+@@ -487,136 +490,372 @@ arp_announce(struct sana_softc *ssc, struct in_addr *addr)
+                             (struct rtentry *)0);
+ }
+ 
+-/* Assign the probed candidate address via SIOCAIFADDR */
++/*
++ * IPv4 link-local addresses (RFC 3927): autoip picks a 169.254/16 address
++ * and adds it; conflict detection (RFC 5227, below) probes, announces and
++ * defends it as any other address - RFC 3927's probing and defence are the
++ * same, with the same constants. When the address is duplicated (another
++ * host answered a probe, or claimed it twice within DEFEND_INTERVAL),
++ * autoip_conflict() takes it off and picks another; after MAX_CONFLICTS,
++ * one a minute (RATE_LIMIT_INTERVAL). ss_autoip.wanted is the interface's
++ * IP=AUTO: autoip runs again when the link comes back.
++ */
++
++/* Add the candidate: it is tentative until conflict detection probed it */
+ static void
+-autoip_set_addr(struct sana_softc *ssc)
++autoip_claim(struct sana_softc *ssc)
+ {
+-    struct ifaliasreq ifr;
+-    struct sockaddr_in *sin;
+-
+-    memset(&ifr, 0, sizeof(ifr));
+-    sin = (struct sockaddr_in *)&ifr.ifra_addr;
+-    sin->sin_family    = AF_INET;
+-    sin->sin_addr      = ssc->ss_autoip.candidate;
+-    sin = (struct sockaddr_in *)&ifr.ifra_mask;
+-    sin->sin_family    = AF_INET;
+-    sin->sin_addr.s_addr = htonl(0xFFFF0000UL);   /* /16 netmask */
+-
+-    in_control(NULL, SIOCAIFADDR, (caddr_t)&ifr, &ssc->ss_if);
++    struct in_originreq ifro;
++    struct in_aliasreq *ifra = &ifro.ifro_ifra;
+ 
+-    __log(LOG_INFO, "IPv4LL: assigned %d.%d.%d.%d/16 to %s\n",
++    autoip_randaddr(ssc, &ssc->ss_autoip.candidate);
++    ssc->ss_autoip.state = AUTOIP_CLAIMING;
++    memset(&ifro, 0, sizeof(ifro));
++    ifra->ifra_addr.sin_len         = sizeof(ifra->ifra_addr);
++    ifra->ifra_addr.sin_family      = AF_INET;
++    ifra->ifra_addr.sin_addr        = ssc->ss_autoip.candidate;
++    ifra->ifra_mask.sin_len         = sizeof(ifra->ifra_mask);
++    ifra->ifra_mask.sin_family      = AF_INET;
++    ifra->ifra_mask.sin_addr.s_addr = htonl(0xFFFF0000UL);   /* /16 */
++    ifro.ifro_origin = IN_ORIGIN_LINKLOCAL;
++    switch(in_control(NULL, SIOCAIFADDR_ORIGIN, (caddr_t)&ifro, &ssc->ss_if)) {
++    case 0:
++        break;
++    case EEXIST:
++        /* the address is on; another interface's 169.254/16 route stays
++         * (one route per network): link-local peers are reached by that
++         * interface (RFC 3927 section 3.2) */
++        __log(LOG_WARNING, "IPv4LL: %s%d: 169.254/16 is routed by another interface\n",
++              ssc->ss_if.if_name, ssc->ss_if.if_unit);
++        break;
++    default:
++        ssc->ss_autoip.state = AUTOIP_WAIT;     /* try again in a second */
++        ssc->ss_autoip.ticks = 1;
++        return;
++    }
++    __log(LOG_INFO, "IPv4LL: claiming %d.%d.%d.%d/16 on %s%d\n",
+           (ntohl(ssc->ss_autoip.candidate.s_addr) >> 24) & 0xFF,
+           (ntohl(ssc->ss_autoip.candidate.s_addr) >> 16) & 0xFF,
+           (ntohl(ssc->ss_autoip.candidate.s_addr) >>  8) & 0xFF,
+           ntohl(ssc->ss_autoip.candidate.s_addr)        & 0xFF,
+-          ssc->ss_name);
++          ssc->ss_if.if_name, ssc->ss_if.if_unit);
+ }
+ 
+-/* Handle a detected address conflict */
++/* Take the candidate off the interface */
+ static void
+-autoip_conflict(struct sana_softc *ssc)
++autoip_drop_addr(struct sana_softc *ssc)
+ {
+-    ssc->ss_autoip.conflicts++;
++    struct ifreq ifr;
++    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+ 
+-    __log(LOG_WARNING, "IPv4LL: address conflict on %s (count %u)\n",
+-          ssc->ss_name, (unsigned)ssc->ss_autoip.conflicts);
+-
+-    /* Pick a new candidate and restart */
+-    autoip_randaddr(ssc, &ssc->ss_autoip.candidate);
+-    ssc->ss_autoip.count  = 0;
+-    ssc->ss_autoip.state  = AUTOIP_PROBE;
++    memset(&ifr, 0, sizeof(ifr));
++    sin->sin_len    = sizeof(*sin);
++    sin->sin_family = AF_INET;
++    sin->sin_addr   = ssc->ss_autoip.candidate;
++    in_control(NULL, SIOCDIFADDR, (caddr_t)&ifr, &ssc->ss_if);
++}
+ 
++/* The candidate is duplicated (from arp_dad_conflict()): another one */
++static void
++autoip_conflict(struct sana_softc *ssc)
++{
++    if(ssc->ss_autoip.conflicts < 255)
++        ssc->ss_autoip.conflicts++;
++    __log(LOG_WARNING, "IPv4LL: address conflict on %s%d (count %u)\n",
++          ssc->ss_if.if_name, ssc->ss_if.if_unit, (unsigned)ssc->ss_autoip.conflicts);
++    autoip_drop_addr(ssc);
+     if(ssc->ss_autoip.conflicts >= AUTOIP_MAX_CONFLICTS) {
+-        /* Rate-limit: wait 60 s before first probe */
++        ssc->ss_autoip.state = AUTOIP_WAIT;     /* one a minute */
+         ssc->ss_autoip.ticks = AUTOIP_RATE_LIMIT_INTERVAL;
+-    } else {
+-        ssc->ss_autoip.ticks = AUTOIP_PROBE_WAIT;
+-    }
++    } else
++        autoip_claim(ssc);
+ }
+ 
+-/* Begin IPv4LL probing on an interface */
++/* Begin IPv4LL on an interface (IP=AUTO, no DHCP, no address) */
+ void
+ autoip_start(struct ifnet *ifp)
+ {
+     struct sana_softc *ssc = (struct sana_softc *)ifp;
+ 
++    if(ssc->ss_autoip.state != AUTOIP_DISABLED)
++        autoip_stop(ifp);
++    ssc->ss_autoip.wanted = 1;
+     ssc->ss_autoip.conflicts = 0;
+-    autoip_randaddr(ssc, &ssc->ss_autoip.candidate);
+-    ssc->ss_autoip.count  = 0;
+-    ssc->ss_autoip.ticks  = AUTOIP_PROBE_WAIT;
+-    ssc->ss_autoip.state  = AUTOIP_PROBE;
+-
+-    __log(LOG_INFO, "IPv4LL: starting on %s, probing %d.%d.%d.%d\n",
+-          ssc->ss_name,
+-          (ntohl(ssc->ss_autoip.candidate.s_addr) >> 24) & 0xFF,
+-          (ntohl(ssc->ss_autoip.candidate.s_addr) >> 16) & 0xFF,
+-          (ntohl(ssc->ss_autoip.candidate.s_addr) >>  8) & 0xFF,
+-          ntohl(ssc->ss_autoip.candidate.s_addr)        & 0xFF);
++    autoip_claim(ssc);
+ }
+ 
+-/* Cancel IPv4LL on an interface */
++/* Stop IPv4LL on an interface, its address going with the others; the link
++ * coming back starts it again while ss_autoip.wanted is set */
+ void
+ autoip_stop(struct ifnet *ifp)
+ {
+     struct sana_softc *ssc = (struct sana_softc *)ifp;
+-    ssc->ss_autoip.state  = AUTOIP_DISABLED;
+-    ssc->ss_autoip.count  = 0;
+-    ssc->ss_autoip.ticks  = 0;
++
++    if(ssc->ss_autoip.state == AUTOIP_CLAIMING)
++        autoip_drop_addr(ssc);
++    ssc->ss_autoip.state = AUTOIP_DISABLED;
++    ssc->ss_autoip.ticks = 0;
+ }
+ 
+-/* 1-second tick driver for the IPv4LL state machine (called from timer framework) */
++/* Once a second: the rate limit's wait */
+ void
+ autoip_timer(void)
+ {
+     struct sana_softc *ssc;
+ 
+-    for(ssc = ssq; ssc; ssc = ssc->ss_next) {
+-        if(ssc->ss_autoip.state == AUTOIP_DISABLED ||
+-                ssc->ss_autoip.state == AUTOIP_BOUND)
+-            continue;
++    for(ssc = ssq; ssc; ssc = ssc->ss_next)
++        if(ssc->ss_autoip.state == AUTOIP_WAIT && --ssc->ss_autoip.ticks == 0)
++            autoip_claim(ssc);
++}
+ 
+-        if(ssc->ss_autoip.ticks > 0) {
+-            ssc->ss_autoip.ticks--;
+-            continue;
++/* =========================================================
++ * Address conflict detection, RFC 5227 (as NetBSD's arp_dad_*)
++ * ========================================================= */
++
++/*
++ * An address configured on an ARP interface is tentative (IN_IFF_TENTATIVE)
++ * until ip_dad_count probes - ARP requests from 0.0.0.0 for it - have gone
++ * unanswered: it is not used as a source, not accepted as a destination and
++ * not answered for meanwhile. Then it is announced twice and ready; a host
++ * that answers a probe, or probes for it at the same time, makes it
++ * IN_IFF_DUPLICATED. An address in use is defended once in DEFEND_INTERVAL
++ * (an announcement); a second conflict within it makes a DHCP or IPv4LL
++ * address duplicated (RFC 5227 section 2.4 (b)) and leaves one configured
++ * by hand in use (2.4 (c), ia_origin). A duplicated address is
++ * probed again every ARP_DAD_REPROBE, and is ready when no one answers. Each change is announced as RTM_NEWADDR and the
++ * SBTC_SIG_ADDRESS_CHANGE_MASK signal (rt_newaddrmsg()), as IPv6's DAD
++ * does. The 169.254/16 address autoip claims (RFC 3927) goes the same way,
++ * and when duplicated back to autoip for another. net.inet.ip.dad_count 0
++ * turns the probes off for other addresses: ready at once, announced, and
++ * a conflict only logged.
++ */
++int ip_dad_count = 3;           /* PROBE_NUM */
++static u_long arp_ticks;        /* ARP's monotonic clock: fast ticks (ARP_HZ)
++                                   since the stack started */
++
++/* The SANA-II interface that resolves with ARP behind ifp, if any. */
++static struct sana_softc *
++arp_dad_ssc(struct ifnet *ifp)
++{
++    struct sana_softc *ssc;
++
++    if(ifp == NULL || (ifp->if_flags & (IFF_LOOPBACK | IFF_POINTOPOINT | IFF_NOARP)))
++        return NULL;
++    ssc = sana_softc_of(ifp);
++    return ssc && ssc->ss_arp_table ? ssc : NULL;
++}
++
++int
++arp_dad_capable(struct ifnet *ifp)
++{
++    return arp_dad_ssc(ifp) != NULL;
++}
++
++/* Is ia the 169.254/16 address autoip claims (RFC 3927)? */
++static int
++arp_dad_autoip(struct sana_softc *ssc, struct in_ifaddr *ia)
++{
++    return ssc->ss_autoip.state == AUTOIP_CLAIMING &&
++           ia->ia_addr.sin_addr.s_addr == ssc->ss_autoip.candidate.s_addr;
++}
++
++/*
++ * Where an address came from (ia_origin, given when it was added: see
++ * IN_ORIGIN_* in <netinet/in_var.h>) decides what a conflict over it does
++ * once it is in use (RFC 5227 section 2.4): one configured by hand is never
++ * given up - defended once per DEFEND_INTERVAL, the conflict logged (2.4
++ * (c)); only its probes, before it is first used, can refuse it. A DHCP
++ * address whose defence fails is duplicated and goes back to dhclient,
++ * which declines it; an IPv4LL one goes back to autoip for another.
++ */
++
++/*
++ * An in-place reload deletes every address and adds them again: one that
++ * was in use and comes back unchanged within ARP_DAD_KEEP_TIME keeps its
++ * state and is not probed again (the window covers dhclient applying its
++ * lease again after the reload).
++ */
++#define ARP_DAD_KEEP_MAX   16
++#define ARP_DAD_KEEP_TIME  (30 * ARP_HZ)
++
++static struct {
++    u_short        index;
++    struct in_addr addr;
++    u_long         until;
++} arp_dad_keep[ARP_DAD_KEEP_MAX];
++static int arp_dad_reloading;
++
++void
++arp_dad_reload(int begin)
++{
++    arp_dad_reloading = begin;
++}
++
++/* ia is being deleted: during a reload, remember it if it was in use */
++void
++arp_dad_forget(struct in_ifaddr *ia)
++{
++    int i, slot = -1;
++
++    if(!arp_dad_reloading || (ia->ia4_flags & IN_IFF_NOTREADY) ||
++            ia->ia_addr.sin_addr.s_addr == INADDR_ANY || arp_dad_ssc(ia->ia_ifp) == NULL)
++        return;
++    for(i = 0; i < ARP_DAD_KEEP_MAX; i++)
++        if(slot < 0 && (long)(arp_ticks - arp_dad_keep[i].until) >= 0)
++            slot = i;
++    if(slot < 0)
++        return;
++    arp_dad_keep[slot].index = ia->ia_ifp->if_index;
++    arp_dad_keep[slot].addr = ia->ia_addr.sin_addr;
++    arp_dad_keep[slot].until = arp_ticks + ARP_DAD_KEEP_TIME;
++}
++
++/* Was ia in use before a reload took it off? (The entry is used up.) */
++static int
++arp_dad_kept(const struct in_ifaddr *ia)
++{
++    int i;
++
++    for(i = 0; i < ARP_DAD_KEEP_MAX; i++)
++        if((long)(arp_ticks - arp_dad_keep[i].until) < 0 &&
++                arp_dad_keep[i].index == ia->ia_ifp->if_index &&
++                arp_dad_keep[i].addr.s_addr == ia->ia_addr.sin_addr.s_addr) {
++            arp_dad_keep[i].until = arp_ticks;
++            return 1;
+         }
++    return 0;
++}
+ 
+-        switch(ssc->ss_autoip.state) {
++static void
++arp_dad_log(int pri, const char *what, struct in_ifaddr *ia, caddr_t sha, int len)
++{
++    u_long a = ntohl(ia->ia_addr.sin_addr.s_addr);
+ 
+-        case AUTOIP_PROBE:
+-            if(ssc->ss_autoip.count < AUTOIP_PROBE_NUM) {
+-                arp_probe(ssc, &ssc->ss_autoip.candidate);
+-                ssc->ss_autoip.count++;
+-                ssc->ss_autoip.ticks = AUTOIP_PROBE_INTERVAL;
+-            } else {
+-                /* All probes sent - wait then announce */
+-                ssc->ss_autoip.state = AUTOIP_ANNOUNCE;
+-                ssc->ss_autoip.count = 0;
+-                ssc->ss_autoip.ticks = AUTOIP_ANNOUNCE_WAIT;
+-            }
+-            break;
+-
+-        case AUTOIP_ANNOUNCE:
+-            arp_announce(ssc, &ssc->ss_autoip.candidate);
+-            ssc->ss_autoip.count++;
+-            if(ssc->ss_autoip.count >= AUTOIP_ANNOUNCE_NUM) {
+-                autoip_set_addr(ssc);
+-                ssc->ss_autoip.state = AUTOIP_BOUND;
+-                ssc->ss_autoip.count = 0;
+-                ssc->ss_autoip.ticks = 0;
+-            } else {
+-                ssc->ss_autoip.ticks = AUTOIP_ANNOUNCE_INTERVAL;
+-            }
+-            break;
++    __log(pri, "%s%d: %s %lu.%lu.%lu.%lu%s%s\n", ia->ia_ifp->if_name, ia->ia_ifp->if_unit, what,
++          (a >> 24) & 0xff, (a >> 16) & 0xff, (a >> 8) & 0xff, a & 0xff,
++          sha ? " from " : "", sha ? sana_sprintf(sha, len) : "");
++}
++
++/* A new address on an ARP interface: probe it before it is used. */
++void
++arp_dad_start(struct in_ifaddr *ia)
++{
++    struct sana_softc *ssc = arp_dad_ssc(ia->ia_ifp);
++
++    arp_dad_stop(ia);
++    if(ssc == NULL || ia->ia_addr.sin_addr.s_addr == INADDR_ANY || arp_dad_kept(ia))
++        return;
++    /* RFC 3927 has an IPv4LL address probed whatever dad_count says */
++    if(ip_dad_count == 0 && !arp_dad_autoip(ssc, ia)) {
++        ia->ia_dad_announces = ARP_DAD_ANNOUNCE_NUM;
++        ia->ia_dad_ticks = 1;
++        return;
++    }
++    ia->ia4_flags |= IN_IFF_TENTATIVE;
++    ia->ia_dad_count = ip_dad_count ? ip_dad_count : ARP_DAD_PROBE_NUM;
++    ia->ia_dad_ticks = 1 + kern_random32() % ARP_DAD_PROBE_WAIT;
++    arp_dad_log(LOG_INFO, "probing", ia, NULL, 0);
++}
++
++/* No more probing or announcing (the address is going, or changing). */
++void
++arp_dad_stop(struct in_ifaddr *ia)
++{
++    ia->ia4_flags &= ~IN_IFF_NOTREADY;
++    ia->ia_dad_ticks = 0;
++    ia->ia_dad_probes = 0;
++    ia->ia_dad_announces = 0;
++    ia->ia_dad_defended = 0;
++}
++
++/* Every fast tick (ip's pr_fasttimo): ARP's clock, conflict detection */
++void
++arp_fasttimo(void)
++{
++    struct in_ifaddr *ia;
+ 
+-        case AUTOIP_DEFEND:
+-            /* Defend interval elapsed - return to BOUND */
+-            ssc->ss_autoip.state = AUTOIP_BOUND;
+-            ssc->ss_autoip.ticks = 0;
+-            break;
++    arp_ticks++;
++    for(ia = in_ifaddr; ia; ia = ia->ia_next) {
++        struct sana_softc *ssc;
++
++        if(ia->ia_dad_ticks == 0 || --ia->ia_dad_ticks > 0)
++            continue;
++        if((ssc = arp_dad_ssc(ia->ia_ifp)) == NULL)
++            continue;
++        if(!(ssc->ss_if.if_flags & IFF_UP)) {
++            ia->ia_dad_ticks = ARP_HZ;      /* the link is not up yet */
++            continue;
++        }
++        if(ia->ia4_flags & IN_IFF_DUPLICATED) {
++            /* probed again once a minute; back when no one answers */
++            ia->ia4_flags = (ia->ia4_flags & ~IN_IFF_DUPLICATED) | IN_IFF_TENTATIVE;
++            ia->ia_dad_probes = 0;
++            ia->ia_dad_count = ip_dad_count ? ip_dad_count : ARP_DAD_PROBE_NUM;
++            ia->ia_dad_ticks = 1 + kern_random32() % ARP_DAD_PROBE_WAIT;
++            arp_dad_log(LOG_INFO, "probing again", ia, NULL, 0);
++            rt_newaddrmsg(RTM_NEWADDR, &ia->ia_ifa, 0, NULL);
++            continue;
++        }
++        if(ia->ia4_flags & IN_IFF_TENTATIVE) {
++            if(ia->ia_dad_probes < ia->ia_dad_count) {
++                arp_probe(ssc, &ia->ia_addr.sin_addr);
++                ia->ia_dad_probes++;
++                ia->ia_dad_ticks = ia->ia_dad_probes < ia->ia_dad_count ?
++                                   ARP_DAD_PROBE_MIN + kern_random32() %
++                                   (ARP_DAD_PROBE_MAX - ARP_DAD_PROBE_MIN) :
++                                   ARP_DAD_ANNOUNCE_WAIT;
++                continue;
++            }
++            ia->ia4_flags &= ~IN_IFF_TENTATIVE;     /* no one has it */
++            arp_dad_log(LOG_INFO, "probed, no conflict:", ia, NULL, 0);
++            rt_newaddrmsg(RTM_NEWADDR, &ia->ia_ifa, 0, NULL);
++            ia->ia_dad_announces = ARP_DAD_ANNOUNCE_NUM;
++        }
++        if(ia->ia_dad_announces) {
++            arp_announce(ssc, &ia->ia_addr.sin_addr);
++            if(--ia->ia_dad_announces)
++                ia->ia_dad_ticks = ARP_DAD_ANNOUNCE_INTERVAL;
+         }
+     }
+ }
+ 
++/*
++ * Another host (sha) has ia's address: it answered or sent a probe for it,
++ * or uses it as its sender. 1 if the ARP packet is to be dropped.
++ */
++static int
++arp_dad_conflict(struct sana_softc *ssc, struct in_ifaddr *ia, caddr_t sha)
++{
++    int len = ssc->ss_if.if_addrlen;
++
++    if(!(ia->ia4_flags & IN_IFF_NOTREADY)) {
++        if(ip_dad_count == 0 && !arp_dad_autoip(ssc, ia)) {
++            arp_dad_log(LOG_ERR, "duplicate IP address", ia, sha, len);
++            return 0;                   /* the old behaviour: answer */
++        }
++        if(ia->ia_dad_defended == 0 ||
++                arp_ticks - ia->ia_dad_defended >= ARP_DAD_DEFEND_INTERVAL) {
++            ia->ia_dad_defended = arp_ticks ? arp_ticks : 1;
++            arp_announce(ssc, &ia->ia_addr.sin_addr);
++            arp_dad_log(LOG_ERR, "defended", ia, sha, len);
++            return 1;
++        }
++        if(ia->ia_origin == IN_ORIGIN_MANUAL)
++            return 1;   /* kept, defended again when DEFEND_INTERVAL is past */
++        arp_dad_log(LOG_ERR, "defence failed, duplicated:", ia, sha, len);
++    } else if(ia->ia4_flags & IN_IFF_DUPLICATED)
++        return 1;
++    else
++        arp_dad_log(LOG_ERR, "duplicated while probing:", ia, sha, len);
++    ia->ia_dad_ticks = ARP_DAD_REPROBE;     /* probed again in a minute */
++    ia->ia_dad_announces = 0;
++    ia->ia4_flags = (ia->ia4_flags & ~IN_IFF_TENTATIVE) | IN_IFF_DUPLICATED;
++    rt_newaddrmsg(RTM_NEWADDR, &ia->ia_ifa, 0, NULL);
++    if(arp_dad_autoip(ssc, ia))
++        autoip_conflict(ssc);           /* takes ia off: another address */
++    return 1;
++}
++
+ /*
+  * Broadcast an ARP packet, asking who has addr on interface ssc.
+  */
+@@ -647,10 +886,23 @@ arpwhohas(register struct sana_softc *ssc, struct in_addr *addr)
+     bcopy((caddr_t)ssc->ss_hwaddr,
+           (caddr_t)&s2a->arpdata,
+           s2a->arp_hln);
+-    /* Copy source protocol address */
+-    bcopy((caddr_t)&ssc->ss_ipaddr,
+-          (caddr_t)&s2a->arpdata + s2a->arp_hln,
+-          s2a->arp_pln);
++    /* Copy source protocol address: one of the interface's that is ready,
++     * the interface's own first; 0.0.0.0 if none is (RFC 5227 2.1.1:
++     * neighbours must not cache a tentative or duplicated one) */
++    {
++        struct in_addr src;
++        const struct in_ifaddr *ia, *ready = NULL;
++
++        for(ia = in_ifaddr; ia; ia = ia->ia_next)
++            if(ia->ia_ifp == &ssc->ss_if && !(ia->ia4_flags & IN_IFF_NOTREADY) &&
++                    ia->ia_addr.sin_addr.s_addr != INADDR_ANY &&
++                    (ready == NULL || ia->ia_addr.sin_addr.s_addr == ssc->ss_ipaddr.s_addr))
++                ready = ia;
++        src.s_addr = ready ? ready->ia_addr.sin_addr.s_addr : INADDR_ANY;
++        bcopy((caddr_t)&src,
++              (caddr_t)&s2a->arpdata + s2a->arp_hln,
++              s2a->arp_pln);
++    }
+     /* Zero target hardware address */
+     bzero((caddr_t)&s2a->arpdata + s2a->arp_hln + s2a->arp_pln,
+           s2a->arp_hln);
+@@ -711,10 +963,13 @@ arpresolve(register struct sana_softc *ssc,
+     }
+ #endif
+ 
+-    /* if for us, use software loopback driver if up */
++    /* if for us, use software loopback driver if up; an address of ours
++     * that is not ready (RFC 5227: tentative, or another host's) is not
++     * us - what is sent to it goes out on the link, to its owner */
+     for(register struct in_ifaddr *ia = in_ifaddr; ia; ia = ia->ia_next)
+         if((ia->ia_ifp == &ssc->ss_if) &&
+-                (destip->s_addr == ia->ia_addr.sin_addr.s_addr)) {
++                (destip->s_addr == ia->ia_addr.sin_addr.s_addr) &&
++                !(ia->ia4_flags & IN_IFF_NOTREADY)) {
+             /*
+              * This test used to be
+              *	if (loif.if_flags & IFF_UP)
+@@ -958,6 +1213,7 @@ in_arpinput(register struct sana_softc *ssc,
+     register struct s2_arppkt *s2a;
+     struct sockaddr_in sin;
+     struct in_addr isaddr, itaddr, myaddr;
++    struct in_ifaddr *myia = NULL;      /* the address of ours concerned */
+     int op;
+ #if 0 /* unused */
+     int completed = 0;
+@@ -989,24 +1245,10 @@ in_arpinput(register struct sana_softc *ssc,
+                         (isaddr.s_addr == ia->ia_addr.sin_addr.s_addr))
+                     break;
+             }
+-        /* RFC 3927: detect IPv4LL probe/announce conflicts before normal exit */
+-        if(ssc->ss_autoip.state == AUTOIP_PROBE ||
+-                ssc->ss_autoip.state == AUTOIP_ANNOUNCE) {
+-            u_int32_t cand = ssc->ss_autoip.candidate.s_addr;
+-            if((isaddr.s_addr == cand || itaddr.s_addr == cand) &&
+-                    bcmp(sha, (caddr_t)ssc->ss_hwaddr, len) != 0)
+-                autoip_conflict(ssc);
+-        } else if(ssc->ss_autoip.state == AUTOIP_BOUND &&
+-                  isaddr.s_addr == ssc->ss_autoip.candidate.s_addr &&
+-                  bcmp(sha, (caddr_t)ssc->ss_hwaddr, len) != 0) {
+-            /* Conflict with our bound address - defend */
+-            ssc->ss_autoip.state = AUTOIP_DEFEND;
+-            ssc->ss_autoip.ticks = AUTOIP_DEFEND_INTERVAL;
+-            arp_announce(ssc, &ssc->ss_autoip.candidate);
+-        }
+         if(maybe_ia == 0)
+             goto out;
+-        myaddr = ia ? ia->ia_addr.sin_addr : maybe_ia->ia_addr.sin_addr;
++        myia = ia ? ia : maybe_ia;
++        myaddr = myia->ia_addr.sin_addr;
+         if(!bcmp(sha, (caddr_t)ssc->ss_hwaddr, len))
+             goto out;			/* it's from me, ignore it. */
+     }
+@@ -1019,13 +1261,21 @@ in_arpinput(register struct sana_softc *ssc,
+     }
+ #endif
+ 
+-    /* Check for duplicate IP addresses */
+-    if(isaddr.s_addr == myaddr.s_addr) {
+-        __log(LOG_ERR,
+-              "duplicate IP address %lx!! sent from hardware address: %s\n",
+-              (u_long)ntohl(isaddr.s_addr),
+-              sana_sprintf(sha, len));
+-        itaddr = myaddr;
++    /*
++     * Address conflicts (RFC 5227 section 2.1.1, 2.4): another host using
++     * our address as its sender is always one; a probe for it (sender
++     * 0.0.0.0, broadcast) is one while ours is still tentative - a host
++     * probing for an address we use gets our answer below. An address
++     * already duplicated is its owner's: what the owner sends is taken as
++     * from any neighbour (its entry is made), and not answered for.
++     */
++    if(!(myia->ia4_flags & IN_IFF_DUPLICATED) &&
++            (isaddr.s_addr == myaddr.s_addr ||
++             (isaddr.s_addr == INADDR_ANY && itaddr.s_addr == myaddr.s_addr &&
++              (m->m_flags & M_BCAST) && (myia->ia4_flags & IN_IFF_TENTATIVE)))) {
++        if(arp_dad_conflict(ssc, myia, sha))
++            goto out;
++        itaddr = myaddr;                /* dad_count 0: answer, as before */
+         if(op == ARPOP_REQUEST)
+             goto reply;
+         goto out;
+@@ -1092,7 +1342,9 @@ reply:
+         goto out;
+ 
+     if(itaddr.s_addr == myaddr.s_addr) {
+-        /* I am the target */
++        /* I am the target, if the address is ready (RFC 5227 2.1.1) */
++        if(myia->ia4_flags & IN_IFF_NOTREADY)
++            goto out;
+         bcopy(sha, tha, len);
+         bcopy((caddr_t)ssc->ss_hwaddr, sha, len);
+     } else {
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
+index 9d7cafcfe95784b9ee9c1a564a272f292dc28b46..dd1c0a05c6721a8f74c055d1a1e6be05ef9c645c 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
+@@ -76,27 +76,45 @@ int arpresolve(register struct sana_softc *ssc, struct mbuf * m,
+ void arpinput(struct sana_softc *ssc, struct mbuf *m, caddr_t srcaddr);
+ int arpioctl(int cmd, caddr_t data);
+ 
+-/* IPv4LL state values (RFC 3927) */
++/* IPv4LL (RFC 3927): autoip's states; conflict detection probes, announces
++ * and defends the address it claims (arp_dad_*) */
+ #define AUTOIP_DISABLED  0
+-#define AUTOIP_PROBE     1
+-#define AUTOIP_ANNOUNCE  2
+-#define AUTOIP_BOUND     3
+-#define AUTOIP_DEFEND    4
++#define AUTOIP_CLAIMING  1      /* the candidate is on the interface */
++#define AUTOIP_WAIT      2      /* waiting to claim another (rate limit) */
+ 
+-/* RFC 3927 timing constants (in 1-second ticks) */
+-#define AUTOIP_PROBE_WAIT         1
+-#define AUTOIP_PROBE_INTERVAL     2
+-#define AUTOIP_PROBE_NUM          3
+-#define AUTOIP_ANNOUNCE_WAIT      2
+-#define AUTOIP_ANNOUNCE_NUM       2
+-#define AUTOIP_ANNOUNCE_INTERVAL  2
+-#define AUTOIP_DEFEND_INTERVAL   10
+-#define AUTOIP_MAX_CONFLICTS     10
+-#define AUTOIP_RATE_LIMIT_INTERVAL 60
++#define AUTOIP_MAX_CONFLICTS     10     /* then one claim a minute */
++#define AUTOIP_RATE_LIMIT_INTERVAL 60   /* seconds */
+ 
+ void autoip_start(struct ifnet *ifp);
+ void autoip_stop(struct ifnet *ifp);
+ void autoip_timer(void);
++
++/*
++ * Address conflict detection for configured addresses (RFC 5227, as
++ * NetBSD's arp_dad_*), in fast ticks (PR_FASTHZ, 50 ms): a random wait
++ * below PROBE_WAIT, ip_dad_count probes PROBE_MIN..PROBE_MAX apart,
++ * ANNOUNCE_WAIT, then ANNOUNCE_NUM announcements ANNOUNCE_INTERVAL apart;
++ * one defence per DEFEND_INTERVAL.
++ */
++#define ARP_HZ                20
++#define ARP_DAD_PROBE_NUM         3      /* an IPv4LL address's probes, always */
++#define ARP_DAD_PROBE_WAIT        (1 * ARP_HZ)
++#define ARP_DAD_PROBE_MIN         (1 * ARP_HZ)
++#define ARP_DAD_PROBE_MAX         (2 * ARP_HZ)
++#define ARP_DAD_ANNOUNCE_WAIT     (2 * ARP_HZ)
++#define ARP_DAD_ANNOUNCE_NUM      2
++#define ARP_DAD_ANNOUNCE_INTERVAL (2 * ARP_HZ)
++#define ARP_DAD_DEFEND_INTERVAL   (10 * ARP_HZ)
++#define ARP_DAD_REPROBE           (60 * ARP_HZ)
++
++struct in_ifaddr;
++extern int ip_dad_count;
++int arp_dad_capable(struct ifnet *ifp);
++void arp_dad_start(struct in_ifaddr *ia);
++void arp_dad_stop(struct in_ifaddr *ia);
++void arp_dad_forget(struct in_ifaddr *ia);
++void arp_dad_reload(int begin);
++void arp_fasttimo(void);
+ #endif
+ 
+ #endif /* !IF_ARPSANA_H */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in.c
+index ef2e919d959661a99d7d8d3baeff01b690e416ee..9fb2a0ad12b66855002db8ee5b2f8caa13ad3d97 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in.c
+@@ -288,7 +288,7 @@ struct in_addr in;
+ 
+ int	in_interfaces;		/* number of external internet interfaces */
+ 
+-static int in_control_locked(struct socket *, int, caddr_t, struct ifnet *);
++static int in_control_locked(struct socket *, int, caddr_t, struct ifnet *, u_char);
+ 
+ #ifdef ENABLE_MULTICAST
+ /*
+@@ -321,19 +321,32 @@ in_join_allhosts(struct ifnet *ifp)
+ int
+ in_control(struct socket *so, int cmd, caddr_t data, struct ifnet *ifp)
+ {
+-    spl_t s = splimp();
+-    int error = in_control_locked(so, cmd, data, ifp);
++    spl_t s;
++    int error;
++    u_char origin = IN_ORIGIN_MANUAL;
+ 
++    /* SIOCAIFADDR saying where the address came from: its request first */
++    if(cmd == SIOCAIFADDR_ORIGIN) {
++        u_int o = ((struct in_originreq *)data)->ifro_origin;
++
++        if(o > IN_ORIGIN_LINKLOCAL)
++            return (EINVAL);
++        origin = (u_char)o;
++        cmd = SIOCAIFADDR;
++    }
++    s = splimp();
++    error = in_control_locked(so, cmd, data, ifp, origin);
+     splx(s);
+     return (error);
+ }
+ 
+ static int
+-in_control_locked(so, cmd, data, ifp)
++in_control_locked(so, cmd, data, ifp, origin)
+ struct socket *so;
+ int cmd;
+ caddr_t data;
+ register struct ifnet *ifp;
++u_char origin;
+ {
+     register struct ifreq *ifr = (struct ifreq *)data;
+     register struct in_ifaddr *ia = 0;
+@@ -406,6 +419,18 @@ register struct ifnet *ifp;
+         }
+         break;
+ 
++    case SIOCGIFAFLAG_IN: {         /* an address's IN_IFF_* flags (NetBSD) */
++        const struct sockaddr_in *sin = (const struct sockaddr_in *)&ifr->ifr_addr;
++
++        for(; ia; ia = ia->ia_next)
++            if(ia->ia_ifp == ifp && ia->ia_addr.sin_addr.s_addr == sin->sin_addr.s_addr)
++                break;
++        if(ia == NULL || sin->sin_family != AF_INET)
++            return (EADDRNOTAVAIL);
++        ifr->ifr_addrflags = ia->ia4_flags;
++        return (0);
++    }
++
+     case SIOCSIFBRDADDR:
+     /*		if ((so->so_state & SS_PRIV) == 0)
+     			return (EPERM);*/
+@@ -484,6 +509,7 @@ register struct ifnet *ifp;
+     break;
+ 
+     case SIOCSIFADDR:
++        ia->ia_origin = IN_ORIGIN_MANUAL;
+         return (in_ifinit(ifp, ia,
+                           (struct sockaddr_in *) &ifr->ifr_addr, 1));
+ 
+@@ -517,6 +543,7 @@ register struct ifnet *ifp;
+             ia->ia_dstaddr = ifra->ifra_dstaddr;
+             maskIsNew  = 1; /* We lie; but the effect's the same */
+         }
++        ia->ia_origin = origin;         /* before its probes start */
+         if(ifra->ifra_addr.sin_family == AF_INET &&
+                 (hostIsNew || maskIsNew))
+             error = in_ifinit(ifp, ia, &ifra->ifra_addr, 0);
+@@ -528,6 +555,7 @@ register struct ifnet *ifp;
+         return (error);
+ 
+     case SIOCDIFADDR:
++        arp_dad_forget(ia);             /* a reload may give it back */
+         rt_newaddrmsg(RTM_DELADDR, (struct ifaddr *)ia, 0, NULL);
+         in_ifscrub(ifp, ia);
+         rt_purgeifa((struct ifaddr *)ia);   /* gateway routes, ARP entries */
+@@ -564,6 +592,9 @@ register struct ifnet *ifp;
+     return (0);
+ }
+ 
++/* in_control() keeps an in_ifaddr in an mbuf */
++typedef char in_ifaddr_fits_an_mbuf[sizeof(struct in_ifaddr) <= MLEN ? 1 : -1];
++
+ /*
+  * Delete any existing route for an interface.
+  */
+@@ -595,10 +626,11 @@ int scrub;
+ {
+     register u_long i = ntohl(sin->sin_addr.s_addr);
+     struct sockaddr_in oldaddr;
+-    int error, flags = RTF_UP;
++    int error, flags = RTF_UP, newaddr;
+     spl_t s = splimp();
+ 
+     oldaddr = ia->ia_addr;
++    newaddr = oldaddr.sin_family != AF_INET || oldaddr.sin_addr.s_addr != sin->sin_addr.s_addr;
+     ia->ia_addr = *sin;
+     /*
+      * Give the interface a chance to initialize
+@@ -691,9 +723,34 @@ int scrub;
+ #ifdef ENABLE_MULTICAST
+     in_join_allhosts(ifp);
+ #endif
++    /* a new address on an ARP interface is probed before it is used (RFC
++     * 5227); a new mask on the same address is not a new address. EEXIST:
++     * another interface has the network's route, the address is here all
++     * the same (two links with 169.254/16, RFC 3927 section 3.2) */
++    if((error == 0 || error == EEXIST) && newaddr)
++        arp_dad_start(ia);
+     return (error);
+ }
+ 
++/*
++ * An address that is not ready - tentative, or another host's (RFC 5227) -
++ * is no source: another of its interface's that is ready, as NetBSD's
++ * in_selectsrc() does. With none ready it stays, and ip_output() refuses
++ * it.
++ */
++struct in_ifaddr *
++in_readyia(struct in_ifaddr *ia)
++{
++    struct in_ifaddr *other;
++
++    if(ia == NULL || !(ia->ia4_flags & IN_IFF_NOTREADY))
++        return (ia);
++    for(other = in_ifaddr; other; other = other->ia_next)
++        if(other->ia_ifp == ia->ia_ifp && !(other->ia4_flags & IN_IFF_NOTREADY))
++            return (other);
++    return (ia);
++}
++
+ /*
+  * Return address info for specified internet network.
+  */
+@@ -723,7 +780,11 @@ struct in_addr in;
+      * with a broadcast address.
+      */
+     for(ia = in_ifaddr; ia; ia = ia->ia_next)
+-        if(ia->ia_ifp->if_flags & IFF_BROADCAST) {
++        /* a host address (/32), or one of a point-to-point pair (/31, RFC
++         * 3021), has no network or broadcast address of its own: its
++         * "subnet" is the address itself, or its peer */
++        if((ia->ia_ifp->if_flags & IFF_BROADCAST) &&
++                ia->ia_subnetmask < 0xfffffffeUL) {
+             u_long t;
+             if(ia->ia_broadaddr.sin_addr.s_addr == in.s_addr)
+                 return (1);
+@@ -917,15 +978,18 @@ in_ifevent(int event, struct ifnet *ifp)
+ 
+     case NFE_AUTOADDR:
+         /* the configuration says AUTO: a link-local address (RFC 3927) */
+-        if(ssc != NULL)
++        if(ssc != NULL) {
++            ssc->ss_autoip.wanted = 1;
+             autoip_start(ifp);
++        }
+         break;
+ 
+     case NFE_LINKUP:
+-        /* New network -> new address */
++        /* New network -> new address. autoip was stopped when the link
++         * went (NFE_LINKDOWN): the configuration's AUTO says it runs. */
+         kill_dhclient(ifp);
+         run_dhclient(ifp);
+-        if(ssc != NULL && ssc->ss_autoip.state != AUTOIP_DISABLED)
++        if(ssc != NULL && ssc->ss_autoip.wanted)
+             autoip_start(ifp);
+         break;
+ 
+@@ -949,11 +1013,24 @@ in_ifevent(int event, struct ifnet *ifp)
+                 break;
+             deleted++;
+         }
++        /* the end of what the configuration gave back (NFE_UNCONFIGURE_PRE) */
++        arp_dad_reload(FALSE);
+         break;
+ 
+     case NFE_UNCONFIGURE_PRE:
+-        if(ssc != NULL && ssc->ss_autoip.state != AUTOIP_DISABLED)
+-            autoip_stop(ifp);
++        /*
++         * The configuration is about to be taken off and, for a reload,
++         * put back: an address in use that it gives back is remembered,
++         * and is not probed again if it comes back (RFC 5227: nothing has
++         * changed on the network). A link that went is another matter
++         * (NFE_LINKDOWN).
++         */
++        arp_dad_reload(TRUE);
++        if(ssc != NULL) {
++            if(ssc->ss_autoip.state != AUTOIP_DISABLED)
++                autoip_stop(ifp);
++            ssc->ss_autoip.wanted = 0;      /* the configuration says again */
++        }
+         break;
+ 
+     case NFE_REMOVING:
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_family_pcb.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_family_pcb.c
+index e7164840d50b21928c604e7acd4987f8991b2b0d..bc7d35a4c062e7557842711c1ddf3d2e8cf64d8d 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_family_pcb.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_family_pcb.c
+@@ -39,6 +39,7 @@
+ #include <net/route.h>
+ #include <net/if.h>
+ #include <net/if_protos.h>
++#include <netinet/in_protos.h>
+ 
+ #include <netinet/in.h>
+ #include <netinet/in_systm.h>
+@@ -154,9 +155,19 @@ in_pcbbindaddr(struct inpcb *inp, struct mbuf *nam, const void **addr,
+     if(nam->m_len != sizeof(*sin))
+         return (EINVAL);
+     if(!IN_MULTICAST(ntohl(sin->sin_addr.s_addr)) &&
+-            sin->sin_addr.s_addr != INADDR_ANY &&
+-            !in_ownaddr(&sin->sin_addr, NULL))
+-        return (EADDRNOTAVAIL);
++            sin->sin_addr.s_addr != INADDR_ANY) {
++        struct sockaddr_in a;
++        struct ifaddr *ifa;
++
++        in_sinof(&a, sin->sin_addr);
++        if((ifa = ifa_ifwithaddr(sintosa(&a))) == NULL)
++            return (EADDRNOTAVAIL);
++        /* another host has it (RFC 5227); a tentative one may be bound,
++         * and is used once it is ready (as NetBSD) */
++        if(ifa->ifa_addr->sa_family == AF_INET &&
++                (((struct in_ifaddr *)ifa)->ia4_flags & IN_IFF_DUPLICATED))
++            return (EADDRNOTAVAIL);
++    }
+     *addr = &sin->sin_addr;
+     *port = sin->sin_port;
+     return (0);
+@@ -240,7 +251,7 @@ in_srcia(struct inpcb *inp, struct in_addr dst, struct in_ifaddr **iap)
+         }
+     }
+ #endif
+-    *iap = ia;
++    *iap = in_readyia(ia);
+     return (0);
+ }
+ 
+@@ -260,6 +271,7 @@ in_selectsrc(struct inpcb *inp, const void *dst, struct ifnet *oifp, void *src)
+         for(ia = in_ifaddr; ia; ia = ia->ia_next)
+             if(ia->ia_ifp == oifp)
+                 break;
++        ia = in_readyia(ia);
+         ((struct in_addr *)src)->s_addr = ia ? IA_SIN(ia)->sin_addr.s_addr : INADDR_ANY;
+         return (0);
+     }
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_proto.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_proto.c
+index 046f708f75c4ad0e998d72984e173ffef899c96d..1aa0fbca63746711a1205e1ecd5a5d22b378100c 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_proto.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/in_proto.c
+@@ -77,6 +77,8 @@
+ #include <netinet/in_proto_protos.h>
+ #include <netinet/in_protos.h>
+ #include <netinet/in_pcb.h>
++
++void arp_fasttimo(void);              /* net/sana2arp.c: RFC 5227 */
+ #include <kern/amiga_dhcp.h>
+ #include <sys/syslog.h>
+ #include <net/if.h>
+@@ -166,7 +168,7 @@ struct protosw inetsw[] = {
+         0,		&inetdomain,	0,		0,
+         NULL,		ip_output,	in_ctlinput_all, NULL,
+         NULL,
+-        ip_init,	NULL,		ip_slowtimo,	ip_drain,
++        ip_init,	arp_fasttimo,	ip_slowtimo,	ip_drain,
+     },
+     IN_EMPTYSLOT, IN_EMPTYSLOT, IN_EMPTYSLOT, IN_EMPTYSLOT,
+     /* raw IP, and the input of the numbers no protocol took */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_input.c
+index ac16fad3f875d06fd8f585ba92dc8425a8322e8b..6b301464c33e47ece0b4b88754f8f19465d1e36d 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_input.c
+@@ -145,6 +145,22 @@ extern struct icmpstat icmpstat;	/* ip_icmp.c */
+ extern int icmpprintfs;			/* ip_icmp.c */
+ extern int useloopback;			/* net/sana2arp.c */
+ extern int tcp_mssdflt;			/* in_family.c: the MSS IPv4 assumes */
++extern int ip_dad_count;		/* net/sana2arp.c: RFC 5227 probes */
++
++/* net.inet.ip.dad_count: the probes an address gets, 0 (none) to 10 */
++static int
++ip_sysctl_dad_count(const struct netvar *nv, void *oldp, size_t *oldlenp,
++                    void *newp, size_t newlen)
++{
++    int v = ip_dad_count, error;
++
++    error = sysctl_int(oldp, oldlenp, newp, newlen, &v);
++    if(error == 0 && newp && (v < 0 || v > 10))
++        error = EINVAL;
++    if(error == 0)
++        ip_dad_count = v;
++    return (error);
++}
+ 
+ static const struct netvar ip_netvars[] = {
+     { "ipstat",          &ipstat,          sizeof(ipstat),   NVT_STATS, PF_INET, IPPROTO_IP, IPCTL_STATS },
+@@ -154,6 +170,7 @@ static const struct netvar ip_netvars[] = {
+     { "ipprintfs",       &ipprintfs,       sizeof(int),      NVT_INT },
+     { "icmpprintfs",     &icmpprintfs,     sizeof(int),      NVT_INT },
+     { "useloopback",     &useloopback,     sizeof(int),      NVT_INT },
++    { "ip_dad_count",    (void *)ip_sysctl_dad_count, 0,     NVT_SYSCTL, PF_INET, IPPROTO_IP, IPCTL_DAD_COUNT },
+     /* net.inet.tcp.mssdflt is IPv4's default MSS: IPv4's variable, under
+      * the name it has always had */
+     { "tcp_mssdflt",     &tcp_mssdflt,     sizeof(int),      NVT_INT,   PF_INET, IPPROTO_TCP, TCPCTL_MSSDFLT },
+@@ -485,7 +502,9 @@ next:
+     for(ia = in_ifaddr; ia; ia = ia->ia_next) {
+ #define	satosin(sa)	((struct sockaddr_in *)(sa))
+ 
+-        if(IA_SIN(ia)->sin_addr.s_addr == ip->ip_dst.s_addr)
++        /* an address not ready (RFC 5227) is not ours yet, as NetBSD */
++        if(IA_SIN(ia)->sin_addr.s_addr == ip->ip_dst.s_addr &&
++                !(ia->ia4_flags & IN_IFF_NOTREADY))
+             goto ours;
+         if(
+ #ifdef	DIRECTED_BROADCAST
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
+index 0cbd8ed484d631ad21a956448592441618bb6a2a..7b88339f09ee3fd7eb35681c773d02d434d98f65 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/ip_output.c
+@@ -65,6 +65,9 @@ extern struct pfil_point ip_pfil;
+ #include <kern/amiga_subr.h>
+ #include <kern/amiga_includes.h>
+ #include <protos/kern/kern_random_protos.h>
++#include <netinet/in_protos.h>              /* in_readyia(): a pointer */
++#include <netinet/in_cksum_protos.h>
++#include <netinet/ip_output_protos.h>
+ #include <net/netcore_map.h>        /* always the last include */
+ 
+ /*
+@@ -87,6 +90,8 @@ ip_randomid(void)
+ #endif
+ 
+ static struct mbuf *ip_insertoptions __P((struct mbuf *, struct mbuf *, int *));
++static int ip_setmoptions(int optname, struct ip_moptions **imop, struct mbuf *m);
++static int ip_getmoptions(int optname, struct ip_moptions *imo, struct mbuf **mp);
+ #ifdef ENABLE_MULTICAST
+ static void ip_mloopback
+ __P((struct ifnet *, struct mbuf *, struct sockaddr_in *));
+@@ -377,7 +382,7 @@ int	STKARGFUN ip_output(void *args, ...)
+      * of outgoing interface.
+      */
+     if(ip->ip_src.s_addr == INADDR_ANY && ia != NULL)
+-        ip->ip_src = IA_SIN(ia)->sin_addr;
++        ip->ip_src = IA_SIN(in_readyia(ia))->sin_addr;  /* one that is ready */
+ #endif
+     /*
+      * Look for broadcast address and
+@@ -410,6 +415,25 @@ int	STKARGFUN ip_output(void *args, ...)
+ #ifdef ENABLE_MULTICAST
+ sendit:
+ #endif
++    /*
++     * Only from an address that is ready (RFC 5227, as NetBSD's
++     * ip_ifaddrvalid()): from a tentative one the packet is dropped - a
++     * TCP SYN is sent again once it is ready - from a duplicated one the
++     * sender gets EADDRNOTAVAIL. A forwarded packet is not ours.
++     */
++    if(!(flags & IP_FORWARDING) && ip->ip_src.s_addr != INADDR_ANY) {
++        register struct in_ifaddr *sia;
++
++        for(sia = in_ifaddr; sia; sia = sia->ia_next)
++            if(IA_SIN(sia)->sin_addr.s_addr == ip->ip_src.s_addr)
++                break;
++        if(sia && (sia->ia4_flags & IN_IFF_NOTREADY)) {
++            ipstat.ips_odropped++;
++            error = (sia->ia4_flags & IN_IFF_DUPLICATED) ? EADDRNOTAVAIL : 0;
++            goto bad;
++        }
++    }
++
+     /*
+      * The packet hooks (the filter engine, Miami hooks): one word tested
+      * while nothing is hooked (net/pfil.h). A dropped packet is freed
+@@ -930,7 +954,7 @@ bad:
+ /*
+  * Set the IP multicast options in response to user setsockopt().
+  */
+-int
++static int
+ ip_setmoptions(optname, imop, m)
+ int optname;
+ struct ip_moptions **imop;
+@@ -1167,7 +1191,7 @@ struct mbuf *m;
+ /*
+  * Return the IP multicast options in response to user getsockopt().
+  */
+-int
++static int
+ ip_getmoptions(optname, imo, mp)
+ int optname;
+ register struct ip_moptions *imo;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/in_protos.h b/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/in_protos.h
+index f715e83f94b3a5577c2002d95fb8d761dd22c7b9..528bfce936468e27ce812ee039c14e51f5088ff9 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/in_protos.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/in_protos.h
+@@ -34,6 +34,7 @@ void in_ifdetach(struct ifnet * ifp);
+ struct in_ifaddr * in_iaonnetof(u_long net);
+ 
+ int in_broadcast(struct in_addr in);
++struct in_ifaddr *in_readyia(struct in_ifaddr *ia);
+ 
+ /* IPv4 starts and stops while the stack runs (netinet/in_proto.c) */
+ void in_attach_running(void);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/ip_output_protos.h b/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/ip_output_protos.h
+index 368e034d6d1110ceb5f41fc46b31efd747ecb788..3cf40a6449fa8027ee9d118895daa28cadebc34f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/ip_output_protos.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/protos/netinet/ip_output_protos.h
+@@ -4,10 +4,6 @@ ip_output.c
+ 
+ int ip_output(void *args,...);
+ 
+-struct mbuf * ip_insertoptions(register struct mbuf * m,
+-                               struct mbuf * opt,
+-                               int * phlen);
+-
+ int ip_optcopy(struct ip * ip,
+                struct ip * jp);
+ 

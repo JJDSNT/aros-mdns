@@ -1,0 +1,15 @@
+# backup/pr2307-pre-rebase, on upstream 10ff84d828ff9a074b7d74fb753e3bd731a421a5
+f07f599ffef5-arostcp-a-signal-when-the-host-name-changes.patch
+e2380be3a28c-mdnsd-follows-the-host-name-while-it-runs.patch
+7c3d6d7338fc-dnssd-the-public-header-with-the-network-s-common.patch
+36aa3dc33830-arostcp-local-names-by-multicast-dns-in-the-system.patch
+7a2e66d73425-mdnsd-an-operation-ends-when-its-time-is-up-not-on.patch
+092a0327dea4-mdnsd-the-cache-s-questions-are-asked-when-they-ar.patch
+1c19cbabc121-mdnsd-probes-and-announcements-wake-mdnsd-when-the.patch
+942f78e61626-mdnsd-its-timers-on-the-monotonic-clock.patch
+aee82e6af8f0-mdnsd-an-ipv4-address-used-and-announced-once-it-i.patch
+73e27ca9421b-dnssd-link-what-a-reconcile-changed-per-link-and-f.patch
+0ad5a4fecdc4-mdnsd-the-host-s-name-published-per-link-and-addre.patch
+3aca3ede76d5-mdnsd-the-host-name-s-claim-on-a-link-is-shared-by.patch
+f286d5f447ac-mdnsd-services-published-per-link-and-address-fami.patch
+7b9fc0d541fa-mdnsd-its-own-packets-heard-by-another-of-its-inte.patch

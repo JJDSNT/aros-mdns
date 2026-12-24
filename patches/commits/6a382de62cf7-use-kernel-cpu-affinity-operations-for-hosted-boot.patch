@@ -1,0 +1,305 @@
+From 6a382de62cf724dced381e31b81ad93762f4c1ba Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 09:10:16 -0300
+Subject: Use kernel CPU affinity operations for hosted bootstrap admission
+
+---
+ arch/all-unix/kernel/kernel.c | 41 +++++++++++++++++++++++++----------
+ rom/kernel/alloccpumask.c     | 11 +++++++++-
+ rom/kernel/clearcpumask.c     | 10 ++++++++-
+ rom/kernel/cpuinmask.c        | 18 ++++++++++++++-
+ rom/kernel/freecpumask.c      |  9 ++++++++
+ rom/kernel/getcpumask.c       |  8 ++++++-
+ rom/kernel/kernel_cpumask.h   | 10 +++++++++
+ 7 files changed, 91 insertions(+), 16 deletions(-)
+
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index 5a3feb95ce874b292fc847b7e4dd99450e8d91e3..5856801fdd0fd59140be660953e8011153f58276 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -228,6 +228,12 @@ static const char *kernel_functions[] =
+ 
+ static const struct HostedIPI *hosted_ipi;
+ static ULONG hosted_boot_polling;
++static ULONG hosted_affinity_capacity;
++
++ULONG core_HostedAffinityCapacity(void)
++{
++    return __atomic_load_n(&hosted_affinity_capacity, __ATOMIC_ACQUIRE);
++}
+ unsigned int hosted_cpu_local;
+ unsigned int hosted_exec_slots;
+ 
+@@ -419,7 +425,6 @@ struct HostedExecCheck
+ {
+     struct Task *task;
+     const ULONG *affinity;
+-    ULONG cpuCount;
+     BOOL direct;
+     BOOL live;
+     BOOL observed;
+@@ -516,7 +521,8 @@ static void hosted_run_bootstrap(void *arg)
+     struct Task *task = check->task;
+     struct ETask *et = task->tc_UnionETask.tc_ETask;
+     ULONG cpu = krnIPIPortThisCPU();
+-    if (cpu >= check->cpuCount || !krnCPUMaskTestBit(check->affinity, cpu) ||
++    struct KernelBase *KernelBase = getKernelBase();
++    if (!KrnCPUInMask(cpu, (void *)check->affinity) ||
+         !(task->tc_Flags & TF_ETASK) || !et ||
+         !et->et_RegFrame || !et->et_UniqueID ||
+         et->et_TaskMsgPort.mp_SigTask != task || task->tc_State != TS_READY)
+@@ -574,7 +580,7 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+     task->tc_SPReg = (APTR)((IPTR)task->tc_SPUpper & ~(IPTR)(AROS_STACKALIGN - 1));
+ 
+     const ULONG words = krnCPUMaskWords(capacity);
+-    ULONG *affinity = AllocMem((IPTR)words * sizeof(*affinity), MEMF_PUBLIC | MEMF_CLEAR);
++    void *affinity = KrnAllocCPUMask();
+     if (!affinity)
+     {
+         krn_DisposeBootstrapTask(task, KernelBase, SysBase);
+@@ -582,7 +588,7 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+     }
+ 
+     struct HostedExecCheck check = {
+-        .task = task, .affinity = affinity, .cpuCount = capacity,
++        .task = task, .affinity = affinity,
+         .direct = run != NULL, .live = live
+     };
+     const struct TagItem tags[] = {
+@@ -591,7 +597,7 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+     };
+     if (!PrepareContext(task, hosted_bootstrap_entry, krn_HostedReturnBootstrap, tags, SysBase))
+     {
+-        FreeMem(affinity, (IPTR)words * sizeof(*affinity));
++        KrnFreeCPUMask(affinity);
+         krn_DisposeBootstrapTask(task, KernelBase, SysBase);
+         return FALSE;
+     }
+@@ -606,14 +612,21 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+     BOOL rejected = TRUE;
+     if (run)
+     {
+-        krnCPUMaskSetBit(affinity, 0);
++        KrnGetCPUMask(0, affinity);
+         rejected = run(hosted_run_bootstrap, &check) && !check.observed;
+         AROS_HOST_BARRIER
+-        affinity[0] = 0;
++        KrnClearCPUMask(affinity);
+     }
+ 
+-    krnCPUMaskSetBit(affinity, 1);
+-    BOOL boot_excluded = !krnCPUMaskTestBit(affinity, 0);
++    KrnGetCPUMask(1, affinity);
++    BOOL boot_excluded = !KrnCPUInMask(0, affinity);
++    BOOL selectors_ok = !KrnCPUInMask(0, NULL) &&
++        KrnCPUInMask(1, (void *)TASKAFFINITY_ANY) &&
++        !KrnCPUInMask(capacity, (void *)TASKAFFINITY_ANY) &&
++        !KrnCPUInMask(0, (void *)TASKAFFINITY_ALL_BUT_SELF) &&
++        KrnCPUInMask(1, (void *)TASKAFFINITY_ALL_BUT_SELF);
++    /* Out-of-range writes must leave the selected CPUs intact. */
++    KrnGetCPUMask(capacity, affinity);
+     struct Hook hook = { .h_Entry = (HOOKFUNC)hosted_check_exec_slots };
+     IPTR arg = (IPTR)&check;
+ 
+@@ -626,14 +639,15 @@ static BOOL hosted_exec_slots_test(int (*run)(void (*)(void *), void *), BOOL li
+     else
+         ran = krnIPICall(&hook, affinity, words, FALSE, 1, &arg) == 1;
+ 
+-    BOOL verified = rejected && boot_excluded && ran && check.observed && boot.ThisTask == GET_THIS_TASK &&
++    BOOL verified = rejected && selectors_ok && boot_excluded && ran && check.observed && boot.ThisTask == GET_THIS_TASK &&
+         boot.IDNestCnt == IDNESTCOUNT_GET && boot.TDNestCnt == TDNESTCOUNT_GET &&
+         boot.Quantum == SCHEDQUANTUM_GET && boot.Elapsed == SCHEDELAPSED_GET &&
+         boot.SysFlags == SysBase->SysFlags;
+-    FreeMem(affinity, (IPTR)words * sizeof(*affinity));
++    KrnFreeCPUMask(affinity);
+     krn_DisposeBootstrapTask(task, KernelBase, SysBase);
+     if (verified)
+     {
++        nbug("[H3] kernel CPU-mask API passed bootstrap and selector checks\n");
+         nbug("[H3] bootstrap affinity selected guest CPU 1 and excluded CPU 0\n");
+         if (run)
+             nbug("[H3] secondary entered its Exec bootstrap outside the IPI handler\n");
+@@ -662,6 +676,7 @@ static BOOL hosted_ipi_test(void)
+     }
+     if (!krnIPICallInit(capacity))
+         return FALSE;
++    __atomic_store_n(&hosted_affinity_capacity, capacity, __ATOMIC_RELEASE);
+     nbug("[H2] shared IPI queue capacity=%u\n", capacity);
+     __atomic_store_n(&hosted_boot_polling, 1, __ATOMIC_RELEASE);
+     ULONG sent = krnIPICall(&hook, &mask, 1, FALSE, 1, &arg);
+@@ -866,7 +881,9 @@ int core_Start(void *libc)
+                     hosted_ipi->exec_state)
+                     __atomic_store_n(&hosted_exec_slots, 1, __ATOMIC_RELEASE);
+             }
+-            if (h2 > 0 && hosted_ipi_test())
++            BOOL ipi_ok = h2 > 0 && hosted_ipi_test();
++            __atomic_store_n(&hosted_affinity_capacity, 0, __ATOMIC_RELEASE);
++            if (ipi_ok)
+             {
+                 if (HostIFace->Version < HOSTINTERFACE_CONTEXT_VERSION ||
+                     cpu_SetupLocalAccounting())
+diff --git a/rom/kernel/alloccpumask.c b/rom/kernel/alloccpumask.c
+index 139cc373fe1db5630e73cf7fb6a7139d407cb350..7f35447877cff62f5383573975c2d3af3ae5c575 100644
+--- a/rom/kernel/alloccpumask.c
++++ b/rom/kernel/alloccpumask.c
+@@ -8,6 +8,10 @@
+ #include <aros/libcall.h>
+ 
+ #include <kernel_base.h>
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <kernel_cpumask.h>
++#include <proto/exec.h>
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -52,7 +56,12 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
+-    /* The actual implementation is entirely architecture-specific */
++#ifdef AROS_LINUX_HOSTED_IPI
++    ULONG cpus = core_HostedAffinityCapacity();
++    if (cpus)
++        return AllocMem((IPTR)krnCPUMaskWords(cpus) * sizeof(ULONG),
++                        MEMF_PUBLIC | MEMF_CLEAR);
++#endif
+     return NULL;
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/rom/kernel/clearcpumask.c b/rom/kernel/clearcpumask.c
+index 161b45f97bae5c0d785a4a2b1eb80c4109721bfc..c73bfc58ab7d30b5ca73079c330e18984dcc6b99 100644
+--- a/rom/kernel/clearcpumask.c
++++ b/rom/kernel/clearcpumask.c
+@@ -8,6 +8,9 @@
+ #include <aros/libcall.h>
+ 
+ #include <kernel_base.h>
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <kernel_cpumask.h>
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -48,7 +51,12 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
+-    /* The actual implementation is entirely architecture-specific */
++#ifdef AROS_LINUX_HOSTED_IPI
++    ULONG words = krnCPUMaskWords(core_HostedAffinityCapacity());
++    if (krnCPUMaskIsStorage(mask))
++        for (ULONG i = 0; i < words; i++)
++            ((ULONG *)mask)[i] = 0;
++#endif
+     return;
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/rom/kernel/cpuinmask.c b/rom/kernel/cpuinmask.c
+index 47deee6f1b642097e5bf9de89300196c0db34291..a9ada3b18d43c7df8529c58311b167a9129d173f 100644
+--- a/rom/kernel/cpuinmask.c
++++ b/rom/kernel/cpuinmask.c
+@@ -8,6 +8,10 @@
+ #include <aros/libcall.h>
+ 
+ #include <kernel_base.h>
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <kernel_cpumask.h>
++#include <kernel_ipiport.h>
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -54,7 +58,19 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
+-    /* The actual implementation is entirely architecture-specific */
++#ifdef AROS_LINUX_HOSTED_IPI
++    ULONG cpus = core_HostedAffinityCapacity();
++    if (cpus)
++    {
++        if (id >= cpus || !mask)
++            return FALSE;
++        if ((IPTR)mask == TASKAFFINITY_ANY)
++            return TRUE;
++        if ((IPTR)mask == TASKAFFINITY_ALL_BUT_SELF)
++            return id != krnIPIPortThisCPU();
++        return krnCPUMaskTestBit(mask, id);
++    }
++#endif
+     return TRUE;
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/rom/kernel/freecpumask.c b/rom/kernel/freecpumask.c
+index 1f0425c8978612f766de95b4c5a051fae85867c0..5597997a3ac8d77c7e63f9c732c112304bb8f9b1 100644
+--- a/rom/kernel/freecpumask.c
++++ b/rom/kernel/freecpumask.c
+@@ -8,6 +8,10 @@
+ #include <aros/libcall.h>
+ 
+ #include <kernel_base.h>
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <kernel_cpumask.h>
++#include <proto/exec.h>
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -47,6 +51,11 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
++#ifdef AROS_LINUX_HOSTED_IPI
++    ULONG cpus = core_HostedAffinityCapacity();
++    if (cpus && krnCPUMaskIsStorage(mask))
++        FreeMem(mask, (IPTR)krnCPUMaskWords(cpus) * sizeof(ULONG));
++#endif
+     return;
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/rom/kernel/getcpumask.c b/rom/kernel/getcpumask.c
+index c81c6a97b7479e959946a1cae68822c3a7e6457c..f8b51d6f166dd63a636ae4ffa5e4522999b79458 100644
+--- a/rom/kernel/getcpumask.c
++++ b/rom/kernel/getcpumask.c
+@@ -8,6 +8,9 @@
+ #include <aros/libcall.h>
+ 
+ #include <kernel_base.h>
++#ifdef AROS_LINUX_HOSTED_IPI
++#include <kernel_cpumask.h>
++#endif
+ 
+ /*****************************************************************************
+ 
+@@ -51,7 +54,10 @@
+ {
+     AROS_LIBFUNC_INIT
+ 
+-    /* The actual implementation is entirely architecture-specific */
++#ifdef AROS_LINUX_HOSTED_IPI
++    if (id < core_HostedAffinityCapacity() && krnCPUMaskIsStorage(mask))
++        krnCPUMaskSetBit(mask, id);
++#endif
+     return;
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/rom/kernel/kernel_cpumask.h b/rom/kernel/kernel_cpumask.h
+index 325937ee0ec52029e40ba5c25334a1d6ea5dacf7..2555c6e398f401a28b9a82fbc370d8c43fb2f895 100644
+--- a/rom/kernel/kernel_cpumask.h
++++ b/rom/kernel/kernel_cpumask.h
+@@ -23,4 +23,14 @@ static inline BOOL krnCPUMaskTestBit(const ULONG *mask, ULONG cpu)
+     return (mask[cpu / 32] & ((ULONG)1 << (cpu % 32))) != 0;
+ }
+ 
++#ifdef AROS_LINUX_HOSTED_IPI
++ULONG core_HostedAffinityCapacity(void);
++
++static inline BOOL krnCPUMaskIsStorage(const void *mask)
++{
++    return mask && (IPTR)mask != TASKAFFINITY_ANY &&
++           (IPTR)mask != TASKAFFINITY_ALL_BUT_SELF;
++}
++#endif
++
+ #endif

@@ -1,0 +1,22 @@
+# review/mdnsd-record-lifecycle, on upstream 10ff84d828ff9a074b7d74fb753e3bd731a421a5
+f07f599ffef5-arostcp-a-signal-when-the-host-name-changes.patch
+e2380be3a28c-mdnsd-follows-the-host-name-while-it-runs.patch
+7c3d6d7338fc-dnssd-the-public-header-with-the-network-s-common.patch
+36aa3dc33830-arostcp-local-names-by-multicast-dns-in-the-system.patch
+7a2e66d73425-mdnsd-an-operation-ends-when-its-time-is-up-not-on.patch
+092a0327dea4-mdnsd-the-cache-s-questions-are-asked-when-they-ar.patch
+1c19cbabc121-mdnsd-probes-and-announcements-wake-mdnsd-when-the.patch
+942f78e61626-mdnsd-its-timers-on-the-monotonic-clock.patch
+aee82e6af8f0-mdnsd-an-ipv4-address-used-and-announced-once-it-i.patch
+c58cce7bf5d3-dnssd-link-what-a-reconcile-changed-per-link-and-f.patch
+5f58ff74f06f-dnssd-link-a-family-that-goes-names-its-addresses.patch
+1ff96c058ebe-mdnsd-the-host-s-name-published-per-link-and-addre.patch
+e9f94e5d913b-mdnsd-the-host-name-s-claim-on-a-link-is-shared-by.patch
+7808574ff7b4-mdnsd-its-own-packets-heard-by-another-of-its-inte.patch
+e1cf7a20ed55-mdnsd-services-published-per-link-and-address-fami.patch
+bbae7231114c-mdnsd-restarting-every-service-is-recovery-only.patch
+b5992e560de0-mdnsd-the-type-ptr-s-time-is-a-service-publication.patch
+95a366e46814-mdnsd-the-host-s-publications-sized-to-its-links.patch
+3e5ccc170436-dnssd-link-one-change-per-link-and-family-room-for.patch
+9aaea4a3ff46-mdnsd-the-echo-journal-lets-go-sooner-and-keeps-le.patch
+a7510d4fb895-mdnsd-a-publication-that-found-no-memory-is-made-u.patch

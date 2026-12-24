@@ -1,0 +1,99 @@
+From b5fa279299843eff91b0f406b20ee483f1de3cb4 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Thu, 29 Oct 2026 14:39:14 -0300
+Subject: AROSTCP: an IPv6 group datagram is looped back to local members
+
+ip6_output() sent a group datagram to the link only. Unlike IPv4, it never
+gave a copy to this host's own members of the group, so a program could not
+hear another one on the same machine - an mDNS responder and a resolver,
+say - although IPV6_MULTICAST_LOOP defaults to on (RFC 3493 section 5.2)
+and could be set and read back.
+
+ip6_mloopback() now loops a copy back through the loopback driver's output
+routine, with the outgoing interface as the receiving one, when the host is
+a member of the group there and the sender did not turn the option off - as
+ip_mloopback() does for IPv4. The stack's own neighbour discovery and MLD
+messages pass zeroed multicast options and so are never looped back; DAD
+does not see its own solicitations.
+
+The implementation notes (section 6.2) now describe how a group datagram is
+delivered.
+---
+ .../stacks/AROSTCP/bsdsocket/Readme.md        | 10 ++++++
+ .../AROSTCP/bsdsocket/netinet6/ip6_output.c   | 35 +++++++++++++++++++
+ 2 files changed, 45 insertions(+)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 3f1fb8878bcec7a4686b38410356746873cf8bc7..6b191f9fcdab1c0be1cca14920b92bdf5a8fe88f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -320,6 +320,16 @@ are freed when their sockets drop them, and `in6_delmulti()` tells nobody about
+ interface. The IPv4 side follows the same rules (`in_join_allhosts()`, `ip_freemoptions()`,
+ `in_ifdetach()`).
+ 
++A group datagram is delivered on the same terms as for IPv4. `ip6_input()` accepts it only if the
++receiving interface is a member (`IN6_LOOKUP_MULTI()`), which covers the all-nodes and solicited-node
++groups as well; this host does not forward multicast. `udp6_input()` then gives a copy to every IPv6
++socket whose port, bound address, peer and `SO_BINDTODEVICE` interface match - it stops early at a
++socket that does not share its port - without filtering by the socket's own memberships, as
++`udp_input()` does. A datagram this host sends to a group it is a member of on the outgoing interface
++is looped back to its local members by `ip6_mloopback()` unless the sender turned
++`IPV6_MULTICAST_LOOP` off; the stack's own ND and MLD messages pass zeroed options and are never
++looped back.
++
+ ### 6.3 Path MTU Discovery (RFC 8201)
+ 
+ IPv6 routers never fragment, so an oversized datagram is dropped and reported with ICMPv6 Packet Too
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+index 2e9997350e8e61cc300a538d85eb29e50133a54a..c65296294d2df0c99737aeae37aee7ebad48153b 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+@@ -44,6 +44,26 @@
+ #include <netinet/in_var.h>
+ #include <netinet6/in6_var.h>
+ #include <netinet6/nd6.h>
++#include <net/if_loop_protos.h>
++
++/*
++ * ip6_mloopback - give a copy of a group datagram being sent on ifp to this
++ * host's own members of the group there, through the loopback driver's
++ * output routine with ifp as the receiving interface, as ip_mloopback()
++ * does for IPv4. ip6_input() then treats it as having arrived on ifp.
++ */
++static void
++ip6_mloopback(struct ifnet *ifp, struct mbuf *m, struct sockaddr_in6 *dst)
++{
++    struct ip6_hdr *ip6 = mtod(m, struct ip6_hdr *);
++    struct mbuf *copym;
++
++    /* the payload length is otherwise only filled in on the way out */
++    ip6->ip6_plen = htons((u_int16_t)(m->m_pkthdr.len - sizeof(struct ip6_hdr)));
++    copym = m_copy(m, 0, M_COPYALL);
++    if(copym != NULL)
++        (void)looutput(ifp, copym, (struct sockaddr *)dst, NULL);
++}
+ 
+ /* ------------------------------------------------------------------
+  * ip6_output - send an IPv6 datagram.
+@@ -141,6 +161,21 @@ ip6_output(void *args, ...)
+         if(ip6->ip6_hlim == 0)
+             ip6->ip6_hlim = im6o ? im6o->im6o_multicast_hlim
+                             : IP6_DEFAULT_MULTICAST_HLIM;
++        /*
++         * If this host is a member of the group on the outgoing interface
++         * and the sender did not forbid it with IPV6_MULTICAST_LOOP (on by
++         * default, RFC 3493 section 5.2), loop a copy back, as ip_output()
++         * does for IPv4. The stack's own neighbour discovery and MLD
++         * messages pass zeroed options, so they never come back to it.
++         */
++        {
++            struct in6_addr grp = ip6->ip6_dst;     /* the header is packed */
++            struct in6_multi *in6m;
++
++            IN6_LOOKUP_MULTI(grp, ifp, in6m);
++            if(in6m != NULL && (im6o == NULL || im6o->im6o_multicast_loop))
++                ip6_mloopback(ifp, m, dst);
++        }
+         goto multicast_output;
+     }
+ 

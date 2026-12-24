@@ -1,0 +1,707 @@
+From 409db67d78ed926fc6acfceb55f40894aa780a7e Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 15:46:04 -0300
+Subject: AROSTCP: RACK loss detection (RFC 8985 section 6)
+
+With SACK, a hole was lost when DupThresh (3) segments above it had
+been SACKed (RFC 6675 IsLost()): a reordering of three segments looked
+like a loss, a lost retransmission was found only by the RTO or by
+chance, and recovery started only on the third duplicate ACK.
+
+Losses are now decided by time, as RACK does: a segment is lost when
+one sent after it has been delivered and more than RACK.rtt + reo_wnd
+has passed since it was sent. reo_wnd is min_RTT / 4 (at most SRTT),
+times a multiplier each D-SACK grows; 0 before any reordering is seen,
+in recovery or with DupThresh segments SACKed. The send buffer is a
+byte stream, so the send times live in a map of their own (t_xmap,
+tcp_rack.c): ranges of sequence space with the time each was last
+sent and whether as a retransmission, filled by tcp_output() and split
+at the cumulative ACK and the scoreboard's edges (a window often leaves
+in one millisecond). RACK.xmit_ts takes a retransmission only when the
+echoed timestamp is its own (Karn). The result, the bound below which
+holes are lost, replaces DupThresh in IsLost()/NextSeg()/SetPipe();
+recovery starts on any ACK that finds a loss (tcp_sack_enter()); a
+retransmission found lost goes again. tcp_ms() truncates both the RTT
+and the elapsed time, so a segment counts as lost only once more than
+RACK.rtt + reo_wnd has passed. No reordering timer (section 6.2.6) yet:
+a loss is found on the next ACK, or by the TLP/RTO. net.inet.tcp.rack
+(1) turns it off.
+
+Measured (aros-matter tests/tcp/loss_probe.py, 1 MB, against the tail
+loss probe alone): random losses 1.29-1.34 -> 0.69-1.07 s, several
+holes in a window 0.58-0.74 -> 0.28-0.35 s, a lost retransmission
+0.34-0.37 -> 0.18-0.19 s; reordering (a tenth of the segments 5 ms
+ahead) 27-28 -> 8-15 needless retransmissions, but 0.47-0.60 ->
+0.67-0.74 s: one needless recovery in the initial window, never undone
+(next commit).
+
+cunit-net-sysctl: net.inet.tcp.rack is on, takes 0 and 1 only.
+---
+ .../debug/test/net/socket/cunit-net-sysctl.c  |  10 +
+ .../network/common/include/netinet/tcp_var.h  |  41 ++-
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |  15 +
+ .../stacks/AROSTCP/bsdsocket/mmakefile.src    |   2 +-
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     |  97 ++++--
+ .../AROSTCP/bsdsocket/netinet/tcp_output.c    |   4 +
+ .../AROSTCP/bsdsocket/netinet/tcp_rack.c      | 297 ++++++++++++++++++
+ .../AROSTCP/bsdsocket/netinet/tcp_timer.c     |   1 +
+ .../AROSTCP/bsdsocket/netinet/tcp_usrreq.c    |  10 +
+ 9 files changed, 449 insertions(+), 28 deletions(-)
+ create mode 100644 workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_rack.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-sysctl.c b/developer/debug/test/net/socket/cunit-net-sysctl.c
+index 4976fef0f160835ec7e4667c9e41e12c5811bdb3..93f958b2887e3acb69c4eefa11768ee6a3fcb36a 100644
+--- a/developer/debug/test/net/socket/cunit-net-sysctl.c
++++ b/developer/debug/test/net/socket/cunit-net-sysctl.c
+@@ -169,6 +169,15 @@ void testSYSCTL_TLP(void)
+     CU_ASSERT_EQUAL(tcpctl(TCPCTL_TLP, &v, &n), EINVAL);
+ }
+ 
++/* RACK loss detection (RFC 8985 section 6): on; 0 or 1. */
++void testSYSCTL_RACK(void)
++{
++    LONG v = -1, n = 2;
++
++    knob(TCPCTL_RACK, 1);
++    CU_ASSERT_EQUAL(tcpctl(TCPCTL_RACK, &v, &n), EINVAL);
++}
++
+ /* The initial retransmission timeout, s: 1 (RFC 6298 section 2.1). */
+ void testSYSCTL_RTTDFLT(void)
+ {
+@@ -219,6 +228,7 @@ int main(void)
+         !CU_add_test(p, "net.inet.tcp.hystart", testSYSCTL_HYSTART) ||
+         !CU_add_test(p, "net.inet.tcp.minmss", testSYSCTL_MINMSS) ||
+         !CU_add_test(p, "net.inet.tcp.tlp", testSYSCTL_TLP) ||
++        !CU_add_test(p, "net.inet.tcp.rack", testSYSCTL_RACK) ||
+         !CU_add_test(p, "an unknown leaf is refused", testSYSCTL_UNKNOWN))
+     {
+         CU_cleanup_registry();
+diff --git a/workbench/network/common/include/netinet/tcp_var.h b/workbench/network/common/include/netinet/tcp_var.h
+index dd62cfff6cdea9304f045683b25b8c754c020e4f..515d26e798133cc2bdd74688476ad5fddb4f3f78 100644
+--- a/workbench/network/common/include/netinet/tcp_var.h
++++ b/workbench/network/common/include/netinet/tcp_var.h
+@@ -54,6 +54,24 @@
+  */
+ #define TCP_SACK_BOARD	32
+ 
++/*
++ * RACK (RFC 8985 section 6): when each part of what is in flight was last
++ * sent. t_xmap[i] covers [the previous entry's end (t_xmap_start for the
++ * first), end), in sequence order.
++ */
++#if defined(__mc68000__)
++#define	TCP_XMAP_LEN	24
++#else
++#define	TCP_XMAP_LEN	64
++#endif
++struct tcp_xrec {
++	tcp_seq		end;
++	u_int32_t	ts;		/* tcp_ms() when last sent */
++	u_short		flags;
++#define	XR_RETX		0x01		/* last sent as a retransmission */
++#define	XR_DELIV	0x02		/* acknowledged or SACKed */
++};
++
+ struct sackblk {
+ 	tcp_seq	start;		/* left edge (first unacknowledged byte) */
+ 	tcp_seq	end;		/* right edge (next byte after SACK'd data) */
+@@ -303,6 +321,18 @@ struct tcpcb {
+ /* Tail Loss Probe (RFC 8985 section 7): where the probe's data ends */
+ 	tcp_seq	t_tlp_end;
+ 
++/* RACK (RFC 8985 section 6), tcp_rack.c */
++	struct tcp_xrec t_xmap[TCP_XMAP_LEN];
++	tcp_seq	t_xmap_start;
++	u_short	t_xmap_n;
++	u_char	t_rack_reord;		/* reordering seen on this connection */
++	u_char	t_rack_mult;		/* reo_wnd multiplier, grown by D-SACKs */
++	u_int32_t t_rack_ts;		/* RACK.xmit_ts: latest send time delivered */
++	tcp_seq	t_rack_end;		/* RACK.end_seq */
++	u_int32_t t_rack_rtt;		/* RACK.rtt (ms) */
++	u_int32_t t_rack_minrtt;	/* least RACK.rtt (ms; 0: none) */
++	tcp_seq	t_rack_lost;		/* the holes below it are lost */
++
+ /* TUBA stuff */
+ 	caddr_t	t_tuba_pcb;		/* next level down pcb for TCP over z */
+ };
+@@ -486,7 +516,8 @@ struct	tcpstat {
+ #define	TCPCTL_SENDBUF_MAX	18	/* send buffer autosizing ceiling (0: off) */
+ #define	TCPCTL_RECVBUF_MAX	19	/* receive buffer autosizing ceiling (0: off) */
+ #define	TCPCTL_TLP		20	/* tail loss probe (RFC 8985 section 7) */
+-#define TCPCTL_MAXID		21
++#define	TCPCTL_RACK		21	/* RACK loss detection (RFC 8985 section 6) */
++#define TCPCTL_MAXID		22
+ 
+ #define TCPCTL_NAMES { \
+ 	{ 0, 0 }, \
+@@ -510,6 +541,7 @@ struct	tcpstat {
+ 	{ "sendbuf_max", CTLTYPE_INT }, \
+ 	{ "recvbuf_max", CTLTYPE_INT }, \
+ 	{ "tlp", CTLTYPE_INT }, \
++	{ "rack", CTLTYPE_INT }, \
+ }
+ 
+ #ifdef KERNEL
+@@ -552,6 +584,8 @@ extern	int tcp_minmss;		/* the least MSS (TCP_MINMSS) */
+ /* the least MSS a connection uses: tcp_minmss, never below 64 bytes */
+ #define	TCP_MSS_FLOOR	(tcp_minmss > 64 ? tcp_minmss : 64)
+ extern	int tcp_do_tlp;		/* tail loss probe (RFC 8985) */
++extern	int tcp_do_rack;	/* RACK loss detection (RFC 8985) */
++extern	int tcprexmtthresh;	/* DupThresh */
+ extern	u_long tcp_autosndbuf_max;	/* send buffer autosizing ceiling */
+ extern	u_long tcp_autorcvbuf_max;	/* receive buffer autosizing ceiling */
+ #define	TCP_AUTOSNDBUF_INC	(16 * 1024)	/* send buffer autosizing step */
+@@ -615,6 +649,11 @@ u_long	 tcp_ss_incr __P((struct tcpcb *, u_int));
+ void	 tcp_hystart_init __P((struct tcpcb *));
+ int	 tcp_autobuf_grow __P((struct tcpcb *, struct sockbuf *, u_long));
+ void	 tcp_tlp_arm __P((struct tcpcb *));
++int	 tcp_rack_on __P((const struct tcpcb *));
++void	 tcp_rack_sent __P((struct tcpcb *, tcp_seq, tcp_seq, int));
++void	 tcp_rack_ack __P((struct tcpcb *, const struct tcpopt *, tcp_seq));
++void	 tcp_rack_reset __P((struct tcpcb *));
++int	 tcp_dsack_block __P((const struct tcpopt *, tcp_seq, struct sackblk *));
+ int	 tcp_rscale __P((struct socket *));
+ #endif /* KERNEL */
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index fb837c69beac72fb17df9f59d95ba6166dd5f856..3f2ff546f1e792abdc2617d4e518c9380097e9a4 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -287,6 +287,21 @@ bench (random, several holes in a window, a lost retransmission, reordering) it
+ difference either way. A partial ACK is one more ACK in recovery. `snd_cwnd` stays at
+ what is in flight until the recovery ends, at `ssthresh`.
+ 
++With SACK, what is lost is decided by time, by **RACK** (RFC 8985 section 6, `tcp_rack.c`; sysctl
++`net.inet.tcp.rack`, on), not by DupThresh: a segment is lost when one sent after it has been
++delivered and more than RACK.rtt + reo_wnd has passed since it was sent. reo_wnd, the reordering
++tolerated, is min_RTT / 4 (at most SRTT), times a multiplier each D-SACK grows; 0 before any
++reordering is seen, in recovery or with DupThresh segments SACKed. The send buffer is a byte stream,
++so the send times are kept in a map of their own (`t_xmap`: ranges of sequence space, the time each
++was last sent and whether as a retransmission), filled by `tcp_output()` and split at the
++cumulative ACK and the scoreboard's edges; RACK.xmit_ts takes a retransmission only when the
++timestamp echoed is its own (Karn). Its result is the bound below which holes are lost, which
++`IsLost()`/`NextSeg()`/`SetPipe()` use, and recovery starts on any ACK that finds one, not only the
++third duplicate; a retransmission found lost is sent again. A loss is found on the next ACK: there
++is no reordering timer (section 6.2.6) - the tail loss probe or the RTO acts when no ACK comes. The
++clock is in milliseconds, so a segment counts as lost only once more than RACK.rtt + reo_wnd has
++passed: the RTT and the elapsed time are each truncated.
++
+ As a receiver, the SACK blocks of an ACK (`tcp_sack_rcvblocks()`, from the reassembly queue once
+ `rcv_nxt` has moved) begin with the one that holds the segment just received, as RFC 2018
+ section 4 requires, then the ones sent before, most recent first, as many as fit. None lies below
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/mmakefile.src b/workbench/network/stacks/AROSTCP/bsdsocket/mmakefile.src
+index 04154163408e8f4748d59920615f4ee4a68409b4..11b81082b13fd330b56ee279194524358433980f 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/mmakefile.src
+@@ -73,7 +73,7 @@ NETINET_C:= \
+ 	netinet/ip_input netinet/ip_output netinet/raw_ip \
+ 	netinet/tcp_debug netinet/tcp_input netinet/tcp_output \
+ 	netinet/tcp_subr netinet/tcp_syncache netinet/tcp_timer netinet/tcp_usrreq \
+-	netinet/tcp_cc_newreno netinet/tcp_cc_cubic netinet/tcp_ss \
++	netinet/tcp_cc_newreno netinet/tcp_cc_cubic netinet/tcp_ss netinet/tcp_rack \
+ 	netinet/udp_usrreq netinet/igmp
+ 
+ ifeq ($(AROS_TARGET_CPU),x86_64)
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index f30ee5d38cdb5ed90286520fcf0072b18f3ef772..43113120cead01bf1d334301ba8840b15a498806 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -600,6 +600,9 @@ tcp_sack_lostbound(struct tcpcb *tp)
+     u_long above = 0;
+     int i;
+ 
++    if(tcp_rack_on(tp))                 /* RACK: by time (tcp_rack.c) */
++        return SEQ_GT(tp->t_rack_lost, tp->snd_una) ? tp->t_rack_lost : tp->snd_una;
++
+     for(i = tp->t_num_sack_blks - 1; i >= 0; i--) {
+         above += tp->t_sack_blks[i].end - tp->t_sack_blks[i].start;
+         if(above > (u_long)(tcprexmtthresh - 1) * tp->t_maxseg)
+@@ -747,6 +750,56 @@ tcp_sack_recover(struct tcpcb *tp, u_long delivered)
+         tp->snd_cwnd = tp->t_maxseg;
+ }
+ 
++/*
++ * A D-SACK (RFC 2883 section 4): the first SACK block of an ACK reports a
++ * segment that arrived twice when it lies below the cumulative ACK or
++ * within the second block. 1, and the block in *b if b.
++ */
++int
++tcp_dsack_block(const struct tcpopt *to, tcp_seq ack, struct sackblk *b)
++{
++    if(!(to->to_flag & TOF_SACK) || to->to_nsacks < 1)
++        return 0;
++    if(!SEQ_LEQ(to->to_sacks[0].end, ack) &&
++            !(to->to_nsacks > 1 && SEQ_GEQ(to->to_sacks[0].start, to->to_sacks[1].start) &&
++              SEQ_LEQ(to->to_sacks[0].end, to->to_sacks[1].end)))
++        return 0;
++    if(b)
++        *b = to->to_sacks[0];
++    return 1;
++}
++
++/*
++ * Loss recovery with SACK starts (RFC 6675 section 5): DupThresh duplicate
++ * ACKs, or RACK finding a hole lost (tcp_rack.c), on any ACK. Retransmit
++ * the first segment, then send as NextSeg() says, within cwnd - pipe, or
++ * what PRR (RFC 6937) allows when it is on.
++ */
++static void
++tcp_sack_enter(struct tcpcb *tp, u_long delivered)
++{
++    u_long sent;
++
++    CC_ON_LOSS(tp);
++    tp->t_timer[TCPT_REXMT] = 0;
++    tp->t_rtttime = 0;
++    tp->snd_recover = tp->snd_max;      /* recovery until this is acknowledged */
++    tp->t_flagsext |= TF_IN_FASTRECOV;
++    tp->snd_highrxt = tp->snd_una;
++    if(tcp_do_prr) {
++        tp->t_flagsext |= TF_PRR;
++        tp->snd_prr_out = 0;
++        tp->snd_prr_delivered = 0;
++        tp->snd_prr_recover_fs = tp->snd_max - tp->snd_una;
++    }
++    sent = tcp_sack_send(tp, tp->snd_una, tp->t_maxseg);
++    if(sent) {
++        tp->snd_highrxt = tp->snd_una + sent;
++        tcpstat.tcps_sack_rexmits++;
++    }
++    tcp_sack_recover(tp, delivered);
++}
++
+ /*
+  * Proportional Rate Reduction (RFC 6937), on each ACK in recovery with
+  * PRR: delivered is DeliveredData, the bytes this ACK newly acknowledged,
+@@ -1276,6 +1329,7 @@ findpcb:
+                  */
+                 ++tcpstat.tcps_predack;
+                 tcp_tlp_ack(tp, &to, ti->ti_ack, 0);
++                tcp_rack_ack(tp, &to, ti->ti_ack);
+                 tcp_ack_rtt(tp, &to, ti->ti_ack);
+                 acked = ti->ti_ack - tp->snd_una;
+                 tcpstat.tcps_rcvackpack++;
+@@ -1913,6 +1967,8 @@ close:
+         }
+         tcp_tlp_ack(tp, &to, ti->ti_ack,
+                     ti->ti_ack == tp->snd_una && ti->ti_len == 0 && !sacknew);
++        if(SEQ_LEQ(ti->ti_ack, tp->snd_max))
++            tcp_rack_ack(tp, &to, ti->ti_ack);
+ 
+         if(SEQ_LEQ(ti->ti_ack, tp->snd_una)) {
+             /*
+@@ -1955,8 +2011,15 @@ close:
+                 if(tp->t_timer[TCPT_REXMT] == 0 ||
+                         ti->ti_ack != tp->snd_una)
+                     tp->t_dupacks = 0;
+-                else if(++tp->t_dupacks == tcprexmtthresh &&
++                else if((tcp_rack_on(tp) ?
++                         (++tp->t_dupacks, SEQ_GT(tp->t_rack_lost, tp->snd_una)) :
++                         ++tp->t_dupacks == tcprexmtthresh) &&
+                         !(tp->t_flagsext & TF_IN_FASTRECOV)) {
++                    if(tp->t_flags & TF_SACK_PERMIT) {
++                        tcp_sack_enter(tp, tp->snd_sacked > osacked ?
++                                       tp->snd_sacked - osacked : 0);
++                        goto drop;
++                    }
+                     CC_ON_LOSS(tp);
+                     tp->t_timer[TCPT_REXMT] = 0;
+                     tp->t_rtttime = 0;
+@@ -1967,31 +2030,7 @@ close:
+                      */
+                     tp->snd_recover = tp->snd_max;
+                     tp->t_flagsext |= TF_IN_FASTRECOV;
+-                    if(tp->t_flags & TF_SACK_PERMIT) {
+-                        /*
+-                         * With SACK (RFC 6675 section 5): retransmit
+-                         * the first segment, then send as NextSeg()
+-                         * says, within cwnd - pipe, or what PRR (RFC
+-                         * 6937) allows when it is on.
+-                         */
+-                        u_long sent;
+-
+-                        tp->snd_highrxt = tp->snd_una;
+-                        if(tcp_do_prr) {
+-                            tp->t_flagsext |= TF_PRR;
+-                            tp->snd_prr_out = 0;
+-                            tp->snd_prr_delivered = 0;
+-                            tp->snd_prr_recover_fs =
+-                                tp->snd_max - tp->snd_una;
+-                        }
+-                        sent = tcp_sack_send(tp, tp->snd_una, tp->t_maxseg);
+-                        if(sent) {
+-                            tp->snd_highrxt = tp->snd_una + sent;
+-                            tcpstat.tcps_sack_rexmits++;
+-                        }
+-                        tcp_sack_recover(tp, tp->snd_sacked > osacked ?
+-                                     tp->snd_sacked - osacked : 0);
+-                    } else {
++                    {
+                         /*
+                          * Without SACK: retransmit snd_una, then
+                          * inflate cwnd by the segments the receiver
+@@ -2205,6 +2244,12 @@ process_ACK:
+             long delivered = (long)acked + (long)tp->snd_sacked - (long)osacked;
+ 
+             tcp_sack_recover(tp, delivered > 0 ? (u_long)delivered : 0);
++        } else if(tcp_rack_on(tp) && !(tp->t_flagsext & TF_IN_FASTRECOV) &&
++                  SEQ_GT(tp->t_rack_lost, tp->snd_una)) {
++            /* RACK found a hole lost: recovery starts on this ACK */
++            long delivered = (long)acked + (long)tp->snd_sacked - (long)osacked;
++
++            tcp_sack_enter(tp, delivered > 0 ? (u_long)delivered : 0);
+         }
+ 
+         switch(tp->t_state) {
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+index 01aec98e83114df5a2ae28d23fd051632b1a687e..4332d1a0443e9fba10e399e888fc5b7bf1eb3672 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+@@ -769,6 +769,10 @@ skip_sack:
+         if(len > 0 && SEQ_GEQ(startseq, tp->snd_max))
+             ecn_ect = 1;
+ 
++        /* RACK (RFC 8985): when this data left (tcp_rack.c) */
++        if(len > 0)
++            tcp_rack_sent(tp, startseq, startseq + len, SEQ_LT(startseq, tp->snd_max));
++
+         /*
+          * PRR (RFC 6937): count every data byte transmitted during a
+          * recovery episode (new data and retransmissions alike).
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_rack.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_rack.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..6278632a2188877deb5e7408c98f0398a5cf86ef
+--- /dev/null
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_rack.c
+@@ -0,0 +1,297 @@
++/*
++ * Copyright (C) 2026 The AROS Dev Team
++ *
++ * RACK, Recent ACKnowledgment (RFC 8985 section 6): loss detection by time.
++ *
++ * A segment is lost when one sent after it has been delivered (acknowledged
++ * or SACKed) and more than RACK.rtt + reo_wnd has passed since it was sent:
++ * not because DupThresh segments above it were SACKed (RFC 6675's IsLost()),
++ * which takes a reordering of three segments for a loss and cannot tell
++ * that a retransmission was lost too. reo_wnd, the reordering the
++ * connection tolerates, is min_RTT / 4 (at most SRTT), times a multiplier
++ * that each D-SACK grows; 0 before any reordering has been seen, once in
++ * recovery or with DupThresh segments SACKed - DupThresh's own timing.
++ *
++ * The send buffer is a byte stream, so the send times live in a map of its
++ * own: t_xmap, ranges of the sequence space with the time each was last
++ * sent and whether that was a retransmission (tcp_rack_sent(), from
++ * tcp_output()), split at the cumulative ACK and the scoreboard's edges as
++ * ACKs come (a window often leaves in one millisecond, one range), merged
++ * from the oldest end when full. tcp_rack_ack() marks what was delivered,
++ * takes RACK.xmit_ts and RACK.rtt from the most recently sent of it - a
++ * retransmission only if the timestamp echoed is its own (Karn) - and sets
++ * t_rack_lost: the holes below it are lost. RFC 6675 NextSeg()/SetPipe()
++ * use it in place of DupThresh (tcp_sack_lostbound()), and loss recovery
++ * starts when it is above snd_una, on any ACK. A retransmission found lost
++ * is sent again (snd_highrxt moves back to it).
++ *
++ * Not done: the reordering timer (section 6.2.6) - a loss is found on the
++ * next ACK, or by the tail loss probe or the RTO when none comes.
++ * net.inet.tcp.rack turns RACK off: DupThresh again.
++ */
++
++#include <conf.h>
++
++#include <sys/param.h>
++#include <sys/systm.h>
++#include <sys/socket.h>
++
++#include <netinet/in.h>
++#include <netinet/in_systm.h>
++#include <netinet/ip.h>
++#include <netinet/tcp.h>
++#include <netinet/tcp_seq.h>
++#include <netinet/tcp_timer.h>
++#include <netinet/tcp_var.h>
++
++int tcp_do_rack = 1;
++
++#define RACK_MULT_MAX   16
++
++int
++tcp_rack_on(const struct tcpcb *tp)
++{
++    return tcp_do_rack && (tp->t_flags & TF_SACK_PERMIT);
++}
++
++/* where entry i starts */
++static tcp_seq
++xr_start(const struct tcpcb *tp, int i)
++{
++    return i ? tp->t_xmap[i - 1].end : tp->t_xmap_start;
++}
++
++/* Make room for one entry: merge the two oldest. 0 if there is no pair. */
++static int
++xr_compact(struct tcpcb *tp)
++{
++    struct tcp_xrec *a = &tp->t_xmap[0], *b = &tp->t_xmap[1];
++    int i;
++
++    if(tp->t_xmap_n < 2)
++        return 0;
++    b->ts = (int)(a->ts - b->ts) > 0 ? a->ts : b->ts;
++    b->flags = ((a->flags | b->flags) & XR_RETX) | (a->flags & b->flags & XR_DELIV);
++    for(i = 0; i < tp->t_xmap_n - 1; i++)
++        tp->t_xmap[i] = tp->t_xmap[i + 1];
++    tp->t_xmap_n--;
++    return 1;
++}
++
++/* An entry boundary at seq. 0 if there was no room. */
++static int
++xr_split(struct tcpcb *tp, tcp_seq seq)
++{
++    int i;
++
++    for(i = 0; i < tp->t_xmap_n; i++) {
++        if(SEQ_LEQ(seq, xr_start(tp, i)))
++            return 1;
++        if(SEQ_LT(seq, tp->t_xmap[i].end))
++            break;
++    }
++    if(i == tp->t_xmap_n)
++        return 1;                       /* beyond the map */
++    if(tp->t_xmap_n == TCP_XMAP_LEN) {
++        if(!xr_compact(tp))
++            return 0;
++        return xr_split(tp, seq);       /* the indices moved */
++    }
++    {
++        int j;
++
++        for(j = tp->t_xmap_n; j > i; j--)
++            tp->t_xmap[j] = tp->t_xmap[j - 1];
++    }
++    tp->t_xmap[i].end = seq;
++    tp->t_xmap_n++;
++    return 1;
++}
++
++/* Drop what the cumulative ACK has passed. */
++static void
++xr_prune(struct tcpcb *tp, tcp_seq ack)
++{
++    int i = 0;
++
++    while(i < tp->t_xmap_n && SEQ_LEQ(tp->t_xmap[i].end, ack))
++        i++;
++    if(i) {
++        int j;
++
++        for(j = i; j < tp->t_xmap_n; j++)
++            tp->t_xmap[j - i] = tp->t_xmap[j];
++        tp->t_xmap_n -= i;
++    }
++    if(SEQ_GT(ack, tp->t_xmap_start))
++        tp->t_xmap_start = ack;
++}
++
++/* [s, e) of data has just been sent, a retransmission if retx. */
++void
++tcp_rack_sent(struct tcpcb *tp, tcp_seq s, tcp_seq e, int retx)
++{
++    u_int32_t now;
++    tcp_seq last;
++
++    if(!tcp_rack_on(tp) || SEQ_GEQ(s, e))
++        return;
++    now = tcp_ms();
++    if(tp->t_xmap_n == 0)
++        tp->t_xmap_start = s;
++    last = tp->t_xmap_n ? tp->t_xmap[tp->t_xmap_n - 1].end : tp->t_xmap_start;
++    if(SEQ_LT(s, last)) {
++        /* sent again: what lies in the map takes this time */
++        tcp_seq to = SEQ_LT(e, last) ? e : last;
++
++        if(SEQ_LT(s, tp->t_xmap_start))
++            s = tp->t_xmap_start;
++        if(SEQ_LT(s, to) && xr_split(tp, s) && xr_split(tp, to)) {
++            int i;
++
++            for(i = 0; i < tp->t_xmap_n; i++) {
++                if(SEQ_GEQ(xr_start(tp, i), s) && SEQ_LEQ(tp->t_xmap[i].end, to)) {
++                    tp->t_xmap[i].ts = now;
++                    tp->t_xmap[i].flags = XR_RETX;
++                }
++            }
++        }
++        if(SEQ_LEQ(e, last))
++            return;
++        s = last;                       /* and new data beyond */
++        retx = 0;
++    }
++    if(tp->t_xmap_n && tp->t_xmap[tp->t_xmap_n - 1].ts == now &&
++            tp->t_xmap[tp->t_xmap_n - 1].flags == (retx ? XR_RETX : 0)) {
++        tp->t_xmap[tp->t_xmap_n - 1].end = e;
++        return;
++    }
++    if(tp->t_xmap_n == TCP_XMAP_LEN && !xr_compact(tp))
++        return;
++    if(tp->t_xmap_n == 0)
++        tp->t_xmap_start = s;
++    tp->t_xmap[tp->t_xmap_n].end = e;
++    tp->t_xmap[tp->t_xmap_n].ts = now;
++    tp->t_xmap[tp->t_xmap_n].flags = retx ? XR_RETX : 0;
++    tp->t_xmap_n++;
++}
++
++/* RFC 8985 section 6.2.4 */
++static u_int32_t
++rack_reo_wnd(const struct tcpcb *tp)
++{
++    u_int32_t w, srtt = tp->t_srtt >> TCP_RTT_SHIFT;
++
++    if(!tp->t_rack_reord && ((tp->t_flagsext & TF_IN_FASTRECOV) || tp->t_rxtshift ||
++            tp->snd_sacked >= (u_long)tcprexmtthresh * tp->t_maxseg))
++        return 0;
++    w = tp->t_rack_minrtt / 4 * (tp->t_rack_mult ? tp->t_rack_mult : 1);
++    if(srtt && w > srtt)
++        w = srtt;
++    return w;
++}
++
++/* Is [s, e) wholly within a scoreboard range? */
++static int
++xr_sacked(const struct tcpcb *tp, tcp_seq s, tcp_seq e)
++{
++    int i;
++
++    for(i = 0; i < tp->t_num_sack_blks; i++)
++        if(SEQ_GEQ(s, tp->t_sack_blks[i].start) && SEQ_LEQ(e, tp->t_sack_blks[i].end))
++            return 1;
++    return 0;
++}
++
++/*
++ * An ACK, its SACK blocks already in the scoreboard (tcp_sack_update()),
++ * before snd_una moves to ack.
++ */
++void
++tcp_rack_ack(struct tcpcb *tp, const struct tcpopt *to, tcp_seq ack)
++{
++    u_int32_t now, echo = 0;
++    tcp_seq lost, fack = tp->t_rack_end;
++    int i;
++
++    if(!tcp_rack_on(tp))
++        return;
++    if(SEQ_LT(ack, tp->snd_una))
++        ack = tp->snd_una;
++    now = tcp_ms();
++    if((to->to_flag & TOF_TS) && to->to_tsecr)
++        echo = to->to_tsecr - tp->t_ts_offset;
++
++    /* a D-SACK (RFC 2883): a segment came twice - reordering, or a
++     * needless retransmission; widen the window (section 6.2.4) */
++    if(tcp_dsack_block(to, ack, NULL)) {
++        tp->t_rack_reord = 1;
++        if(tp->t_rack_mult < RACK_MULT_MAX)
++            tp->t_rack_mult = (tp->t_rack_mult ? tp->t_rack_mult : 1) + 1;
++    }
++
++    /* exact edges: what this ACK delivered is whole entries */
++    (void)xr_split(tp, ack);
++    for(i = 0; i < tp->t_num_sack_blks; i++) {
++        (void)xr_split(tp, tp->t_sack_blks[i].start);
++        (void)xr_split(tp, tp->t_sack_blks[i].end);
++    }
++
++    for(i = 0; i < tp->t_xmap_n; i++) {
++        struct tcp_xrec *x = &tp->t_xmap[i];
++        tcp_seq s = xr_start(tp, i);
++
++        if(x->flags & XR_DELIV)
++            continue;
++        if(!SEQ_LEQ(x->end, ack) && !xr_sacked(tp, s, x->end))
++            continue;
++        x->flags |= XR_DELIV;
++        if((x->flags & XR_RETX) && (!echo || (int)(echo - x->ts) < 0))
++            continue;                   /* which copy arrived is unknown */
++        if(!(x->flags & XR_RETX) && tp->t_rack_ts && SEQ_LT(x->end, fack))
++            tp->t_rack_reord = 1;       /* delivered after one sent later */
++        if((int)(x->ts - tp->t_rack_ts) > 0 || tp->t_rack_ts == 0 ||
++                (x->ts == tp->t_rack_ts && SEQ_GT(x->end, tp->t_rack_end))) {
++            tp->t_rack_ts = x->ts ? x->ts : 1;
++            tp->t_rack_end = x->end;
++            tp->t_rack_rtt = now - x->ts;
++            if(tp->t_rack_minrtt == 0 || tp->t_rack_rtt < tp->t_rack_minrtt)
++                tp->t_rack_minrtt = tp->t_rack_rtt ? tp->t_rack_rtt : 1;
++        }
++    }
++    xr_prune(tp, ack);
++
++    /* section 6.2.5: lost if sent before RACK.xmit_ts and not delivered
++     * within RACK.rtt + reo_wnd of being sent */
++    lost = ack;
++    if(tp->t_rack_ts) {
++        u_int32_t reo = rack_reo_wnd(tp);
++
++        for(i = 0; i < tp->t_xmap_n; i++) {
++            struct tcp_xrec *x = &tp->t_xmap[i];
++
++            if(x->flags & XR_DELIV)
++                continue;
++            if(!((int)(x->ts - tp->t_rack_ts) < 0 ||
++                    (x->ts == tp->t_rack_ts && SEQ_LT(x->end, tp->t_rack_end))))
++                continue;
++            /* past RACK.rtt + reo_wnd, by more than the 1 ms the clock
++             * can be off in each (RFC 8985 compares in its own clock's
++             * units; tcp_ms() truncates both the RTT and the elapsed time) */
++            if((int)(now - (x->ts + tp->t_rack_rtt + reo)) <= 0)
++                continue;
++            if(SEQ_GT(x->end, lost))
++                lost = x->end;
++            if((x->flags & XR_RETX) && SEQ_GT(tp->snd_highrxt, xr_start(tp, i)))
++                tp->snd_highrxt = xr_start(tp, i);  /* lost again: resend */
++        }
++    }
++    tp->t_rack_lost = lost;
++}
++
++/* After an RTO: nothing is known lost by RACK until the next ACK. */
++void
++tcp_rack_reset(struct tcpcb *tp)
++{
++    tp->t_rack_lost = tp->snd_una;
++}
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+index 057754b63e87beccfed20b410f1631edb41124b2..85d3b4fb9decbff74a6e7498f95b3026463d5b10 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+@@ -320,6 +320,7 @@ int timer;
+             break;
+         }
+         tp->t_flagsext &= ~TF_TLP;          /* an RTO ends the probe's episode */
++        tcp_rack_reset(tp);
+         D(bug("[AROSTCP:TCP] %s: REXMT timer fired: tp=0x%p state=%d "
+               "rxtshift=%d snd_una=%lu snd_nxt=%lu snd_max=%lu\n",
+               __func__, tp, tp->t_state, tp->t_rxtshift,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
+index f83777917a7a236be0bffe6702c08e3f03c253ce..4f2dcf5430c9381668aece02b0bc573650786932 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_usrreq.c
+@@ -972,6 +972,16 @@ size_t newlen;
+             tcp_rexmit_min = v;
+         return (error);
+     }
++    case TCPCTL_RACK: {
++        int v = tcp_do_rack, error;
++
++        error = sysctl_int(oldp, oldlenp, newp, newlen, &v);
++        if(error == 0 && (v < 0 || v > 1))
++            error = EINVAL;
++        if(error == 0)
++            tcp_do_rack = v;
++        return (error);
++    }
+     case TCPCTL_TLP: {
+         int v = tcp_do_tlp, error;
+ 

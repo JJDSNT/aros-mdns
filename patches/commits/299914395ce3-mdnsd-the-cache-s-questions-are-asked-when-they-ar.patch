@@ -1,0 +1,151 @@
+From 299914395ce3777e7015c8ce1a17577aaefbd146 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 16 Nov 2026 15:29:11 -0300
+Subject: mdnsd: the cache's questions are asked when they are due
+
+A new question - the first look-up of a name - was to be asked 20-120 ms
+after it came (RFC 6762 section 5.2), but nothing woke mdnsd for it: the
+loop waits a second when idle, and the shorter waits are only for probing
+and for answers to send. The first query went out about a second late,
+and a look-up of a name the cache did not have took 1.25 s instead of
+about 0.3. The cache's refreshes (80-95 % of a record's life) and the end
+of a record's life were late by up to a second the same way.
+
+mdnsCacheTick() gives when the next of those is - a question's next
+query, a record's refresh or its end - as the turn left them, and the loop
+waits no longer than until the soonest of that and the operations'
+deadlines. Without a socket no question is asked, and none is counted.
+
+tests/mdns/timing.sh, against names the host's Avahi publishes, from the
+capture: the first query 998-1003 ms after the look-up before, 19-119 ms
+now; such a look-up 1255-1260 ms before, 280-394 ms now; a missing name
+2995-3020 ms. The probes and announcements of the host's name are as
+before.
+---
+ workbench/network/mdns/mdns_cache.c | 38 +++++++++++++++++++++++++----
+ workbench/network/mdns/mdnsd.c      |  4 +--
+ workbench/network/mdns/mdnsd.h      |  2 +-
+ 3 files changed, 36 insertions(+), 8 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_cache.c b/workbench/network/mdns/mdns_cache.c
+index 2af819a9d477e62f0c2c4d33d19e4d3209b4ddfb..61e2441ffe83fe962f8f38d8f3075d54807d6e0a 100644
+--- a/workbench/network/mdns/mdns_cache.c
++++ b/workbench/network/mdns/mdns_cache.c
+@@ -485,18 +485,40 @@ refresh_at(struct MDNSCache *c, const struct MDNSCacheEntry *e)
+         random_ticks(c, 0, life / 50 + 1);
+ }
+ 
+-void
++/* When the next of the questions is to be asked (0: none). */
++static ULONG
++questions_next(const struct MDNSCache *c)
++{
++    const struct CacheQuestion *q;
++    ULONG soonest = 0;
++
++    for (q = (const struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         q->cq_Node.mln_Succ != NULL;
++         q = (const struct CacheQuestion *)q->cq_Node.mln_Succ) {
++        soonest = mdnsSooner(soonest, q->cq_Next);
++    }
++    return soonest;
++}
++
++/*
++ * The records whose time is up go, those due for a refresh are asked for
++ * again with the questions due, on each link in one query. Returns when the
++ * next of those is (mdnsTicks(), 0 for none), as this turn left them:
++ * mdnsd wakes for it - a question's first query 20-120 ms after it is
++ * asked (RFC 6762 section 5.2) - not on its next second.
++ */
++ULONG
+ mdnsCacheTick(struct MDNSDaemon *md)
+ {
+     struct MDNSCache *c = md->md_Cache;
+     struct MDNSCacheEntry *e, *next;
+     struct CacheQuestion *q;
+-    ULONG now = mdnsTicks();
++    ULONG now = mdnsTicks(), soonest = 0;
+     BOOL asking = FALSE;
+     LONG i;
+ 
+     if (c == NULL) {
+-        return;
++        return 0;
+     }
+     for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
+          (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
+@@ -506,6 +528,9 @@ mdnsCacheTick(struct MDNSDaemon *md)
+             drop(c, e);
+             continue;
+         }
++        if (!(e->ce_Flags & MDNS_CACHE_LOCAL) || e->ce_TTL == 0) {
++            soonest = mdnsSooner(soonest, e->ce_Expires);
++        }
+         if (e->ce_Flags & MDNS_CACHE_LOCAL || e->ce_Refresh >= 4 ||
+             e->ce_TTL < 2) {
+             continue;
+@@ -520,6 +545,8 @@ mdnsCacheTick(struct MDNSDaemon *md)
+                 e->ce_Flags |= CACHE_ASKING;
+                 asking = TRUE;
+             }
++        } else {
++            soonest = mdnsSooner(soonest, e->ce_Next);
+         }
+     }
+     if (md->md_Socket < 0) {
+@@ -528,7 +555,7 @@ mdnsCacheTick(struct MDNSDaemon *md)
+              e = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) {
+             e->ce_Flags &= ~CACHE_ASKING;
+         }
+-        return;
++        return soonest;                 /* no question asked without a socket */
+     }
+     for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
+          q->cq_Node.mln_Succ != NULL;
+@@ -537,7 +564,7 @@ mdnsCacheTick(struct MDNSDaemon *md)
+         asking |= q->cq_Asking;
+     }
+     if (!asking) {
+-        return;
++        return mdnsSooner(soonest, questions_next(c));
+     }
+     /* what is due on each link, together */
+     for (i = 0; i < md->md_IfCount; i++) {
+@@ -578,6 +605,7 @@ mdnsCacheTick(struct MDNSDaemon *md)
+         q->cq_Interval = q->cq_Interval * 2 > QUERY_MAX_INTERVAL ?
+             QUERY_MAX_INTERVAL : q->cq_Interval * 2;
+     }
++    return mdnsSooner(soonest, questions_next(c));
+ }
+ 
+ /* The host no longer holds a name (wire labels): its own records owned by
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 4bf87f68cf431ecd661f590b5035ae3b4bf5605d..60074240894fecfe143ba5baff59905e9fa9a7a3 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -423,9 +423,9 @@ main(void)
+ 
+         /* the cache first: what it drops is told to the operations that
+          * watch it, which then look again in their own turn */
+-        mdnsCacheTick(md);
++        soonest = mdnsCacheTick(md);
+         /* what is due next, as this turn left it */
+-        soonest = dnssdServerTick(md);
++        soonest = mdnsSooner(soonest, dnssdServerTick(md));
+         probing = FALSE;
+         if (running && md->md_Socket >= 0) {
+             /* the host's name first: no service is announced before it */
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index f20d96363ff255d44c3e14db94741082c86cedab..19dc4d2e3ab4349442ef1b7bb8a935b7e9aa4f10 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -278,7 +278,7 @@ BOOL mdnsCacheInit(struct MDNSDaemon *md);
+ void mdnsCacheFree(struct MDNSDaemon *md);
+ void mdnsCacheRecord(const struct MDNSDaemon *md, const UBYTE *pkt, LONG length,
+     LONG offset, ULONG link, BOOL local);
+-void mdnsCacheTick(struct MDNSDaemon *md);
++ULONG mdnsCacheTick(struct MDNSDaemon *md);
+ void mdnsCacheLinksChanged(const struct MDNSDaemon *md);
+ APTR mdnsCacheWatch(const struct MDNSDaemon *md, const UBYTE *name, UWORD type,
+     ULONG link, MDNSCacheNotify notify, APTR data);

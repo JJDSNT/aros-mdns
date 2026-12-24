@@ -1,0 +1,235 @@
+From ff487f14ad734dae4321f78eee1638ccba5f83cb Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 20 Nov 2026 06:10:02 -0300
+Subject: configure: --with-mesagl=no builds nothing from Mesa
+
+A build with the AROS toolchain always compiles Mesa: mesa3dgl.library,
+and EGL, GLU, gallium.library, gallium.hidd and the software renderers
+(softpipe, llvmpipe, lavapipe, zink), all from Mesa's sources, and
+configure has no way to leave them out: --with-mesagl only picks the
+version. A system that never draws in 3D, or a build made to test
+something else, pays for all of it.
+
+--with-mesagl=no now leaves all of them out. configure sets
+OPT_MESAGL_BUILD (yes, or no), and each of these targets joins its
+complete target through it, as mesa3dgl.library already did through
+AROS_TARGET_TOOLCHAIN. EGL and gallium.library leave the fixed list in
+workbench/libs/mmakefile for that. OPT_MESAGL is left empty, so the
+hardware drivers that need Mesa (-mesa$(OPT_MESAGL)) are not built
+either, as for a Mesa version they do not support. Mesa's headers are
+still installed, from mesa_def: gl.library, hostgl.library and Vulkan
+use them.
+
+Without the option nothing changes.
+
+configure is edited by hand, the same change as in configure.in.
+---
+ configure                              |  8 +++++++-
+ configure.in                           | 10 +++++++++-
+ workbench/hidds/gallium/mmakefile.src  |  3 ++-
+ workbench/hidds/lavapipe/mmakefile.src |  4 ++--
+ workbench/hidds/llvmpipe/mmakefile.src |  4 ++--
+ workbench/hidds/softpipe/mmakefile.src |  4 ++--
+ workbench/hidds/zink/mmakefile.src     |  4 ++--
+ workbench/libs/egl/mmakefile.src       |  2 ++
+ workbench/libs/gallium/mmakefile.src   |  2 ++
+ workbench/libs/glu/mmakefile.src       |  3 ++-
+ workbench/libs/mesa/mmakefile.src      |  4 ++--
+ workbench/libs/mmakefile               |  2 --
+ 12 files changed, 34 insertions(+), 16 deletions(-)
+
+diff --git a/configure b/configure
+index 1d190d3514852b4ddba4d51e546018364e075cf6..c4fb4e64aa480c0c3dfb69a3d60cd5d14ed17c80 100755
+--- a/configure
++++ b/configure
+@@ -1832,7 +1832,7 @@ Optional Packages:
+   --with-bootloader=NAME  Use a specific bootloader
+   --with-iconset=NAME     Use a specific Icon-set (default=Gorilla).
+   --with-theme=NAME       Use a specific GUI Theme
+-  --with-mesagl=family    Which version of MesaGL to build
++  --with-mesagl=family    Which version of MesaGL to build, or no for none
+                           (default=$default_mesagl_version)
+   --with-resolution=XRESxYRESxDEPTH
+                           Default resolution of the initial WorkbenchScreen
+@@ -12982,7 +12982,13 @@ fi
+ 
+ { printf '%s\n' "$as_me:${as_lineno-$LINENO}: result: $aros_mesagl" >&5
+ printf '%s\n' "$aros_mesagl" >&6; }
++aros_mesagl_build="yes"
++if test "$aros_mesagl" = "no"; then
++    aros_mesagl=""
++    aros_mesagl_build="no"
++fi
+ aros_target_options+="$export_newline""# Enable MesaGL$export_newline""OPT_MESAGL                    := $aros_mesagl$export_newline"
++aros_target_options+="$export_newline""# Build anything from MesaGL$export_newline""OPT_MESAGL_BUILD              := $aros_mesagl_build$export_newline"
+ 
+ # Find out if we are cross-compiling (i.e. if we can't use the host compiler
+ # for target code)
+diff --git a/configure.in b/configure.in
+index a4fe76c71ac278866f0741d659d39311ce917e58..7dee2894f93cc28619246b9b9ae398929df8fe81 100644
+--- a/configure.in
++++ b/configure.in
+@@ -3118,9 +3118,17 @@ fi
+ AC_MSG_RESULT($aros_target_guitheme)
+ 
+ AC_MSG_CHECKING([which version of mesa to build ...])
+-AC_ARG_WITH(mesagl,AS_HELP_STRING([--with-mesagl=family],[Which version of MesaGL to build (default=$default_mesagl_version)]),aros_mesagl="$withval",aros_mesagl="$default_mesagl_version")
++AC_ARG_WITH(mesagl,AS_HELP_STRING([--with-mesagl=family],[Which version of MesaGL to build, or no for none (default=$default_mesagl_version)]),aros_mesagl="$withval",aros_mesagl="$default_mesagl_version")
+ AC_MSG_RESULT($aros_mesagl)
++dnl no: nothing compiled from Mesa (mesa3dgl, egl, glu, gallium, the
++dnl gallium drivers). Its headers are still installed, from mesa_def.
++aros_mesagl_build="yes"
++if test "$aros_mesagl" = "no"; then
++    aros_mesagl=""
++    aros_mesagl_build="no"
++fi
+ aros_target_options+="$export_newline""# Enable MesaGL$export_newline""OPT_MESAGL                    := $aros_mesagl$export_newline"
++aros_target_options+="$export_newline""# Build anything from MesaGL$export_newline""OPT_MESAGL_BUILD              := $aros_mesagl_build$export_newline"
+ 
+ # Find out if we are cross-compiling (i.e. if we can't use the host compiler
+ # for target code)
+diff --git a/workbench/hidds/gallium/mmakefile.src b/workbench/hidds/gallium/mmakefile.src
+index 28fa8a6441c3187d5d0a2b637929bd0c2980ec11..47e888063feb5aa684794bc74d0ac96588fe1e43 100644
+--- a/workbench/hidds/gallium/mmakefile.src
++++ b/workbench/hidds/gallium/mmakefile.src
+@@ -13,7 +13,8 @@ HIDD_GALLIUM_FILES := gallium_init gallium_class
+ #MM includes-copy
+ %copy_includes path=hidd dir=include
+ 
+-#MM- workbench-hidds: hidd-gallium
++#MM- workbench-hidds: hidd-gallium-$(OPT_MESAGL_BUILD)
++#MM- hidd-gallium-yes : hidd-gallium
+ #MM hidd-gallium : includes mesa3dgl-linklibs
+ 
+ USER_INCLUDES += \
+diff --git a/workbench/hidds/lavapipe/mmakefile.src b/workbench/hidds/lavapipe/mmakefile.src
+index 8aaff0c0527059145e7d971fb567ff4b9a291625..3f10dd6ad0c1cca37eabbf92ef9ebd4e3a9c94c3 100644
+--- a/workbench/hidds/lavapipe/mmakefile.src
++++ b/workbench/hidds/lavapipe/mmakefile.src
+@@ -58,8 +58,8 @@ LAVAPIPE_HIDD_FILES := \
+ 
+ # lavapipe sits on llvmpipe, which needs the target-side LLVM libraries;
+ # those only exist with the llvm toolchain family.
+-#MM- workbench-hidds : hidd-lavapipe-$(AROS_TOOLCHAIN)-$(AROS_TARGET_TOOLCHAIN)
+-#MM- hidd-lavapipe-llvm-yes : hidd-lavapipe
++#MM- workbench-hidds : hidd-lavapipe-$(AROS_TOOLCHAIN)-$(OPT_MESAGL_BUILD)-$(AROS_TARGET_TOOLCHAIN)
++#MM- hidd-lavapipe-llvm-yes-yes : hidd-lavapipe
+ 
+ #MM hidd-lavapipe : includes hidd-vulkan mesa3dgl-linklibs linklibs-libatomic workbench-libs-z-linklib \
+ #MM     mesa3d-linklib-lavapipe mesa3d-linklib-vulkan-runtime mesa3d-linklib-vulkan-wsi \
+diff --git a/workbench/hidds/llvmpipe/mmakefile.src b/workbench/hidds/llvmpipe/mmakefile.src
+index 820db7c8f58f23fe9f620714a1ff79604b1a494e..6a73491a751e48bdc6bcb6341f9300a741b2d819 100644
+--- a/workbench/hidds/llvmpipe/mmakefile.src
++++ b/workbench/hidds/llvmpipe/mmakefile.src
+@@ -39,8 +39,8 @@ LLVMPIPE_HIDD_FILES := \
+ 
+ # llvmpipe needs the target-side LLVM libraries, which are only built with the
+ # llvm toolchain family; skip it entirely on gnu toolchain builds.
+-#MM- workbench-hidds : hidd-llvmpipe-$(AROS_TOOLCHAIN)-$(AROS_TARGET_TOOLCHAIN)
+-#MM- hidd-llvmpipe-llvm-yes : hidd-llvmpipe
++#MM- workbench-hidds : hidd-llvmpipe-$(AROS_TOOLCHAIN)-$(OPT_MESAGL_BUILD)-$(AROS_TARGET_TOOLCHAIN)
++#MM- hidd-llvmpipe-llvm-yes-yes : hidd-llvmpipe
+ 
+ #MM hidd-llvmpipe : includes hidd-gallium mesa3dgl-linklibs linklibs-libatomic mesa3d-linklib-llvmpipe mesa3d-linklib-galliumdrawllvm mesa3d-linklib-galliumtess
+ 
+diff --git a/workbench/hidds/softpipe/mmakefile.src b/workbench/hidds/softpipe/mmakefile.src
+index 137187ab28a5916d6612232cbf7f2a4c14fd77d3..2725ee4ef2e000f8cb5d278344515b9ca4ae690b 100644
+--- a/workbench/hidds/softpipe/mmakefile.src
++++ b/workbench/hidds/softpipe/mmakefile.src
+@@ -44,8 +44,8 @@ C_SOURCES := \
+              sp_tile_cache.c
+ endif
+ 
+-#MM- workbench-hidds : hidd-softpipe-$(AROS_TARGET_TOOLCHAIN)
+-#MM- hidd-softpipe-yes : hidd-softpipe
++#MM- workbench-hidds : hidd-softpipe-$(OPT_MESAGL_BUILD)-$(AROS_TARGET_TOOLCHAIN)
++#MM- hidd-softpipe-yes-yes : hidd-softpipe
+ 
+ #MM hidd-softpipe: includes hidd-gallium mesa3dgl-linklibs linklibs-libatomic linklibs-gallium_softpipe
+ #MM linklibs-gallium_softpipe : mesa3dgl-linklibs
+diff --git a/workbench/hidds/zink/mmakefile.src b/workbench/hidds/zink/mmakefile.src
+index f5198191c002170e70d392883a34beeda8b96374..05931df2cf4f90335c01f3b6aa7da9e9e2aa8877 100644
+--- a/workbench/hidds/zink/mmakefile.src
++++ b/workbench/hidds/zink/mmakefile.src
+@@ -9,8 +9,8 @@ ZINK_GENDIR := $(top_builddir)/src/gallium/drivers/zink
+ VK_RT_GENDIR := $(top_builddir)/src/vulkan/runtime
+ VK_UTIL_GENDIR := $(top_builddir)/src/vulkan/util
+ 
+-#MM- workbench-hidds : hidd-zink-$(AROS_TARGET_TOOLCHAIN)
+-#MM- hidd-zink-yes : hidd-zink
++#MM- workbench-hidds : hidd-zink-$(OPT_MESAGL_BUILD)-$(AROS_TARGET_TOOLCHAIN)
++#MM- hidd-zink-yes-yes : hidd-zink
+ 
+ #MM hidd-zink : includes hidd-gallium hidd-vulkan mesa3dgl-linklibs linklibs-libatomic mesa3d-linklib-zink mesa3d-linklib-vulkan-runtime
+ 
+diff --git a/workbench/libs/egl/mmakefile.src b/workbench/libs/egl/mmakefile.src
+index f5cc2fc019a021c007bd149ad278bae16a07f99e..5f933a50cfc0858c45c15d677f76ac36dae368c9 100644
+--- a/workbench/libs/egl/mmakefile.src
++++ b/workbench/libs/egl/mmakefile.src
+@@ -9,6 +9,8 @@ EGL_PATH = $(top_srcdir)/src/egl
+ # EGL — Mesa 26 (Makefile.sources removed; files listed explicitly)            #
+ ################################################################################
+ 
++#MM- workbench-libs-complete : workbench-libs-egl-$(OPT_MESAGL_BUILD)
++#MM- workbench-libs-egl-yes : workbench-libs-egl
+ #MM workbench-libs-egl : includes mesa3dgl-linklibs linklibs-libatomic
+ 
+ # Mesa EGL core (src/egl/main/*.c — no glvnd, no dispatch stubs)
+diff --git a/workbench/libs/gallium/mmakefile.src b/workbench/libs/gallium/mmakefile.src
+index 0d7b71eebf6d0fa01188f72b7e696a7b57b5d119..8767b3a745673ec27c15e6a4bb491cf121df3d14 100644
+--- a/workbench/libs/gallium/mmakefile.src
++++ b/workbench/libs/gallium/mmakefile.src
+@@ -5,6 +5,8 @@ include $(SRCDIR)/workbench/libs/mesa/mesa.cfg
+ 
+ GALLIUM_PATH = $(top_srcdir)/src/gallium
+ 
++#MM- workbench-libs-complete : workbench-libs-gallium-$(OPT_MESAGL_BUILD)
++#MM- workbench-libs-gallium-yes : workbench-libs-gallium
+ #MM workbench-libs-gallium : includes hidd-gallium linklibs-surfacetrack
+ 
+ USER_INCLUDES += \
+diff --git a/workbench/libs/glu/mmakefile.src b/workbench/libs/glu/mmakefile.src
+index e5708f085766e5021fb1e1af88ef4831c6ef1b98..05ec2d223d5186b720847c8fe56c0cf7e09dacad 100644
+--- a/workbench/libs/glu/mmakefile.src
++++ b/workbench/libs/glu/mmakefile.src
+@@ -7,7 +7,8 @@ include $(SRCDIR)/config/aros.cfg
+ # GLU                                                                          #
+ ################################################################################
+ 
+-#MM- workbench-libs-complete : workbench-libs-glu
++#MM- workbench-libs-complete : workbench-libs-glu-$(OPT_MESAGL_BUILD)
++#MM- workbench-libs-glu-yes : workbench-libs-glu
+ 
+ #MM workbench-libs-glu : includes workbench-libs-mesa-linklib workbench-libs-glu-fetch
+ #MM workbench-libs-glu-includes : workbench-libs-glu-fetch workbench-libs-glu-includes-copy
+diff --git a/workbench/libs/mesa/mmakefile.src b/workbench/libs/mesa/mmakefile.src
+index 539d4122d521cd77913fc3936c60bd1be6119fc2..7d810bc50ce55b23e964384bc7e6fa1de0453591 100644
+--- a/workbench/libs/mesa/mmakefile.src
++++ b/workbench/libs/mesa/mmakefile.src
+@@ -24,8 +24,8 @@ include $(SRCDIR)/$(CURDIR)/mesa.cfg
+ # Real Mesa3DGL.library rules...
+ #
+ 
+-#MM- workbench-libs-complete : mesa3dgl-library-$(AROS_TARGET_TOOLCHAIN)
+-#MM- mesa3dgl-library-yes : mesa3dgl-library
++#MM- workbench-libs-complete : mesa3dgl-library-$(OPT_MESAGL_BUILD)-$(AROS_TARGET_TOOLCHAIN)
++#MM- mesa3dgl-library-yes-yes : mesa3dgl-library
+ #MM- workbench-libs-mesa : mesa3dgl-library
+ 
+ #MM mesa3dgl-library : includes workbench-libs-dxtn-includes linklibs-galliumauxiliary workbench-libs-gallium-linklib mesa3dgl-linklibs mesa3dgl-library-env
+diff --git a/workbench/libs/mmakefile b/workbench/libs/mmakefile
+index e63e2e9b391def01e14e2f59bfe284aee496cfb6..1520bfa6b509ce706c8c662e27ba29a79ad63a2b 100644
+--- a/workbench/libs/mmakefile
++++ b/workbench/libs/mmakefile
+@@ -20,11 +20,9 @@ include $(SRCDIR)/config/aros.cfg
+ #MM     workbench-libs-decortheme \
+ #MM     workbench-libs-diskfont \
+ #MM     workbench-libs-dosrelative \
+-#MM     workbench-libs-egl \
+ #MM     workbench-libs-expat \
+ #MM     workbench-libs-freetype-complete \
+ #MM     workbench-libs-gadtools \
+-#MM     workbench-libs-gallium \
+ #MM     workbench-libs-icon \
+ #MM     workbench-libs-identify \
+ #MM     workbench-libs-iffparse \

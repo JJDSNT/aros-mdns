@@ -1,0 +1,60 @@
+From bbae7231114c6164df7ede6216315254beb45f57 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 16 Nov 2026 23:51:31 -0300
+Subject: mdnsd: restarting every service is recovery only
+
+What a rescan changed moves only what changed (mdnsRegLinksChanged());
+publishing every service anew is left for when the changes cannot be
+followed. It is no entry point of mdns_reg.c any more, but part of the
+link changes, where only that case reaches it.
+
+68000: -32 bytes of text.
+---
+ workbench/network/mdns/mdns_reg.c | 14 ++++++++------
+ workbench/network/mdns/mdnsd.h    |  1 -
+ 2 files changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index 2a5dd3c60fecfe214f78d481283aa8f6ef08549e..c585e9f076364773f397daa46b25fab461d8376e 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -905,11 +905,13 @@ answers_clear(struct MDNSDaemon *md)
+     md->md_AnswerPending = FALSE;
+ }
+ 
+-/* The links are not known any more (more changed than mdnsd could follow):
+- * every service is published anew, from its first probe, on every link
+- * (RFC 6762 section 8.1). */
+-void
+-mdnsRegRestartAll(struct MDNSDaemon *md)
++/* The links are not known any more - more changed than mdnsd could follow,
++ * which only a lack of memory for the list of changes brings: every service
++ * is published anew, from its first probe, on every link (RFC 6762 section
++ * 8.1). Recovery only; changes otherwise move what changed alone
++ * (mdnsRegLinksChanged()). */
++static void
++services_restart(struct MDNSDaemon *md)
+ {
+     struct Node *n;
+ 
+@@ -949,7 +951,7 @@ mdnsRegLinksChanged(struct MDNSDaemon *md,
+     size_t k;
+ 
+     if (changes == NULL || changes->overflow) {
+-        mdnsRegRestartAll(md);
++        services_restart(md);
+         return;
+     }
+     FOR_SERVICES(md, n) {
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index cfd7e3696e69f38cac095128838cee0bb8ee401b..7b5c722bd2c193cd9f2bad1727b52e1a5108cabc 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -471,7 +471,6 @@ void mdnsRegRemoveRef(struct MDNSDaemon *md, APTR ref);
+ void mdnsRegFree(struct MDNSDaemon *md);
+ ULONG mdnsRegTick(struct MDNSDaemon *md);
+ void mdnsRegAnnounceAll(struct MDNSDaemon *md);
+-void mdnsRegRestartAll(struct MDNSDaemon *md);
+ void mdnsRegLinksChanged(struct MDNSDaemon *md,
+     const struct dnssd_link_changes *changes);
+ void mdnsRegGoodbyeAll(struct MDNSDaemon *md);

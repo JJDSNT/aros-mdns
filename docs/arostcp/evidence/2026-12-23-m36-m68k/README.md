@@ -43,6 +43,35 @@ descriptors and was given up to 335 (AT-T12). That this is why the 62nd failed i
 The reference and `integration-3`: 300 connections opened, used and closed by the client, then 70 s; and the pool during `cunit-net-sendmem`.
 Summed up in the [brief](../../pool-architecture-brief.md).
 
+`arostcp-integration-5`, the other ways to close (`m5s-pool2`, `m5s-pool`; 300 connections, 600 PCBs, mbufs and clusters in use):
+
+| Closed by | In TIME_WAIT right after | mbufs in use, before / after | Left after 60 s |
+|---|---|---|---|
+| the server | 300 | 72 / 72 | 10 PCBs, those of the probe's own transfers |
+| both at once | 567 | 72 / 72 | 9 |
+
+Closed by both, most connections leave **both** ends in TIME_WAIT (simultaneous close, RFC 9293, 3.6), so twice the PCBs for a minute; without
+AT-P01 each would hold an mbuf. The pool grew to 225 and 249 KB with the probe's transfers of 1 MB and does not shrink.
+
+## 5. The whole suites
+
+`claude/arostcp-integration-5`, the same 93 programs everywhere. The stack is built from `1fafeed102`; the commits after it change tests only.
+
+| | Programs | Tests | |
+|---|---|---|---|
+| hosted x86_64, one CPU: `suite-x86_64.txt` | 97 runs of 93: 94 pass, 3 partial | **569 of 569** | |
+| hosted x86_64, SMP: `suite-x86_64-smp.txt` | 93 pass, 3 partial, 1 fails | **568 of 569** | `AUTOSIZE`, AT-T03, as before |
+| m68k with a network: `suite-m68k.txt` | 83 pass, 7 partial, 3 skip | **519 of 519** run | see below |
+
+- **m68k was not one run.** The first pass was partly INVALID and UNFINISHED; every program of such a guest was run again, and only valid, ended guests
+  count. Three tests were corrected on the way (AT-T11, AT-T13), and run again after it. `cunit-net-route6` had failed once before its correction.
+- Skipped on m68k: what needs a second interface (`nd6cache`, `mcastgone` and `prefix6if` whole; parts of `bindtodev6`, `mcast6if`, `pktinfo`, `pmtu6`),
+  and what is skipped on x86_64 as well (`modlib`, `modstop`, `netconfig`, AT-T05).
+- The reference was not run over the same m68k suite with a network: no failure was left to compare.
+- Two binaries were built just before their tests were committed (`tests_changes=2`); built again from the commit they are the same, byte for byte.
+- It is an emulated 68030, not an Amiga. **Not in this sum:** AT-M13, AT-M16 and the alias prefix ([order](../../../../patches/README.md#order-and-dependencies)).
+- The tools' controls pass, those that have to fail included (`validcheck.sh`, `skipcheck.sh`).
+
 ## `diagnosis/`: not evidence of qualification
 
 Runs that are UNFINISHED or INVALID, kept because they led to the cause. No number of theirs is used as a result.

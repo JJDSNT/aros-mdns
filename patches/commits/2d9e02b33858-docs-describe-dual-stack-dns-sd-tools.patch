@@ -1,0 +1,30 @@
+From 2d9e02b3385819747d8d9495ec4cfbb2b8d46976 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 6 Nov 2026 00:11:04 -0300
+Subject: docs: describe dual-stack DNS-SD tools
+
+---
+ workbench/network/mdns/README.md | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/workbench/network/mdns/README.md b/workbench/network/mdns/README.md
+index b0ed08dccb52cb1150600f7b62e5f2eafd72d26a..95247757dad77a0347e7a570836dbcba3beb714e 100644
+--- a/workbench/network/mdns/README.md
++++ b/workbench/network/mdns/README.md
+@@ -131,9 +131,13 @@ documented by the implemented functions are acted on in this release.
+ 
+ `dnssd -q name rrtype` prints the queued answers of a generic query until
+ Ctrl-C, and `dnssd -G v4 host` performs the bounded IPv4 lookup. `dnssd -Z`
+-uses a short SRV record query for each discovered instance, so its zone output
+-names the real SRV target and can use that name as the A owner; it never
+-invents either value from the instance name.
++uses the V2 discovery snapshot to print the real SRV priority, weight, port
++and target followed by every bounded A/AAAA address; it does not issue a
++second SRV query or invent an address owner from the instance name. `dnssd`
++browse/resolve modes, Nearby and Handshake require revision 41.8 and discover
++IPv4-only, IPv6-only and dual-stack services. They reject an older revision
++before calling the appended V2 vector. Other `dnssd` modes retain their
++existing version requirements.
+ 
+ ### Task lifetime and compatibility
+ 

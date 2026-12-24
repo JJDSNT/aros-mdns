@@ -52,9 +52,12 @@ Local leftovers to clean by hand: `.work/runs/cnt-*` and `msmp-*` (SMP guests; c
 - **Then AT-M22, M27, M23 and M24,** each on a branch (`claude/at-m22-ndstate`, `-m27-perlink`, `-m23-linkmtu`, `-m24-solicit`), in `claude/arostcp-integration-3` `b4d4e93ad8`: one CPU 557 of 557, SMP 556 (`AUTOSIZE`). [Evidence](../docs/arostcp/evidence/2026-12-23-m22-m27-m23-m24/README.md). Found by reading: AT-M34.
 - **Now: m68k.** There is a guest after all: Amiberry with the central pair's image, `tests/arostcp/run-m68k.sh`; the reference passes 44 tests over the loopback. The base for building our stack is `~/AROS-base-amiga-m68k-claude`. Next: the corrected stack there, the pool's measures, then the owner decides AT-P02/P03's architecture and the place of AT-M32 to M34.
 
-2026-12-23, late: **AT-M32 to M36 on the fork's side, m68k being qualified.** [Roadmap](../docs/arostcp/roadmap.md), 3g and 3h.
+2026-12-23, late: **AT-M32 to M36 qualified in `claude/arostcp-integration-5` `5a32868f9f`: x86_64 one CPU 569 of 569, SMP 568 (`AUTOSIZE`, AT-T03), emulated m68k with a network 519 of 519.** [Roadmap](../docs/arostcp/roadmap.md), 3g and 3h.
 
 - **AT-M36 is a regression of ours**, made by our upstream PR #2155 (2026-11-09): a connection without an answer gives up after 26 s instead of 100. Shown by experiment on the commit before it, on it, and after; the [genealogy](../docs/arostcp/defects.md#at-m36-inherited-order-our-regression) from 4.2BSD to FreeBSD's and NetBSD's corrections of 1998. It was the cause of the connections `cunit-net-sendmem` lost on m68k; the pool was not.
 - **m68k has a network now:** `GUEST_NET=1` of `run-m68k.sh`, an A2065 board. Three programs that needed `libnet.a` run too.
 - **Tests corrected:** AT-T11 (sized for a large machine), AT-T12 (`sock_wait()` above 63 descriptors).
 - **Input for the study of AT-P02 with AT-P03:** [brief](../docs/arostcp/pool-architecture-brief.md). The study itself is for a session of its own; no direction is chosen. Method asked by the owner: the history of the BSDs' solutions, not only their present code.
+- **Everything is kept here as patches**, and was rebuilt with the same commit IDs from a clone of the upstream alone: [patches](../patches/README.md). The fork may go.
+- **Next:** a sum with AT-M13, AT-M16 and the alias prefix, which integration-5 lacks (3i), then the study of AT-P02 with AT-P03. Upstream PRs wait for the owner; AT-M36, a regression of ours there, is suggested early.
+- Open: a real Amiga, byte vectors (Q3), a real Rust program, reloads under load on SMP, no binary release of the SDK pairs.

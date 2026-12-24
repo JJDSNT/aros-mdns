@@ -1,0 +1,281 @@
+From fdcdd2d8fbb30fbf1b8b879a16761b73303becc9 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 10 Nov 2026 15:27:33 -0300
+Subject: dhclient: decline an address another host uses (RFC 2131 section 3.1
+ (5))
+
+RFC 2131 has a DHCP client check the address it is given and send
+DHCPDECLINE when another host is using it; ISC dhclient leaves the check
+to its script (ARPCHECK), which exits non-zero for an address in use, and
+then declines the lease and starts over after decline_wait_time (10 s).
+On AROS the script is aros_apply_lease(), which never checked, and
+script_go() always returned 0: AROS took an address another host had.
+
+The stack now probes every new IPv4 address (RFC 5227, previous commit).
+For a new lease (BOUND, REBOOT) aros_apply_lease() waits for that,
+reading the address's flags with SIOCGIFAFLAG_IN every 0.1 s, at most
+15 s; an address that comes out IN_IFF_DUPLICATED is taken off again and
+the non-zero status script_go() now returns has dhclient decline it. On
+a stack without the ioctl the wait ends at once, as before.
+
+A lease's address can also be lost while in use: another host claims it
+twice within the stack's defence interval and the stack marks it
+duplicated (RFC 5227 section 2.4 (b), previous commit). dhclient now
+watches a routing socket and, on an RTM_NEWADDR for an interface it
+holds a lease on, reads the address's flags; a duplicated lease is
+given up as a DHCPNAK's would be, declined, and a new lease is asked for
+after decline_wait_time.
+
+aros-matter tests/ipv4/dhcp_decline_probe.py (a DHCP server on the host
+offering 192.168.166.50, which the host itself also holds, then .51):
+DISCOVER, OFFER, REQUEST, ACK of .50, DECLINE, then .51 offered,
+requested and bound. Master: bound to .50, with the host.
+With --claim, an intruder then claims .51, AROS's lease, twice a second
+apart: dhclient declines .51 and is bound to .52.
+---
+ .../network/common/dhcp/client/dhclient.c     | 170 +++++++++++++++++-
+ 1 file changed, 163 insertions(+), 7 deletions(-)
+
+diff --git a/workbench/network/common/dhcp/client/dhclient.c b/workbench/network/common/dhcp/client/dhclient.c
+index 52c60ae61e03b3a3b2f833c8cb2e2657a8760827..8a01ddb763f0b6911fd9f536b6e2577eefa1fe0a 100644
+--- a/workbench/network/common/dhcp/client/dhclient.c
++++ b/workbench/network/common/dhcp/client/dhclient.c
+@@ -79,6 +79,9 @@ int duid_v4 = 0;
+ int std_dhcid = 0;
+ 
+ int decline_wait_time = 10; /* Default to 10 secs per, RFC 2131, 3.1.5 */
++#if defined(__AROS__)
++static void aros_rtwatch_startup(void);
++#endif
+ 
+ /* ASSERT_STATE() does nothing now; it used to be
+    assert (state_is == state_shouldbe). */
+@@ -1028,6 +1031,11 @@ main(int argc, char **argv) {
+ 	if (no_daemon || nowait)
+ 		write_client_pid_file();
+ 
++#if defined(__AROS__)
++	/* a leased address the stack finds duplicated is declined */
++	aros_rtwatch_startup();
++#endif
++
+ 	/* Start dispatching packets and timeouts... */
+ 	dispatch();
+ 
+@@ -4753,7 +4761,144 @@ aros_apply_primary(int sock)
+ 	aros_applied = *best;
+ }
+ 
++/*
++ * A new address is tentative until the stack has probed it (RFC 5227,
++ * SIOCGIFAFLAG_IN): wait for that, at most 15 s, as other systems'
++ * dhclient-script checks with ARP (ARPCHECK). 1 if another host has it:
++ * the address is taken off again, and script_go()'s non-zero status has
++ * dhclient decline the lease (DHCPDECLINE, RFC 2131 section 3.1 (5)).
++ * A stack without the ioctl answers an error: no conflict.
++ */
++static int
++aros_addr_duplicated(int sock, const char *interface, const struct sockaddr_in *addr)
++{
++	struct ifreq ifr;
++	struct timespec tick = { 0, 100000000 };	/* 0.1 s */
++	int i;
++
++	for (i = 0; i < 150; i++) {
++		memset(&ifr, 0, sizeof(ifr));
++		snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", interface);
++		memcpy(&ifr.ifr_addr, addr, sizeof(*addr));
++		if (IoctlSocket(sock, SIOCGIFAFLAG_IN, (char *)&ifr) < 0)
++			return 0;
++		if (ifr.ifr_addrflags & IN_IFF_DUPLICATED) {
++			IoctlSocket(sock, SIOCDIFADDR, (char *)&ifr);
++			return 1;
++		}
++		if (!(ifr.ifr_addrflags & IN_IFF_TENTATIVE))
++			return 0;
++		nanosleep(&tick, NULL);
++	}
++	return 0;
++}
++
++/*
++ * The stack announces an address's change of state with RTM_NEWADDR on
++ * a routing socket. A leased address another host took while it was in
++ * use - its defence failed (RFC 5227 section 2.4), IN_IFF_DUPLICATED -
++ * is given up as a DHCPNAK's would be, declined, and a new lease is asked
++ * for after decline_wait_time.
++ */
++struct aros_rtwatch {
++	OMAPI_OBJECT_PREAMBLE;
++	int socket;
++};
++static omapi_object_type_t *dhcp_type_aros_rtwatch;
++static struct aros_rtwatch *aros_rtwatch;
++OMAPI_OBJECT_ALLOC(aros_rtwatch, struct aros_rtwatch, dhcp_type_aros_rtwatch)
++
++static int
++aros_rtwatch_readsocket(omapi_object_t *h)
++{
++	return ((struct aros_rtwatch *)h)->socket;
++}
++
++static int aros_lease_flags(struct client_state *client)
++{
++	struct ifreq ifr;
++	struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
++	int sock = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++	if (sock < 0)
++		return 0;
++	memset(&ifr, 0, sizeof(ifr));
++	snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", client->interface->name);
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	memcpy(&sin->sin_addr, client->active->address.iabuf, 4);
++	r = IoctlSocket(sock, SIOCGIFAFLAG_IN, (char *)&ifr);
++	CloseSocket(sock);
++	return r == 0 ? ifr.ifr_addrflags : 0;
++}
++
++static void aros_lease_lost(struct client_state *client)
++{
++	struct timeval tv;
++
++	log_info("%s: %s is in use by another host, declining it",
++		 client->interface->name, piaddr(client->active->address));
++	cancel_timeout(state_bound, client);
++	cancel_timeout(send_request, client);
++	script_init(client, "EXPIRE", NULL);
++	script_write_params(client, "old_", client->active);
++	script_write_requested(client);
++	if (client->alias)
++		script_write_params(client, "alias_", client->alias);
++	script_go(client);
++	make_decline(client, client->active);
++	send_decline(client);
++	destroy_client_lease(client->active);
++	client->active = NULL;
++	client->state = S_INIT;
++	tv.tv_sec = cur_tv.tv_sec + decline_wait_time;
++	tv.tv_usec = cur_tv.tv_usec;
++	add_timeout(&tv, state_init, client, 0, 0);
++}
++
++static isc_result_t
++aros_rtwatch_read(omapi_object_t *h)
++{
++	char buf[512];
++	const struct ifa_msghdr *ifam = (const struct ifa_msghdr *)buf;
++	struct interface_info *ip;
++	struct client_state *client;
++	int n = recv(((struct aros_rtwatch *)h)->socket, buf, sizeof(buf), 0);
++
++	if (n < (int)sizeof(*ifam) || ifam->ifam_type != RTM_NEWADDR)
++		return ISC_R_SUCCESS;
++	for (ip = interfaces; ip != NULL; ip = ip->next) {
++		if (if_nametoindex(ip->name) != ifam->ifam_index)
++			continue;
++		for (client = ip->client; client != NULL; client = client->next)
++			if (client->active != NULL &&
++			    (client->state == S_BOUND || client->state == S_RENEWING ||
++			     client->state == S_REBINDING) &&
++			    (aros_lease_flags(client) & IN_IFF_DUPLICATED))
++				aros_lease_lost(client);
++	}
++	return ISC_R_SUCCESS;
++}
++
+ static void
++aros_rtwatch_startup(void)
++{
++	if (omapi_object_type_register(&dhcp_type_aros_rtwatch, "aros-rtwatch",
++	    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, sizeof(struct aros_rtwatch),
++	    0, RC_MISC) != ISC_R_SUCCESS)
++		return;
++	aros_rtwatch_allocate(&aros_rtwatch, MDL);
++	aros_rtwatch->socket = socket(PF_ROUTE, SOCK_RAW, AF_INET);
++	if (aros_rtwatch->socket < 0) {
++		log_error("aros_rtwatch: routing socket: %m");
++		return;
++	}
++	if (omapi_register_io_object((omapi_object_t *)aros_rtwatch,
++	    aros_rtwatch_readsocket, 0, aros_rtwatch_read, 0, 0) != ISC_R_SUCCESS)
++		log_error("aros_rtwatch: cannot register the routing socket");
++}
++
++static int
+ aros_apply_lease(char **envp)
+ {
+ 	const char *reason     = env_lookup(envp, "reason");
+@@ -4765,11 +4910,11 @@ aros_apply_lease(char **envp)
+ 	const char *new_dns    = env_lookup(envp, "new_domain_name_servers");
+ 	const char *new_host   = env_lookup(envp, "new_host_name");
+ 	const char *new_domain = env_lookup(envp, "new_domain_name");
+-	int sock;
++	int sock, status = 0;
+ 
+ 	if (reason == NULL || interface == NULL) {
+ 		log_error("aros_apply_lease: missing reason or interface");
+-		return;
++		return 0;
+ 	}
+ 
+ 	bug("[dhclient] aros_apply_lease: reason=%s interface=%s ip=%s mask=%s gw=%s\n",
+@@ -4790,7 +4935,7 @@ aros_apply_lease(char **envp)
+ 	if (sock < 0) {
+ 		bug("[dhclient] aros_apply_lease: socket() failed errno=%d\n", errno);
+ 		log_error("aros_apply_lease: socket: %m");
+-		return;
++		return 0;
+ 	}
+ 
+ 	if (strcmp(reason, "BOUND")  == 0 ||
+@@ -4860,6 +5005,16 @@ aros_apply_lease(char **envp)
+ 				    new_ip, new_mask, interface);
+ 				log_info("aros_apply_lease: address %s/%s applied to %s",
+ 					 new_ip, new_mask, interface);
++				/* a new address: is another host using it? */
++				if ((strcmp(reason, "BOUND") == 0 ||
++				     strcmp(reason, "REBOOT") == 0) &&
++				    aros_addr_duplicated(sock, interface,
++					(struct sockaddr_in *)&ifar.ifra_addr)) {
++					log_info("aros_apply_lease: %s is in use on %s, declining",
++						 new_ip, interface);
++					status = 1;
++					goto done;
++				}
+ 			}
+ 		}
+ 
+@@ -5143,6 +5298,7 @@ aros_apply_lease(char **envp)
+ 
+ done:
+ 	CloseSocket(sock);
++	return status;
+ }
+ #endif /* __AROS__ */
+ 
+@@ -5225,11 +5381,11 @@ int script_go(struct client_state *client)
+ 		exit (0);
+ 	}
+ #else
+-	/* AROS does not support fork()/execve() - apply lease directly via ioctls */
+-	aros_apply_lease(envp);
++	/* AROS does not support fork()/execve() - apply lease directly via
++	 * ioctls; non-zero: the address is in use, decline it */
++	wstatus = aros_apply_lease(envp);
+ 	IGNORE_UNUSED(pid);
+ 	IGNORE_UNUSED(wpid);
+-	wstatus = 0;
+ #endif /* !__AROS__ */
+ 
+ 	if (client) {
+@@ -5252,7 +5408,7 @@ int script_go(struct client_state *client)
+ 
+     return (WEXITSTATUS(wstatus));
+ #else
+-    return 0;
++    return wstatus;
+ #endif /* !__AROS__ */
+ }
+ 

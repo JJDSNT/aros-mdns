@@ -1,0 +1,2147 @@
+From 852fd73a46317b651aeff8b833ebf88be82e1275 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 21 Nov 2026 07:24:29 -0300
+Subject: NetServices: a commodity to find, reach and share services on the
+ network
+
+What Nearby, Handshake and Share do in the shell, in one GadTools
+window, in Tools/Commodities:
+
+- Nearby lists the kinds of service on the network, or the services of
+  one kind, as they come and go; picking a kind lists its services,
+  picking a service puts it into Handshake.
+- Handshake tells how to reach a service: its host, its addresses
+  (IPv4 and IPv6), its port and its TXT items.
+- Share announces a service of this computer until it is stopped or the
+  commodity quits; the status line says the name it was announced
+  under, another one if a host had it.
+
+It comes from amigazen's Bonami commodity, rewritten on dnssd.library:
+its requests are operations of one session of its own, mdnsd signals
+the session's port, and the main loop reads the events in the
+commodity's task, between the window's and the broker's messages - no
+hook in another task and no polling. The browse is the tools' finder
+(sd_common), which resolves and follows what it finds: with the
+Handshake's resolve and the Share's registration, 23 operations, within
+the 24 a session is promised (checked by #error).
+
+The window is laid out in the screen's font, in the user's language:
+every gadget as wide as its longest text, the labels with room of their
+own. Nearby and Handshake are side by side, or one above the other when
+that is too wide; then with less room between gadgets and shorter
+lists, which fits a 640 x 256 screen; topaz 8 last. Closing the window
+hides it; a service shared stays shared, the browse ends.
+
+Hot key (CX_POPKEY, default "control alt n"), Exchange's Show, Hide and
+Remove, CX_PRIORITY and CX_POPUP, from the shell or as tool types. Its
+words are in DNSSD.catalog with the tools'. Gorilla icon, small and
+medium, from Computers/Networked_Amiga.
+
+m68k, -Os: 26064 bytes of text; largest frame 560 bytes.
+---
+ .../Tools/Commodities/NetServices.info.src    |   6 +
+ .../AROS/Tools/Commodities/NetServices.png    | Bin 0 -> 6685 bytes
+ .../AROS/Tools/Commodities/mmakefile.src      |   2 +-
+ .../Tools/Commodities/NetServices.info.src    |   6 +
+ .../AROS/Tools/Commodities/NetServices.png    | Bin 0 -> 4610 bytes
+ .../AROS/Tools/Commodities/mmakefile.src      |   2 +-
+ workbench/network/mdns/commodity/discovery.c  | 543 ++++++++++++
+ workbench/network/mdns/commodity/main.c       | 281 ++++++
+ .../network/mdns/commodity/mmakefile.src      |  20 +
+ .../network/mdns/commodity/netservices.h      | 124 +++
+ workbench/network/mdns/commodity/window.c     | 801 ++++++++++++++++++
+ 11 files changed, 1783 insertions(+), 2 deletions(-)
+ create mode 100644 images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.info.src
+ create mode 100644 images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.png
+ create mode 100644 images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.info.src
+ create mode 100644 images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.png
+ create mode 100644 workbench/network/mdns/commodity/discovery.c
+ create mode 100644 workbench/network/mdns/commodity/main.c
+ create mode 100644 workbench/network/mdns/commodity/mmakefile.src
+ create mode 100644 workbench/network/mdns/commodity/netservices.h
+ create mode 100644 workbench/network/mdns/commodity/window.c
+
+diff --git a/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.info.src b/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.info.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..00eb126946d94e52e3896111555cd6c382d6c70b
+--- /dev/null
++++ b/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.info.src
+@@ -0,0 +1,6 @@
++TYPE  = TOOL
++STACK = 8192
++TOOLTYPE = "CX_PRIORITY=0"
++TOOLTYPE = "CX_POPKEY=control alt n"
++TOOLTYPE = "CX_POPUP=NO"
++TOOLTYPE = "DONOTWAIT"
+diff --git a/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.png b/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/NetServices.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..07bbb5abfcfe92829d93f77453d0d8cc6982d4b1
+GIT binary patch
+literal 6685
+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
+QfD-_fXPSyN@-N=}56peXmjD0&
+
+literal 0
+HcmV?d00001
+
+diff --git a/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/mmakefile.src b/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/mmakefile.src
+index e86c9dea28483765e0cd181d31742981d76d2abb..c359bd8fb75f9301fee7f65bead616fd19ae42ff 100644
+--- a/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/mmakefile.src
++++ b/images/IconSets/Gorilla/Icons/Medium/AROS/Tools/Commodities/mmakefile.src
+@@ -3,7 +3,7 @@
+ include $(SRCDIR)/config/aros.cfg
+ 
+ ICONS := AltKeyQ ASCIITable AutoPoint Blanker ClickToFront DepthMenu Exchange \
+-         FKey NoCapsLock Opaque  
++         FKey NetServices NoCapsLock Opaque
+ 
+ #MM- iconset-Gorilla-wbench-icons-aros-clean : iconset-Gorilla-wbench-icons-aros-tools-commodities-clean
+ #MM- iconset-Gorilla-wbench-icons-aros : iconset-Gorilla-wbench-icons-aros-tools-commodities
+diff --git a/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.info.src b/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.info.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..00eb126946d94e52e3896111555cd6c382d6c70b
+--- /dev/null
++++ b/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.info.src
+@@ -0,0 +1,6 @@
++TYPE  = TOOL
++STACK = 8192
++TOOLTYPE = "CX_PRIORITY=0"
++TOOLTYPE = "CX_POPKEY=control alt n"
++TOOLTYPE = "CX_POPUP=NO"
++TOOLTYPE = "DONOTWAIT"
+diff --git a/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.png b/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/NetServices.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..023cadf9f3824f4c0fe3474fabed4b421c11cf72
+GIT binary patch
+literal 4610
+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
+S>E++E9S}m-K&Jw36Y+l~`r<kO
+
+literal 0
+HcmV?d00001
+
+diff --git a/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/mmakefile.src b/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/mmakefile.src
+index ba5cbfd8f270d2a57ab8a43a17483a7608961f41..a80444804d83447c06b7e32ebc2e13481cf49b3d 100644
+--- a/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/mmakefile.src
++++ b/images/IconSets/Gorilla/Icons/Small/AROS/Tools/Commodities/mmakefile.src
+@@ -3,7 +3,7 @@
+ include $(SRCDIR)/config/aros.cfg
+ 
+ ICONS := AltKeyQ ASCIITable AutoPoint Blanker ClickToFront DepthMenu Exchange \
+-         FKey NoCapsLock Opaque  
++         FKey NetServices NoCapsLock Opaque
+ 
+ #MM- iconset-GorillaSmall-wbench-icons-aros-clean : iconset-GorillaSmall-wbench-icons-aros-tools-commodities-clean
+ #MM- iconset-GorillaSmall-wbench-icons-aros : iconset-GorillaSmall-wbench-icons-aros-tools-commodities
+diff --git a/workbench/network/mdns/commodity/discovery.c b/workbench/network/mdns/commodity/discovery.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..82d9dd985ab4b82f317ddb652bc58e81e21f57fc
+--- /dev/null
++++ b/workbench/network/mdns/commodity/discovery.c
+@@ -0,0 +1,543 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
++ * discovery.c - NetServices' requests to dnssd.library and what they find:
++ * the Nearby list (a browse whose instances are resolved and followed, the
++ * finder of sd_common), the Handshake result (one resolve) and the Share
++ * (a registration), all operations of one session.
++ *
++ * The session is opened when it is first needed, so that the commodity
++ * starts, and shows why, without mdnsd; it is opened again after mdnsd
++ * restarted (DNSSD_ERR_STALE).
++ */
++
++#include <exec/types.h>
++#include <exec/memory.h>
++#include <proto/exec.h>
++#include <proto/alib.h>
++#include <proto/dnssd.h>
++#include <utility/tagitem.h>
++
++#include "netservices.h"
++#include "../tools/sd_types.h"
++
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
++struct NSDiscovery NSD;
++
++#define NS_SHARE_ITEMS  16      /* "key=value" items of a Share */
++
++/*------------------------------------------------------------------------*/
++/* The lists */
++
++static void
++ns_free_list(struct List *list)
++{
++    struct Node *n;
++
++    while ((n = RemHead(list)) != NULL) {
++        FreeVec(n);
++    }
++}
++
++static void
++ns_line(CONST_STRPTR text)
++{
++    struct NSLine *l = AllocVec(sizeof(*l), MEMF_ANY);
++
++    if (l != NULL) {
++        SDStrCopy(l->nl_Text, (const char *)text, (LONG)sizeof(l->nl_Text));
++        l->nl_Node.ln_Name = l->nl_Text;
++        AddTail(&NSD.ds_Result, &l->nl_Node);
++    }
++}
++
++static LONG
++ns_compare(const char *a, const char *b)
++{
++    for (;; a++, b++) {
++        char x = *a, y = *b;
++
++        if (x >= 'A' && x <= 'Z') {
++            x += 'a' - 'A';
++        }
++        if (y >= 'A' && y <= 'Z') {
++            y += 'a' - 'A';
++        }
++        if (x != y || x == '\0') {
++            return (LONG)(UBYTE)x - (LONG)(UBYTE)y;
++        }
++    }
++}
++
++static struct NSRow *
++ns_row_find(CONST_STRPTR name, CONST_STRPTR type, BOOL kind)
++{
++    struct Node *n;
++
++    for (n = NSD.ds_Nearby.lh_Head; n->ln_Succ != NULL; n = n->ln_Succ) {
++        struct NSRow *r = (struct NSRow *)n;
++
++        if (r->nr_IsKind == kind && SDStrEqual(r->nr_Name, (const char *)name) &&
++            SDStrEqualCI(r->nr_Type, (const char *)type)) {
++            return r;
++        }
++    }
++    return NULL;
++}
++
++static void
++ns_row_label(struct NSRow *r, UWORD port)
++{
++    CONST_STRPTR kind = SDTypeFriendly((CONST_STRPTR)r->nr_Type);
++
++    if (r->nr_IsKind) {
++        SDStrCopy(r->nr_Label, (const char *)kind, (LONG)sizeof(r->nr_Label));
++    } else if (NSD.ds_Kinds || port == 0) {
++        SDFormat(r->nr_Label, (LONG)sizeof(r->nr_Label),
++            SDMsg(MSG_NS_ROW), r->nr_Name, kind);
++    } else {
++        SDFormat(r->nr_Label, (LONG)sizeof(r->nr_Label),
++            SDMsg(MSG_NS_ROW_PORT), r->nr_Name, (LONG)port);
++    }
++}
++
++/* A row in the list's order (by its label), or one more link for it. */
++static void
++ns_row_add(CONST_STRPTR name, CONST_STRPTR type, BOOL kind, UWORD port)
++{
++    struct NSRow *r = ns_row_find(name, type, kind);
++    struct Node *n;
++
++    if (r != NULL) {
++        r->nr_Links++;
++        return;
++    }
++    if ((r = AllocVec(sizeof(*r), MEMF_ANY | MEMF_CLEAR)) == NULL) {
++        return;
++    }
++    SDStrCopy(r->nr_Name, (const char *)name, (LONG)sizeof(r->nr_Name));
++    SDStrCopy(r->nr_Type, (const char *)type, (LONG)sizeof(r->nr_Type));
++    r->nr_IsKind = kind;
++    r->nr_Links = 1;
++    ns_row_label(r, port);
++    r->nr_Node.ln_Name = r->nr_Label;
++    for (n = NSD.ds_Nearby.lh_Head; n->ln_Succ != NULL; n = n->ln_Succ) {
++        if (ns_compare(r->nr_Label, n->ln_Name) < 0) {
++            break;
++        }
++    }
++    Insert(&NSD.ds_Nearby, &r->nr_Node, n->ln_Pred);
++}
++
++static void
++ns_row_remove(CONST_STRPTR name, CONST_STRPTR type, BOOL kind)
++{
++    struct NSRow *r = ns_row_find(name, type, kind);
++
++    if (r != NULL && --r->nr_Links == 0) {
++        Remove(&r->nr_Node);
++        FreeVec(r);
++    }
++}
++
++struct NSRow *
++NSRowAt(LONG index)
++{
++    struct Node *n;
++
++    for (n = NSD.ds_Nearby.lh_Head; n->ln_Succ != NULL; n = n->ln_Succ) {
++        if (index-- == 0) {
++            return (struct NSRow *)n;
++        }
++    }
++    return NULL;
++}
++
++/*------------------------------------------------------------------------*/
++/* The session */
++
++static void
++ns_status(CONST_STRPTR text)
++{
++    SDStrCopy(NSD.ds_Status, (const char *)text, (LONG)sizeof(NSD.ds_Status));
++}
++
++/* format: a message with a %s for what the error means */
++static void
++ns_status_error(CONST_STRPTR format, LONG rc)
++{
++    SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status), format, SDErrorText(rc));
++}
++
++BOOL
++NSDiscoveryInit(void)
++{
++    NewList(&NSD.ds_Nearby);
++    NewList(&NSD.ds_Result);
++    NSD.ds_Found = AllocVec(sizeof(struct SDService), MEMF_ANY | MEMF_CLEAR);
++    ns_status(SDMsg(MSG_NS_READY));
++    return NSD.ds_Found != NULL;
++}
++
++/* Ends every operation and the session; what they found stays shown. */
++static void
++ns_session_close(void)
++{
++    if (NSD.ds_Browsing) {
++        SDFinderStop(&NSD.ds_Finder);
++        NSD.ds_Browsing = FALSE;
++    }
++    if (NSD.ds_Resolve != NULL) {
++        DNSSD_Cancel(NSD.ds_Resolve);
++        NSD.ds_Resolve = NULL;
++    }
++    if (NSD.ds_Share != NULL) {
++        DNSSD_Cancel(NSD.ds_Share);
++        NSD.ds_Share = NULL;
++    }
++    if (NSD.ds_Open) {
++        SDSessionClose(&NSD.ds_Session);
++        NSD.ds_Open = FALSE;
++    }
++}
++
++void
++NSDiscoveryFree(void)
++{
++    ns_session_close();
++    ns_free_list(&NSD.ds_Nearby);
++    ns_free_list(&NSD.ds_Result);
++    if (NSD.ds_Found != NULL) {
++        FreeVec(NSD.ds_Found);
++        NSD.ds_Found = NULL;
++    }
++}
++
++static LONG
++ns_session(void)
++{
++    LONG rc = DNSSD_OK;
++
++    if (DNSSDBase == NULL) {
++        return DNSSD_ERR_NOENGINE;
++    }
++    if (!NSD.ds_Open) {
++        rc = SDSessionOpen(&NSD.ds_Session, 0);
++        NSD.ds_Open = rc == DNSSD_OK;
++    }
++    return rc;
++}
++
++ULONG
++NSDiscoverySignal(void)
++{
++    return NSD.ds_Open ? 1UL << NSD.ds_Session.bs_Port->mp_SigBit : 0;
++}
++
++/*------------------------------------------------------------------------*/
++/* Nearby */
++
++ULONG
++NSBrowse(CONST_STRPTR type)
++{
++    LONG rc;
++
++    NSStopBrowse();
++    ns_free_list(&NSD.ds_Nearby);
++    NSD.ds_Kinds = SDStrEqual((const char *)type, SD_TYPE_SERVICES);
++    if ((rc = ns_session()) == DNSSD_OK) {
++        rc = SDFinderStart(&NSD.ds_Finder, &NSD.ds_Session, type);
++    }
++    if (rc != DNSSD_OK) {
++        ns_status_error(SDMsg(MSG_NS_BROWSE_FAILED), rc);
++    } else {
++        NSD.ds_Browsing = TRUE;
++        if (NSD.ds_Kinds) {
++            ns_status(SDMsg(MSG_NS_BROWSING_KINDS));
++        } else {
++            SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++                SDMsg(MSG_NS_BROWSING), SDTypeFriendly(type));
++        }
++    }
++    return NS_CHANGED_NEARBY | NS_CHANGED_STATE | NS_CHANGED_STATUS;
++}
++
++void
++NSClearNearby(void)
++{
++    ns_free_list(&NSD.ds_Nearby);
++}
++
++ULONG
++NSStopBrowse(void)
++{
++    if (!NSD.ds_Browsing) {
++        return 0;
++    }
++    SDFinderStop(&NSD.ds_Finder);
++    NSD.ds_Browsing = FALSE;
++    ns_status(SDMsg(MSG_NS_STOPPED));
++    return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++}
++
++static ULONG
++ns_found(const struct DNSSDEvent *e)
++{
++    struct SDService *sv = NSD.ds_Found;
++    struct NSRow *r;
++    LONG rc;
++
++    switch (SDFinderEvent(&NSD.ds_Finder, e, sv, &rc)) {
++    case SD_FOUND_TYPE:
++        ns_row_add((CONST_STRPTR)"", (CONST_STRPTR)sv->sv_Type, TRUE, 0);
++        return NS_CHANGED_NEARBY;
++    case SD_FOUND_NOTYPE:
++        ns_row_remove((CONST_STRPTR)"", (CONST_STRPTR)sv->sv_Type, TRUE);
++        return NS_CHANGED_NEARBY;
++    case SD_FOUND_ADD:
++        ns_row_add((CONST_STRPTR)sv->sv_Name, (CONST_STRPTR)sv->sv_Type,
++            FALSE, sv->sv_Port);
++        return NS_CHANGED_NEARBY;
++    case SD_FOUND_UPDATE:
++        /* the port may have changed: the label again, in its place */
++        if ((r = ns_row_find((CONST_STRPTR)sv->sv_Name,
++                (CONST_STRPTR)sv->sv_Type, FALSE)) != NULL) {
++            UWORD links = r->nr_Links;
++
++            Remove(&r->nr_Node);
++            FreeVec(r);
++            ns_row_add((CONST_STRPTR)sv->sv_Name, (CONST_STRPTR)sv->sv_Type,
++                FALSE, sv->sv_Port);
++            if ((r = ns_row_find((CONST_STRPTR)sv->sv_Name,
++                    (CONST_STRPTR)sv->sv_Type, FALSE)) != NULL) {
++                r->nr_Links = links;
++            }
++        }
++        return NS_CHANGED_NEARBY;
++    case SD_FOUND_REMOVE:
++        ns_row_remove((CONST_STRPTR)sv->sv_Name, (CONST_STRPTR)sv->sv_Type, FALSE);
++        return NS_CHANGED_NEARBY;
++    case SD_FOUND_END:
++        SDFinderStop(&NSD.ds_Finder);
++        NSD.ds_Browsing = FALSE;
++        ns_status_error(SDMsg(MSG_NS_BROWSE_FAILED), rc);
++        return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++    }
++    return 0;
++}
++
++/*------------------------------------------------------------------------*/
++/* Handshake */
++
++ULONG
++NSReach(CONST_STRPTR name, CONST_STRPTR type)
++{
++    LONG rc;
++
++    if (NSD.ds_Resolve != NULL) {
++        DNSSD_Cancel(NSD.ds_Resolve);
++        NSD.ds_Resolve = NULL;
++    }
++    ns_free_list(&NSD.ds_Result);
++    SDStrCopy(NSD.ds_ResolveName, (const char *)name,
++        (LONG)sizeof(NSD.ds_ResolveName));
++    if ((rc = ns_session()) == DNSSD_OK) {
++        rc = DNSSD_Resolve(NSD.ds_Session.bs_Session, name, type,
++            &NSD.ds_Resolve, DNSSD_Timeout, 10, TAG_DONE);
++    }
++    if (rc != DNSSD_OK) {
++        NSD.ds_Resolve = NULL;
++        ns_status_error(SDMsg(MSG_NS_REACH_FAILED), rc);
++    } else {
++        NSD.ds_ResolveID = DNSSD_OperationID(NSD.ds_Resolve);
++        SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++            SDMsg(MSG_NS_REACHING), name);
++    }
++    return NS_CHANGED_RESULT | NS_CHANGED_STATE | NS_CHANGED_STATUS;
++}
++
++static void
++ns_reached(const struct DNSSDEvent *e)
++{
++    struct DNSSDAddress addresses[SD_ADDRESSES];
++    ULONG count = SDEventAddresses(e, addresses, SD_ADDRESSES), i;
++    const UBYTE *txt = SDEventPart(e, &e->de_TXT);
++    LONG length = (LONG)e->de_TXT.dr_Size, pos = 0;
++    char text[160], part[128];
++
++    SDEventName(e, &e->de_Target, part, (LONG)sizeof(part));
++    SDFormat(text, (LONG)sizeof(text), SDMsg(MSG_NS_HOST), part);
++    ns_line((CONST_STRPTR)text);
++    for (i = 0; i < count; i++) {
++        SDAddressText(&addresses[i], part, (LONG)sizeof(part));
++        SDFormat(text, (LONG)sizeof(text), SDMsg(MSG_NS_ADDRESS), part);
++        ns_line((CONST_STRPTR)text);
++    }
++    SDFormat(text, (LONG)sizeof(text), SDMsg(MSG_NS_PORT), (LONG)e->de_Port);
++    ns_line((CONST_STRPTR)text);
++    /* the TXT data a line for each string; one empty string is none */
++    while (txt != NULL && length > 1 && pos < length) {
++        LONG n = txt[pos];
++
++        if (n > length - pos - 1) {
++            break;
++        }
++        SDTXTText(txt + pos, n + 1, part, (LONG)sizeof(part));
++        SDFormat(text, (LONG)sizeof(text),
++            pos == 0 ? SDMsg(MSG_NS_INFO) : SDMsg(MSG_NS_INFO_MORE), part);
++        ns_line((CONST_STRPTR)text);
++        pos += n + 1;
++    }
++}
++
++static ULONG
++ns_resolve_event(const struct DNSSDEvent *e)
++{
++    if (e->de_Kind == DNSSD_EVENT_RESOLVED) {
++        ns_free_list(&NSD.ds_Result);
++        ns_reached(e);
++        DNSSD_Cancel(NSD.ds_Resolve);
++        NSD.ds_Resolve = NULL;
++        SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++            SDMsg(MSG_NS_REACHED), NSD.ds_ResolveName);
++        return NS_CHANGED_RESULT | NS_CHANGED_STATE | NS_CHANGED_STATUS;
++    }
++    if (e->de_Kind == DNSSD_EVENT_END) {
++        NSD.ds_Resolve = NULL;      /* over: nothing to cancel */
++        SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++            SDMsg(MSG_NS_NOT_REACHED), NSD.ds_ResolveName);
++        return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++    }
++    return 0;
++}
++
++/*------------------------------------------------------------------------*/
++/* Share */
++
++ULONG
++NSShare(CONST_STRPTR name, CONST_STRPTR type, LONG port, CONST_STRPTR info)
++{
++    static UBYTE txt[1300];         /* off a 68k task's small stack */
++    static char words[400];
++    char *items[NS_SHARE_ITEMS + 1];
++    LONG n = 0, i, length, rc;
++
++    NSUnshare();
++    if (port < 1 || port > 65535) {
++        ns_status(SDMsg(MSG_NS_BAD_PORT));
++        return NS_CHANGED_STATUS;
++    }
++    /* the items, each where a space ends the one before */
++    SDStrCopy(words, (const char *)info, (LONG)sizeof(words));
++    for (i = 0; words[i] != '\0'; i++) {
++        if (words[i] == ' ') {
++            words[i] = '\0';
++        } else if ((i == 0 || words[i - 1] == '\0') && n < NS_SHARE_ITEMS) {
++            items[n++] = &words[i];
++        }
++    }
++    items[n] = NULL;
++    if ((length = SDTXTFromItems(txt, (LONG)sizeof(txt), items)) < 0) {
++        ns_status(SDMsg(MSG_NS_BAD_INFO));
++        return NS_CHANGED_STATUS;
++    }
++    if ((rc = ns_session()) == DNSSD_OK) {
++        if (length != 0) {
++            rc = DNSSD_Register(NSD.ds_Session.bs_Session, name, type,
++                (UWORD)port, &NSD.ds_Share,
++                DNSSD_TXT, (IPTR)txt, DNSSD_TXTLength, length, TAG_DONE);
++        } else {
++            rc = DNSSD_Register(NSD.ds_Session.bs_Session, name, type,
++                (UWORD)port, &NSD.ds_Share, TAG_DONE);
++        }
++    }
++    if (rc != DNSSD_OK) {
++        NSD.ds_Share = NULL;
++        ns_status_error(SDMsg(MSG_NS_SHARE_FAILED), rc);
++    } else {
++        NSD.ds_ShareID = DNSSD_OperationID(NSD.ds_Share);
++        NSD.ds_SharePort = (UWORD)port;
++        SDStrCopy(NSD.ds_ShareType, (const char *)type,
++            (LONG)sizeof(NSD.ds_ShareType));
++        SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++            SDMsg(MSG_NS_SHARING), name);
++    }
++    return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++}
++
++ULONG
++NSUnshare(void)
++{
++    if (NSD.ds_Share == NULL) {
++        return 0;
++    }
++    DNSSD_Cancel(NSD.ds_Share);
++    NSD.ds_Share = NULL;
++    ns_status(SDMsg(MSG_NS_UNSHARED));
++    return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++}
++
++static ULONG
++ns_share_event(const struct DNSSDEvent *e)
++{
++    if (e->de_Kind == DNSSD_EVENT_REGISTERED) {
++        const UBYTE *label = SDEventPart(e, &e->de_Instance);
++        char as[64];
++        ULONG i;
++
++        /* the name it is announced under: another if a host had it */
++        for (i = 0; label != NULL && i < e->de_Instance.dr_Size && i < 63; i++) {
++            as[i] = (char)label[i];
++        }
++        as[i] = '\0';
++        SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++            SDMsg(MSG_NS_SHARED), as, SDTypeFriendly((CONST_STRPTR)NSD.ds_ShareType),
++            (LONG)NSD.ds_SharePort);
++        return NS_CHANGED_STATUS;
++    }
++    if (e->de_Kind == DNSSD_EVENT_END) {
++        NSD.ds_Share = NULL;
++        ns_status_error(SDMsg(MSG_NS_SHARE_FAILED), e->de_Result);
++        return NS_CHANGED_STATE | NS_CHANGED_STATUS;
++    }
++    return 0;
++}
++
++/*------------------------------------------------------------------------*/
++/* The events */
++
++ULONG
++NSDiscoveryEvents(void)
++{
++    const struct DNSSDEvent *e;
++    ULONG changed = 0;
++    LONG rc;
++
++    if (!NSD.ds_Open) {
++        return 0;
++    }
++    /* the library's messages say there are events; they are not replied */
++    while (GetMsg(NSD.ds_Session.bs_Port) != NULL) {
++    }
++    while ((e = SDSessionRead(&NSD.ds_Session, &rc)) != NULL) {
++        if (NSD.ds_Resolve != NULL && e->de_Operation == NSD.ds_ResolveID) {
++            changed |= ns_resolve_event(e);
++        } else if (NSD.ds_Share != NULL && e->de_Operation == NSD.ds_ShareID) {
++            changed |= ns_share_event(e);
++        } else if (NSD.ds_Browsing) {
++            changed |= ns_found(e);
++        }
++    }
++    if (rc != DNSSD_ERR_EMPTY) {
++        /* mdnsd restarted, or the session failed: all of it is over */
++        ns_session_close();
++        ns_status_error(SDMsg(MSG_NS_SESSION_FAILED), rc);
++        changed |= NS_CHANGED_STATE | NS_CHANGED_STATUS;
++    }
++    return changed;
++}
+diff --git a/workbench/network/mdns/commodity/main.c b/workbench/network/mdns/commodity/main.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e58f321cb13c876fc4bb2af3a231637adf06107
+--- /dev/null
++++ b/workbench/network/mdns/commodity/main.c
+@@ -0,0 +1,281 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
++ * NetServices - find, reach and share services on the local network
++ *               (DNS-SD over mDNS), a commodity on dnssd.library.
++ */
++
++/******************************************************************************
++
++    NAME
++
++        NetServices [CX_PRIORITY <n>] [CX_POPKEY <key>] [CX_POPUP]
++
++    SYNOPSIS
++
++        CX_PRIORITY/N/K,CX_POPKEY/K,CX_POPUP/S
++
++    LOCATION
++
++        Tools/Commodities
++
++    FUNCTION
++
++        What Nearby, Handshake and Share do in the shell, in one window:
++
++        Nearby lists the kinds of service on the network, or the services
++        of one kind (web servers, file shares, printers...), as they come
++        and go. Picking a kind lists its services; picking a service puts
++        it into Handshake.
++
++        Handshake tells how to reach a service: its host, its addresses
++        (IPv4 and IPv6), its port and what it says of itself.
++
++        Share announces a service of this computer until it is stopped, or
++        the commodity quits. If another computer has the name, the service
++        is announced under another, and the status line says which.
++
++        The window opens with the hot key, from Exchange, or at start with
++        CX_POPUP; closing it hides it, and a service shared stays
++        shared.
++
++    INPUTS
++
++        CX_PRIORITY  the broker's priority (default 0)
++        CX_POPKEY    the hot key (default "control alt n")
++        CX_POPUP     open the window at start
++
++        From Workbench, the same as tool types (CX_POPUP=YES).
++
++    NOTES
++
++        mdnsd must run; until it does, the status line says so.
++
++    SEE ALSO
++
++        Nearby, Handshake, Share, dnssd
++
++******************************************************************************/
++
++#include <exec/types.h>
++#include <dos/dos.h>
++#include <workbench/startup.h>
++#include <workbench/workbench.h>
++#include <libraries/commodities.h>
++
++#include <proto/exec.h>
++#include <proto/dos.h>
++#include <proto/icon.h>
++#include <proto/utility.h>
++#include <proto/commodities.h>
++
++#include "netservices.h"
++
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
++#define NS_POPKEY_ID    1
++
++static const char version_tag[] __attribute__((used)) =
++    "\0$VER: NetServices 42.0 (21.11.2026)";
++
++/* the startup code's, when started from Workbench */
++extern struct WBStartup *WBenchMsg;
++
++CONST_STRPTR NSPopKey = (CONST_STRPTR)NS_POPKEY;
++
++static struct MsgPort *BrokerPort;
++static CxObj *Broker;
++
++/* 0, or a CBERR_*: CBERR_DUP when it runs already (that one is told to
++ * open its window, NBU_NOTIFY) */
++static LONG
++ns_broker(LONG priority)
++{
++    struct NewBroker nb;
++    CxObj *filter;
++    LONG error = 0;
++
++    nb.nb_Version = NB_VERSION;
++    nb.nb_Name = (STRPTR)NS_NAME;
++    nb.nb_Title = (STRPTR)SDMsg(MSG_NS_CX_TITLE);
++    nb.nb_Descr = (STRPTR)SDMsg(MSG_NS_CX_DESCRIPTION);
++    nb.nb_Unique = NBU_NOTIFY | NBU_UNIQUE;
++    nb.nb_Flags = COF_SHOW_HIDE;
++    nb.nb_Pri = (BYTE)priority;
++    nb.nb_Port = BrokerPort;
++    nb.nb_ReservedChannel = 0;
++    if ((Broker = CxBroker(&nb, &error)) == NULL) {
++        return error != 0 ? error : CBERR_SYSERR;
++    }
++    filter = CxFilter((STRPTR)NSPopKey);
++    AttachCxObj(filter, CxSender(BrokerPort, NS_POPKEY_ID));
++    AttachCxObj(filter, CxTranslate(NULL));
++    AttachCxObj(Broker, filter);
++    if (CxObjError(filter) != 0) {
++        DeleteCxObjAll(Broker);
++        Broker = NULL;
++        return CBERR_SYSERR;
++    }
++    ActivateCxObj(Broker, TRUE);
++    return 0;
++}
++
++/* FALSE: quit. */
++static BOOL
++ns_broker_messages(void)
++{
++    CxMsg *msg;
++    BOOL ok = TRUE;
++
++    while ((msg = (CxMsg *)GetMsg(BrokerPort)) != NULL) {
++        ULONG id = CxMsgID(msg), type = CxMsgType(msg);
++
++        ReplyMsg((struct Message *)msg);
++        if (type == CXM_IEVENT && id == NS_POPKEY_ID) {
++            NSWindowOpen();
++        } else if (type == CXM_COMMAND) {
++            switch (id) {
++            case CXCMD_DISABLE:
++                ActivateCxObj(Broker, FALSE);
++                break;
++            case CXCMD_ENABLE:
++                ActivateCxObj(Broker, TRUE);
++                break;
++            case CXCMD_APPEAR:
++            case CXCMD_UNIQUE:
++                NSWindowOpen();
++                break;
++            case CXCMD_DISAPPEAR:
++                NSWindowClose();
++                break;
++            case CXCMD_KILL:
++                ok = FALSE;
++                break;
++            }
++        }
++    }
++    return ok;
++}
++
++static BOOL
++ns_yes(CONST_STRPTR s)
++{
++    return Stricmp(s, (CONST_STRPTR)"NO") != 0;
++}
++
++int
++main(void)
++{
++    static CONST_STRPTR template = "CX_PRIORITY/N/K,CX_POPKEY/K,CX_POPUP/S";
++    IPTR args[3] = { 0, 0, 0 };
++    struct RDArgs *rda = NULL;
++    struct DiskObject *icon = NULL;
++    LONG priority = 0;
++    BOOL popup = FALSE, ok = TRUE;
++    LONG error = CBERR_SYSERR;
++    int result = RETURN_FAIL;
++
++    SDLocaleOpen();
++    if (WBenchMsg != NULL) {
++        BPTR old = CurrentDir(WBenchMsg->sm_ArgList->wa_Lock);
++
++        if ((icon = GetDiskObject(WBenchMsg->sm_ArgList->wa_Name)) != NULL) {
++            STRPTR *types = icon->do_ToolTypes;
++            STRPTR value;
++
++            if ((value = FindToolType(types, (STRPTR)"CX_PRIORITY")) != NULL) {
++                StrToLong(value, &priority);
++            }
++            if ((value = FindToolType(types, (STRPTR)"CX_POPKEY")) != NULL) {
++                NSPopKey = value;
++            }
++            if ((value = FindToolType(types, (STRPTR)"CX_POPUP")) != NULL) {
++                popup = ns_yes(value);
++            }
++        }
++        CurrentDir(old);
++    } else if ((rda = ReadArgs(template, args, NULL)) != NULL) {
++        if (args[0] != 0) {
++            priority = *(LONG *)args[0];
++        }
++        if (args[1] != 0) {
++            NSPopKey = (CONST_STRPTR)args[1];
++        }
++        popup = args[2] != 0;
++    } else {
++        PrintFault(IoErr(), (CONST_STRPTR)NS_NAME);
++        SDLocaleClose();
++        return RETURN_FAIL;
++    }
++
++    /* without dnssd.library the commodity runs, and its window says why */
++    DNSSDBase = OpenLibrary((CONST_STRPTR)DNSSDNAME, DNSSD_VERSION);
++    if (NSDiscoveryInit() && (BrokerPort = CreateMsgPort()) != NULL &&
++        (error = ns_broker(priority)) == 0) {
++        if (DNSSDBase == NULL) {
++            SDFormat(NSD.ds_Status, (LONG)sizeof(NSD.ds_Status),
++                SDMsg(MSG_NS_NO_LIBRARY), (CONST_STRPTR)DNSSDNAME);
++        }
++        if (popup) {
++            NSWindowOpen();
++        }
++        while (ok) {
++            ULONG window = NSWindowPort != NULL ? 1UL << NSWindowPort->mp_SigBit : 0;
++            ULONG session = NSDiscoverySignal();
++            ULONG got = Wait(SIGBREAKF_CTRL_C | (1UL << BrokerPort->mp_SigBit) |
++                window | session);
++
++            if (got & SIGBREAKF_CTRL_C) {
++                break;
++            }
++            if (got & session) {
++                ULONG changed;
++
++                NSWindowDetach();
++                changed = NSDiscoveryEvents();
++                NSWindowAttach();
++                NSWindowShow(changed);
++            }
++            if (got & window) {
++                ok = NSWindowMessages();
++            }
++            if (ok) {
++                ok = ns_broker_messages();
++            }
++        }
++        result = RETURN_OK;
++    } else if (error == CBERR_DUP) {
++        result = RETURN_OK;
++    } else {
++        PrintFault(ERROR_NO_FREE_STORE, (CONST_STRPTR)NS_NAME);
++    }
++
++    NSWindowClose();
++    NSDiscoveryFree();
++    if (Broker != NULL) {
++        DeleteCxObjAll(Broker);
++    }
++    if (BrokerPort != NULL) {
++        struct Message *msg;
++
++        while ((msg = GetMsg(BrokerPort)) != NULL) {
++            ReplyMsg(msg);
++        }
++        DeleteMsgPort(BrokerPort);
++    }
++    if (DNSSDBase != NULL) {
++        CloseLibrary(DNSSDBase);
++    }
++    if (icon != NULL) {
++        FreeDiskObject(icon);
++    }
++    if (rda != NULL) {
++        FreeArgs(rda);
++    }
++    SDLocaleClose();
++    return result;
++}
+diff --git a/workbench/network/mdns/commodity/mmakefile.src b/workbench/network/mdns/commodity/mmakefile.src
+new file mode 100644
+index 0000000000000000000000000000000000000000..e28219656fe4e377d3f1862640f09ad4a2cf938d
+--- /dev/null
++++ b/workbench/network/mdns/commodity/mmakefile.src
+@@ -0,0 +1,20 @@
++include $(SRCDIR)/config/aros.cfg
++
++# NetServices, the commodity: Nearby, Handshake and Share in a window, on
++# dnssd.library, with the tools' helpers (sd_common, sd_types) built in.
++
++# gnu99: strict c99 removes the 'asm' keyword the inline LVO headers need
++USER_CFLAGS := $(CFLAGS_GNU99)
++
++#MM- workbench-network-mdns : workbench-network-mdns-commodity
++#MM workbench-network-mdns-commodity : workbench-network-mdns-includes \
++#MM      workbench-network-mdns-dnssd-includes \
++#MM      workbench-network-mdns-catalogs
++
++FILES := main window discovery ../tools/sd_common ../tools/sd_types
++
++%build_prog mmake=workbench-network-mdns-commodity \
++    progname=NetServices targetdir=$(AROSDIR)/Tools/Commodities \
++    files="$(FILES)" objdir="$(GENDIR)/$(CURDIR)/obj"
++
++%common
+diff --git a/workbench/network/mdns/commodity/netservices.h b/workbench/network/mdns/commodity/netservices.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5e105c9943affea7efdb8e7cedb1248d904fb33
+--- /dev/null
++++ b/workbench/network/mdns/commodity/netservices.h
+@@ -0,0 +1,124 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
++ * netservices.h - NetServices, the commodity that finds, reaches and shares
++ * services on the local network (DNS-SD over mDNS) on dnssd.library: what
++ * its parts share.
++ *
++ * All of it runs in the commodity's own task. Its requests are operations of
++ * one dnssd.library session; mdnsd signals the session's port when there
++ * are events, and the main loop reads them (NSDiscoveryEvents()) between
++ * the window's and the broker's messages - no hook, no other task, no
++ * polling.
++ */
++
++#ifndef NETSERVICES_H
++#define NETSERVICES_H
++
++#include <exec/types.h>
++#include <exec/lists.h>
++#include <dnssd/dnssd.h>
++
++#include "../tools/sd_common.h"
++
++#define NS_NAME         "NetServices"   /* the broker's: not translated */
++#define NS_POPKEY       "control alt n"
++
++/*------------------------------------------------------------------------*/
++/* What the window shows: the model (discovery.c) */
++
++/* A row of the Nearby list: an instance (Name, Kind), or a kind of service
++ * when the list is of the kinds on the network. */
++struct NSRow
++{
++    struct Node nr_Node;        /* ln_Name: nr_Label */
++    char        nr_Label[160];
++    char        nr_Name[64];    /* the instance's own label; "" for a kind */
++    char        nr_Type[256];   /* "_http._tcp" */
++    UWORD       nr_Links;       /* the links it was found on */
++    BOOL        nr_IsKind;
++};
++
++/* A line of the Handshake result. */
++struct NSLine
++{
++    struct Node nl_Node;        /* ln_Name: nl_Text */
++    char        nl_Text[160];
++};
++
++/* What NSDiscoveryEvents() changed, for the window to show. */
++#define NS_CHANGED_NEARBY   0x01
++#define NS_CHANGED_RESULT   0x02
++#define NS_CHANGED_STATE    0x04    /* browsing, reaching or sharing, started or ended */
++#define NS_CHANGED_STATUS   0x08    /* the status line */
++
++/*
++ * A session can always have DNSSD_SESSION_OPERATIONS operations: the
++ * browse with its resolves (the finder's, sd_common.h), the Handshake's
++ * resolve and the Share's registration.
++ */
++#if 1 + SD_FINDER_FOLLOWED + SD_FINDER_RESOLVES + 2 > DNSSD_SESSION_OPERATIONS
++#error "NetServices needs more operations than a session is promised"
++#endif
++
++struct NSDiscovery
++{
++    struct SDSession    ds_Session;
++    BOOL                ds_Open;
++    struct SDFinder     ds_Finder;
++    BOOL                ds_Browsing;
++    BOOL                ds_Kinds;       /* the browse is of the kinds */
++    struct SDService   *ds_Found;       /* the finder's, off the stack */
++    struct List         ds_Nearby;      /* struct NSRow */
++    DNSSDOperationRef   ds_Resolve;     /* Handshake */
++    ULONG               ds_ResolveID;
++    char                ds_ResolveName[64];
++    struct List         ds_Result;      /* struct NSLine */
++    DNSSDOperationRef   ds_Share;
++    ULONG               ds_ShareID;
++    UWORD               ds_SharePort;
++    char                ds_ShareType[256];
++    char                ds_Status[160];
++};
++
++extern struct NSDiscovery NSD;
++
++BOOL NSDiscoveryInit(void);
++void NSDiscoveryFree(void);
++/* The session's signal, 0 while there is no session. */
++ULONG NSDiscoverySignal(void);
++/* Reads the session's events; NS_CHANGED_*. The window must have its lists
++ * off the gadgets while this runs. */
++ULONG NSDiscoveryEvents(void);
++
++/* type: a DNS-SD type, or SD_TYPE_SERVICES for the kinds. */
++ULONG NSBrowse(CONST_STRPTR type);
++ULONG NSStopBrowse(void);
++void NSClearNearby(void);
++ULONG NSReach(CONST_STRPTR name, CONST_STRPTR type);
++/* info: "key=value" items with a space between them. */
++ULONG NSShare(CONST_STRPTR name, CONST_STRPTR type, LONG port, CONST_STRPTR info);
++ULONG NSUnshare(void);
++
++struct NSRow *NSRowAt(LONG index);
++
++/*------------------------------------------------------------------------*/
++/* The window (window.c) */
++
++extern struct MsgPort *NSWindowPort;    /* NULL while the window is closed */
++
++void NSWindowOpen(void);
++void NSWindowClose(void);
++/* FALSE: quit. */
++BOOL NSWindowMessages(void);
++/* Shows what NSDiscoveryEvents() or a command changed. */
++void NSWindowShow(ULONG changed);
++/* Lists off and back on the gadgets, around a change of them. */
++void NSWindowDetach(void);
++void NSWindowAttach(void);
++
++extern CONST_STRPTR NSPopKey;
++
++#endif /* NETSERVICES_H */
+diff --git a/workbench/network/mdns/commodity/window.c b/workbench/network/mdns/commodity/window.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f92847e08b5ba550f19928d1701205e552baed0
+--- /dev/null
++++ b/workbench/network/mdns/commodity/window.c
+@@ -0,0 +1,801 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 amigazen project
++ * Copyright 2026 Jaime Dias
++ *
++ * window.c - NetServices' window: Nearby (the services, or the kinds of
++ * service, on the network), Handshake (how to reach one) and Share (a
++ * service of this computer), and a status line, in GadTools gadgets.
++ *
++ * The layout is measured in the screen's font: every gadget is as wide as
++ * its longest text, in the user's language, and the labels have room of
++ * their own. Nearby and Handshake are side by side, or one above the other
++ * when that is too wide for the screen; when neither fits, the window is
++ * laid out again in topaz 8.
++ */
++
++#include <exec/types.h>
++#include <exec/memory.h>
++#include <intuition/intuition.h>
++#include <intuition/gadgetclass.h>
++#include <graphics/text.h>
++#include <graphics/rastport.h>
++#include <libraries/gadtools.h>
++
++#include <proto/exec.h>
++#include <proto/intuition.h>
++#include <proto/graphics.h>
++#include <proto/gadtools.h>
++
++#include "netservices.h"
++#include "../tools/sd_types.h"
++
++#define CATCOMP_NUMBERS
++#define CATCOMP_STRINGS
++#include "../strings.h"
++
++struct MsgPort *NSWindowPort;
++
++/* Gadgets, by what they do (their GadgetID). */
++enum
++{
++    G_NB_KIND, G_NB_BROWSE, G_NB_STOP, G_NB_LIST,
++    G_HS_NAME, G_HS_KIND, G_HS_GO, G_HS_RESULT,
++    G_SH_NAME, G_SH_KIND, G_SH_PORT, G_SH_INFO, G_SH_GO, G_SH_STOP,
++    G_STATUS, G_COUNT
++};
++
++#define CMD_HIDE    1
++#define CMD_QUIT    2
++
++#define NS_LIST_ROWS    10      /* the Nearby list's height, in lines, at most */
++#define NS_LIST_MIN     3       /* and at least, before giving up a layout */
++#define NS_KINDS_MAX    40      /* the types a kind gadget offers */
++
++/*
++ * A kind gadget's choices: the types sd_types knows, in words; Nearby's
++ * starts with all kinds; the last may be a type it does not know, as the
++ * type itself, after one was picked from the list.
++ */
++struct NSKinds
++{
++    STRPTR      nk_Labels[NS_KINDS_MAX + 3];
++    CONST_STRPTR nk_Types[NS_KINDS_MAX + 3];
++    LONG        nk_Known;       /* choices without the one of the list */
++    char        nk_Other[256];
++};
++
++static struct NSKinds NearbyKinds, ReachKinds, ShareKinds;
++
++static struct Window   *Win;
++static struct Screen   *Scr;
++static APTR             VisInfo;
++static struct Menu     *Menus;
++static struct Gadget   *GadList;
++static struct Gadget   *Gad[G_COUNT];
++static struct TextAttr *Font;
++static struct TextFont *FontOpen;
++static char             Title[96];
++static WORD             WinLeft = -1, WinTop = -1;
++
++/* What the fields held when the window closed, for when it opens again. */
++static struct
++{
++    char    hs_Name[64];
++    char    hs_Type[256];
++    char    sh_Name[64];
++    char    sh_Type[256];
++    LONG    sh_Port;
++    char    sh_Info[256];
++} Kept = { "", "_http._tcp", "", "_http._tcp", 80, "" };
++
++/* The section frames and their titles, where the layout put them. */
++struct NSFrame
++{
++    WORD            nf_Left, nf_Top, nf_Width, nf_Height;
++    CONST_STRPTR    nf_Title;
++};
++static struct NSFrame Frames[3];
++
++static struct TextAttr Topaz8 = { (STRPTR)"topaz.font", 8, FS_NORMAL, FPF_ROMFONT };
++
++static struct NewMenu MenuSpec[] =
++{
++    { NM_TITLE, NULL, NULL, 0, 0, NULL },
++    { NM_ITEM,  NULL, NULL, 0, 0, (APTR)CMD_HIDE },
++    { NM_ITEM,  NM_BARLABEL, NULL, 0, 0, NULL },
++    { NM_ITEM,  NULL, NULL, 0, 0, (APTR)CMD_QUIT },
++    { NM_END,   NULL, NULL, 0, 0, NULL }
++};
++
++/*------------------------------------------------------------------------*/
++/* The kinds */
++
++static void
++ns_kinds(struct NSKinds *k, BOOL all)
++{
++    LONG n = 0, i;
++    CONST_STRPTR type;
++
++    if (all) {
++        k->nk_Labels[n] = (STRPTR)SDMsg(MSG_NS_ALL_KINDS);
++        k->nk_Types[n++] = (CONST_STRPTR)SD_TYPE_SERVICES;
++    }
++    for (i = 0; n < NS_KINDS_MAX && (type = SDTypeAt(i)) != NULL; i++) {
++        k->nk_Labels[n] = (STRPTR)SDTypeFriendly(type);
++        k->nk_Types[n++] = type;
++    }
++    k->nk_Known = n;
++    k->nk_Labels[n] = NULL;
++    k->nk_Types[n] = NULL;
++}
++
++/* The choice of a type: a known one, else the type itself, added last. */
++static LONG
++ns_kind_of(struct NSKinds *k, CONST_STRPTR type)
++{
++    LONG i;
++
++    for (i = 0; i < k->nk_Known; i++) {
++        if (SDStrEqualCI((const char *)k->nk_Types[i], (const char *)type)) {
++            k->nk_Labels[k->nk_Known] = NULL;
++            return i;
++        }
++    }
++    SDStrCopy(k->nk_Other, (const char *)type, (LONG)sizeof(k->nk_Other));
++    k->nk_Labels[i] = (STRPTR)k->nk_Other;
++    k->nk_Types[i] = (CONST_STRPTR)k->nk_Other;
++    k->nk_Labels[i + 1] = NULL;
++    return i;
++}
++
++static IPTR
++ns_get(LONG id, Tag tag)
++{
++    IPTR value = 0;
++
++    GT_GetGadgetAttrs(Gad[id], Win, NULL, tag, (IPTR)&value, TAG_DONE);
++    return value;
++}
++
++static CONST_STRPTR
++ns_kind_chosen(const struct NSKinds *k, LONG id)
++{
++    return k->nk_Types[ns_get(id, GTCY_Active)];
++}
++
++static CONST_STRPTR
++ns_string(LONG id)
++{
++    return (CONST_STRPTR)((struct StringInfo *)Gad[id]->SpecialInfo)->Buffer;
++}
++
++/*------------------------------------------------------------------------*/
++/* The layout */
++
++struct NSMeasure
++{
++    struct RastPort nm_RP;
++    WORD            nm_Font;        /* the font's height */
++    WORD            nm_Gadget;      /* a gadget's height */
++    WORD            nm_Space;
++};
++
++static WORD
++ns_text(struct NSMeasure *m, CONST_STRPTR s)
++{
++    return (WORD)TextLength(&m->nm_RP, (STRPTR)s, (ULONG)SDStrLen((const char *)s));
++}
++
++static WORD
++ns_button(struct NSMeasure *m, CONST_STRPTR text)
++{
++    return (WORD)(ns_text(m, text) + 4 * m->nm_Space);
++}
++
++static WORD
++ns_cycle(struct NSMeasure *m, struct NSKinds *k)
++{
++    WORD w = 0;
++    LONG i;
++
++    for (i = 0; k->nk_Labels[i] != NULL; i++) {
++        WORD t = ns_text(m, (CONST_STRPTR)k->nk_Labels[i]);
++
++        if (t > w) {
++            w = t;
++        }
++    }
++    /* the cycle glyph and its bar */
++    return (WORD)(w + 2 * m->nm_Gadget + 2 * m->nm_Space);
++}
++
++static WORD
++ns_max(WORD a, WORD b)
++{
++    return a > b ? a : b;
++}
++
++/* Every position of the gadgets, in the font ta, from the window's inner
++ * top-left at (left, top); the inner size it needs. */
++struct NSLayout
++{
++    struct NewGadget    nl_Gadget[G_COUNT];
++    WORD                nl_Width, nl_Height;
++};
++
++/* label: the text left of the gadget, or NULL */
++static void
++ns_place(struct NSLayout *l, LONG id, WORD x, WORD y, WORD w, WORD h,
++    CONST_STRPTR label)
++{
++    struct NewGadget *ng = &l->nl_Gadget[id];
++
++    ng->ng_LeftEdge = x;
++    ng->ng_TopEdge = y;
++    ng->ng_Width = w;
++    ng->ng_Height = h;
++    ng->ng_GadgetText = (STRPTR)label;
++    ng->ng_GadgetID = (UWORD)id;
++    ng->ng_Flags = label != NULL ? PLACETEXT_LEFT : 0;
++}
++
++static void
++ns_button_at(struct NSLayout *l, LONG id, WORD x, WORD y, WORD w, WORD h,
++    CONST_STRPTR text)
++{
++    ns_place(l, id, x, y, w, h, NULL);
++    l->nl_Gadget[id].ng_GadgetText = (STRPTR)text;
++    l->nl_Gadget[id].ng_Flags = PLACETEXT_IN;
++}
++
++/*
++ * Nearby and Handshake side by side, or, stacked, Handshake under Nearby;
++ * Share and the status line under them, as wide as the window. rows: the
++ * lines of the Nearby list (and, stacked, of the Handshake result); compact:
++ * less room between the gadgets, for a screen as small as 640 x 256.
++ */
++static void
++ns_layout(struct NSLayout *l, struct TextAttr *ta, struct TextFont *tf,
++    WORD left, WORD top, BOOL stacked, WORD rows, BOOL compact)
++{
++    struct NSMeasure m;
++    WORD sp, gh, fh, lab, labS, col, x, y, w, listH, resultH, nearbyH, shareW;
++    WORD kindW, kindAllW, browseW, stopW, reachW, shareBtnW, nameW, portW, infoW;
++    WORD frameTop, frameIn, frameW;
++
++    InitRastPort(&m.nm_RP);
++    SetFont(&m.nm_RP, tf);
++    fh = m.nm_Font = (WORD)tf->tf_YSize;
++    sp = m.nm_Space = compact ? 2 : (WORD)(fh / 2 > 3 ? fh / 2 : 3);
++    gh = m.nm_Gadget = (WORD)(fh + 6);
++    frameIn = (WORD)(2 * sp);           /* the gadgets inside a frame */
++
++    kindAllW = ns_cycle(&m, &NearbyKinds);
++    kindW = ns_cycle(&m, &ReachKinds);
++    browseW = ns_button(&m, SDMsg(MSG_NS_BROWSE));
++    stopW = ns_button(&m, SDMsg(MSG_NS_STOP));
++    reachW = ns_button(&m, SDMsg(MSG_NS_REACH));
++    shareBtnW = ns_button(&m, SDMsg(MSG_NS_SHARE));
++    /* a label's room: its text and a space before the gadget */
++    lab = ns_max(ns_text(&m, SDMsg(MSG_NS_NAME)), ns_text(&m, SDMsg(MSG_NS_KIND)));
++    lab = (WORD)(lab + 2 * sp);
++    labS = ns_max(lab, (WORD)(ns_max(ns_text(&m, SDMsg(MSG_NS_PORT_LABEL)),
++        ns_text(&m, SDMsg(MSG_NS_INFO_LABEL))) + 2 * sp));
++    nameW = (WORD)(16 * ns_text(&m, (CONST_STRPTR)"n"));
++    portW = (WORD)(ns_text(&m, (CONST_STRPTR)"000000") + 3 * sp);
++    infoW = (WORD)(12 * ns_text(&m, (CONST_STRPTR)"n"));
++
++    /* a column: as wide as the widest of its rows */
++    col = ns_max((WORD)(kindAllW + sp + browseW + sp + stopW),
++        (WORD)(lab + kindW + sp + reachW));
++    col = ns_max(col, (WORD)(28 * ns_text(&m, (CONST_STRPTR)"n")));
++    col = ns_max(col, ns_text(&m, SDMsg(MSG_NS_NEARBY_TITLE)));
++    col = ns_max(col, ns_text(&m, SDMsg(MSG_NS_HANDSHAKE_TITLE)));
++    /* Share's two rows, in its frame */
++    shareW = ns_max((WORD)(labS + nameW + sp + lab + kindW),
++        (WORD)(labS + portW + sp + labS + infoW + sp + shareBtnW + sp + stopW));
++    shareW = ns_max((WORD)(shareW + 2 * frameIn), ns_text(&m, SDMsg(MSG_NS_SHARE_TITLE)));
++    /* the frames above Share: as wide as it, at least */
++    if (stacked) {
++        frameW = ns_max((WORD)(col + 2 * frameIn), shareW);
++        shareW = frameW;
++    } else {
++        frameW = ns_max((WORD)(col + 2 * frameIn), (WORD)((shareW - sp + 1) / 2));
++        shareW = (WORD)(2 * frameW + sp);
++    }
++    col = (WORD)(frameW - 2 * frameIn);
++
++    /* stacked, the lists are shorter: the window is taller */
++    listH = (WORD)(rows * (fh + 1) + 4);
++    resultH = stacked ? listH : (WORD)(listH - gh - sp);
++    nearbyH = (WORD)(frameIn + gh + sp + listH + frameIn);
++    x = (WORD)(left + sp);
++    y = (WORD)(top + sp);
++
++    /* Nearby */
++    frameTop = (WORD)(y + fh + sp);
++    Frames[0].nf_Left = x;
++    Frames[0].nf_Top = frameTop;
++    Frames[0].nf_Width = frameW;
++    Frames[0].nf_Height = nearbyH;
++    Frames[0].nf_Title = SDMsg(MSG_NS_NEARBY_TITLE);
++    w = (WORD)(col - browseW - sp - stopW - sp);
++    ns_place(l, G_NB_KIND, (WORD)(x + frameIn), (WORD)(frameTop + frameIn), w, gh, NULL);
++    ns_button_at(l, G_NB_BROWSE, (WORD)(x + frameIn + w + sp), (WORD)(frameTop + frameIn),
++        browseW, gh, SDMsg(MSG_NS_BROWSE));
++    ns_button_at(l, G_NB_STOP, (WORD)(x + frameIn + col - stopW),
++        (WORD)(frameTop + frameIn),
++        stopW, gh, SDMsg(MSG_NS_STOP));
++    ns_place(l, G_NB_LIST, (WORD)(x + frameIn), (WORD)(frameTop + frameIn + gh + sp),
++        col, listH, NULL);
++
++    /* Handshake: beside Nearby, or under it */
++    if (stacked) {
++        frameTop = (WORD)(frameTop + nearbyH + sp + fh + sp);
++    } else {
++        x = (WORD)(x + frameW + sp);
++    }
++    Frames[1].nf_Left = x;
++    Frames[1].nf_Top = frameTop;
++    Frames[1].nf_Width = frameW;
++    Frames[1].nf_Height = (WORD)(frameIn + 2 * (gh + sp) + resultH + frameIn);
++    Frames[1].nf_Title = SDMsg(MSG_NS_HANDSHAKE_TITLE);
++    y = (WORD)(frameTop + frameIn);
++    ns_place(l, G_HS_NAME, (WORD)(x + frameIn + lab), y, (WORD)(col - lab), gh,
++        SDMsg(MSG_NS_NAME));
++    y = (WORD)(y + gh + sp);
++    w = (WORD)(col - lab - reachW - sp);
++    ns_place(l, G_HS_KIND, (WORD)(x + frameIn + lab), y, w, gh, SDMsg(MSG_NS_KIND));
++    ns_button_at(l, G_HS_GO, (WORD)(x + frameIn + lab + w + sp), y, reachW, gh,
++        SDMsg(MSG_NS_REACH));
++    y = (WORD)(y + gh + sp);
++    ns_place(l, G_HS_RESULT, (WORD)(x + frameIn), y, col, resultH, NULL);
++
++    /* Share */
++    x = (WORD)(left + sp);
++    y = (WORD)(frameTop + Frames[1].nf_Height + sp);
++    frameTop = (WORD)(y + fh + sp);
++    Frames[2].nf_Left = x;
++    Frames[2].nf_Top = frameTop;
++    Frames[2].nf_Width = shareW;
++    Frames[2].nf_Title = SDMsg(MSG_NS_SHARE_TITLE);
++    y = (WORD)(frameTop + frameIn);
++    w = (WORD)(shareW - 2 * frameIn - labS - sp - lab - kindW);
++    ns_place(l, G_SH_NAME, (WORD)(x + frameIn + labS), y, w, gh, SDMsg(MSG_NS_NAME));
++    ns_place(l, G_SH_KIND, (WORD)(x + shareW - frameIn - kindW), y, kindW, gh,
++        SDMsg(MSG_NS_KIND));
++    y = (WORD)(y + gh + sp);
++    ns_place(l, G_SH_PORT, (WORD)(x + frameIn + labS), y, portW, gh,
++        SDMsg(MSG_NS_PORT_LABEL));
++    w = (WORD)(shareW - 2 * frameIn - labS - portW - sp - labS - sp - shareBtnW - sp -
++        stopW);
++    ns_place(l, G_SH_INFO, (WORD)(x + frameIn + labS + portW + sp + labS), y, w, gh,
++        SDMsg(MSG_NS_INFO_LABEL));
++    ns_button_at(l, G_SH_GO, (WORD)(x + shareW - frameIn - stopW - sp - shareBtnW), y,
++        shareBtnW, gh, SDMsg(MSG_NS_SHARE));
++    ns_button_at(l, G_SH_STOP, (WORD)(x + shareW - frameIn - stopW), y, stopW, gh,
++        SDMsg(MSG_NS_STOP));
++    Frames[2].nf_Height = (WORD)(y + gh + frameIn - frameTop);
++
++    /* the status line */
++    y = (WORD)(frameTop + Frames[2].nf_Height + sp);
++    ns_place(l, G_STATUS, x, y, shareW, gh, NULL);
++
++    for (w = 0; w < G_COUNT; w++) {
++        l->nl_Gadget[w].ng_TextAttr = ta;
++        l->nl_Gadget[w].ng_VisualInfo = VisInfo;
++        l->nl_Gadget[w].ng_UserData = NULL;
++    }
++    l->nl_Width = (WORD)(shareW + 2 * sp);
++    l->nl_Height = (WORD)(y + gh + sp - top);
++}
++
++/*------------------------------------------------------------------------*/
++/* The gadgets */
++
++static BOOL
++ns_gadgets(struct NSLayout *l)
++{
++    struct Gadget *g = CreateContext(&GadList);
++    struct NewGadget *ng = l->nl_Gadget;
++
++    Gad[G_NB_KIND] = g = CreateGadget(CYCLE_KIND, g, &ng[G_NB_KIND],
++        GTCY_Labels, (IPTR)NearbyKinds.nk_Labels, TAG_DONE);
++    Gad[G_NB_BROWSE] = g = CreateGadget(BUTTON_KIND, g, &ng[G_NB_BROWSE], TAG_DONE);
++    Gad[G_NB_STOP] = g = CreateGadget(BUTTON_KIND, g, &ng[G_NB_STOP], TAG_DONE);
++    Gad[G_NB_LIST] = g = CreateGadget(LISTVIEW_KIND, g, &ng[G_NB_LIST],
++        GTLV_Labels, (IPTR)&NSD.ds_Nearby, GTLV_ShowSelected, (IPTR)NULL, TAG_DONE);
++    Gad[G_HS_NAME] = g = CreateGadget(STRING_KIND, g, &ng[G_HS_NAME],
++        GTST_MaxChars, 63, GTST_String, (IPTR)Kept.hs_Name, TAG_DONE);
++    Gad[G_HS_KIND] = g = CreateGadget(CYCLE_KIND, g, &ng[G_HS_KIND],
++        GTCY_Labels, (IPTR)ReachKinds.nk_Labels,
++        GTCY_Active, ns_kind_of(&ReachKinds, (CONST_STRPTR)Kept.hs_Type), TAG_DONE);
++    Gad[G_HS_GO] = g = CreateGadget(BUTTON_KIND, g, &ng[G_HS_GO], TAG_DONE);
++    Gad[G_HS_RESULT] = g = CreateGadget(LISTVIEW_KIND, g, &ng[G_HS_RESULT],
++        GTLV_Labels, (IPTR)&NSD.ds_Result, GTLV_ReadOnly, TRUE, TAG_DONE);
++    Gad[G_SH_NAME] = g = CreateGadget(STRING_KIND, g, &ng[G_SH_NAME],
++        GTST_MaxChars, 63, GTST_String,
++        (IPTR)(Kept.sh_Name[0] != '\0' ? (CONST_STRPTR)Kept.sh_Name :
++            SDMsg(MSG_NS_SHARE_DEFAULT)),
++        TAG_DONE);
++    Gad[G_SH_KIND] = g = CreateGadget(CYCLE_KIND, g, &ng[G_SH_KIND],
++        GTCY_Labels, (IPTR)ShareKinds.nk_Labels,
++        GTCY_Active, ns_kind_of(&ShareKinds, (CONST_STRPTR)Kept.sh_Type), TAG_DONE);
++    Gad[G_SH_PORT] = g = CreateGadget(INTEGER_KIND, g, &ng[G_SH_PORT],
++        GTIN_MaxChars, 5, GTIN_Number, Kept.sh_Port, TAG_DONE);
++    Gad[G_SH_INFO] = g = CreateGadget(STRING_KIND, g, &ng[G_SH_INFO],
++        GTST_MaxChars, 255, GTST_String, (IPTR)Kept.sh_Info, TAG_DONE);
++    Gad[G_SH_GO] = g = CreateGadget(BUTTON_KIND, g, &ng[G_SH_GO], TAG_DONE);
++    Gad[G_SH_STOP] = g = CreateGadget(BUTTON_KIND, g, &ng[G_SH_STOP], TAG_DONE);
++    Gad[G_STATUS] = g = CreateGadget(TEXT_KIND, g, &ng[G_STATUS],
++        GTTX_Border, TRUE, GTTX_Text, (IPTR)NSD.ds_Status, TAG_DONE);
++    return g != NULL;
++}
++
++static void
++ns_frames(void)
++{
++    struct RastPort *rp = Win->RPort;
++    struct DrawInfo *dri = GetScreenDrawInfo(Scr);
++    LONG i;
++
++    SetFont(rp, FontOpen);
++    SetDrMd(rp, JAM1);
++    for (i = 0; i < 3; i++) {
++        struct NSFrame *f = &Frames[i];
++        CONST_STRPTR t = f->nf_Title;
++
++        DrawBevelBox(rp, f->nf_Left, f->nf_Top, f->nf_Width, f->nf_Height,
++            GT_VisualInfo, (IPTR)VisInfo, GTBB_Recessed, TRUE, TAG_DONE);
++        if (dri != NULL) {
++            SetAPen(rp, dri->dri_Pens[HIGHLIGHTTEXTPEN]);
++        }
++        Move(rp, f->nf_Left, (WORD)(f->nf_Top - rp->TxHeight - 2 + rp->TxBaseline));
++        Text(rp, (STRPTR)t, (ULONG)SDStrLen((const char *)t));
++    }
++    if (dri != NULL) {
++        FreeScreenDrawInfo(Scr, dri);
++    }
++}
++
++/*------------------------------------------------------------------------*/
++/* What the window shows */
++
++static void
++ns_set(LONG id, Tag tag, IPTR value)
++{
++    GT_SetGadgetAttrs(Gad[id], Win, NULL, tag, value, TAG_DONE);
++}
++
++void
++NSWindowDetach(void)
++{
++    if (Win != NULL) {
++        ns_set(G_NB_LIST, GTLV_Labels, (IPTR)~0);
++        ns_set(G_HS_RESULT, GTLV_Labels, (IPTR)~0);
++    }
++}
++
++void
++NSWindowAttach(void)
++{
++    if (Win != NULL) {
++        /* rows come and go: no row stays picked under another */
++        GT_SetGadgetAttrs(Gad[G_NB_LIST], Win, NULL, GTLV_Labels, (IPTR)&NSD.ds_Nearby,
++            GTLV_Selected, ~0, TAG_DONE);
++        ns_set(G_HS_RESULT, GTLV_Labels, (IPTR)&NSD.ds_Result);
++    }
++}
++
++void
++NSWindowShow(ULONG changed)
++{
++    if (Win == NULL) {
++        return;
++    }
++    if (changed & NS_CHANGED_STATE) {
++        BOOL sharing = NSD.ds_Share != NULL;
++
++        ns_set(G_NB_STOP, GA_Disabled, !NSD.ds_Browsing);
++        ns_set(G_HS_GO, GA_Disabled, NSD.ds_Resolve != NULL);
++        ns_set(G_SH_NAME, GA_Disabled, sharing);
++        ns_set(G_SH_KIND, GA_Disabled, sharing);
++        ns_set(G_SH_PORT, GA_Disabled, sharing);
++        ns_set(G_SH_INFO, GA_Disabled, sharing);
++        ns_set(G_SH_GO, GA_Disabled, sharing);
++        ns_set(G_SH_STOP, GA_Disabled, !sharing);
++    }
++    if (changed & NS_CHANGED_STATUS) {
++        ns_set(G_STATUS, GTTX_Text, (IPTR)NSD.ds_Status);
++    }
++}
++
++/*------------------------------------------------------------------------*/
++/* Opening and closing */
++
++static BOOL
++ns_open_font(struct TextAttr *ta)
++{
++    Font = ta;
++    FontOpen = OpenFont(ta);
++    return FontOpen != NULL;
++}
++
++/*
++ * The first layout that fits the screen: side by side; stacked; stacked and
++ * compact - each with the longest lists that fit, down to NS_LIST_MIN lines.
++ * FALSE when none fits (the last one tried stays).
++ */
++static BOOL
++ns_fit(struct NSLayout *l, WORD bl, WORD bt, WORD br, WORD bb)
++{
++    LONG way;
++    WORD rows;
++
++    for (way = 0; way < 3; way++) {
++        for (rows = NS_LIST_ROWS; rows >= NS_LIST_MIN; rows--) {
++            ns_layout(l, Font, FontOpen, bl, bt, (BOOL)(way != 0), rows,
++                (BOOL)(way == 2));
++            if (bl + l->nl_Width + br <= Scr->Width &&
++                bt + l->nl_Height + bb <= Scr->Height) {
++                return TRUE;
++            }
++            if (bl + l->nl_Width + br > Scr->Width) {
++                break;          /* too wide: shorter lists will not help */
++            }
++        }
++    }
++    return FALSE;
++}
++
++void
++NSWindowOpen(void)
++{
++    struct NSLayout *l;
++    WORD bl, bt, br, bb;
++
++    if (Win != NULL) {
++        WindowToFront(Win);
++        ActivateWindow(Win);
++        return;
++    }
++    ns_kinds(&NearbyKinds, TRUE);
++    ns_kinds(&ReachKinds, FALSE);
++    ns_kinds(&ShareKinds, FALSE);
++    if ((l = AllocVec(sizeof(*l), MEMF_ANY | MEMF_CLEAR)) == NULL) {
++        return;
++    }
++    if ((Scr = LockPubScreen(NULL)) == NULL) {
++        FreeVec(l);
++        return;
++    }
++    if ((VisInfo = GetVisualInfo(Scr, TAG_DONE)) == NULL ||
++        !ns_open_font(Scr->Font)) {
++        NSWindowClose();
++        FreeVec(l);
++        return;
++    }
++    bl = Scr->WBorLeft;
++    br = Scr->WBorRight;
++    bt = (WORD)(Scr->WBorTop + Scr->Font->ta_YSize + 1);
++    bb = Scr->WBorBottom;
++    if (!ns_fit(l, bl, bt, br, bb)) {
++        /* too big in the screen's font: topaz 8 */
++        CloseFont(FontOpen);
++        if (!ns_open_font(&Topaz8)) {
++            NSWindowClose();
++            FreeVec(l);
++            return;
++        }
++        ns_fit(l, bl, bt, br, bb);
++    }
++    if (!ns_gadgets(l)) {
++        NSWindowClose();
++        FreeVec(l);
++        return;
++    }
++    MenuSpec[0].nm_Label = (STRPTR)SDMsg(MSG_NS_MENU_PROJECT);
++    MenuSpec[1].nm_Label = (STRPTR)SDMsg(MSG_NS_MENU_HIDE) + 2;
++    MenuSpec[1].nm_CommKey = (STRPTR)SDMsg(MSG_NS_MENU_HIDE);
++    MenuSpec[3].nm_Label = (STRPTR)SDMsg(MSG_NS_MENU_QUIT) + 2;
++    MenuSpec[3].nm_CommKey = (STRPTR)SDMsg(MSG_NS_MENU_QUIT);
++    if ((Menus = CreateMenusA(MenuSpec, NULL)) == NULL ||
++        !LayoutMenus(Menus, VisInfo, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
++        NSWindowClose();
++        FreeVec(l);
++        return;
++    }
++    SDFormat(Title, (LONG)sizeof(Title), SDMsg(MSG_NS_WINDOW_TITLE), NSPopKey);
++    Win = OpenWindowTags(NULL,
++        WA_Left, WinLeft >= 0 ? WinLeft : (Scr->Width - l->nl_Width - bl - br) / 2,
++        WA_Top, WinTop >= 0 ? WinTop : (Scr->Height - l->nl_Height - bt - bb) / 2,
++        WA_InnerWidth, l->nl_Width,
++        WA_InnerHeight, l->nl_Height,
++        WA_Title, (IPTR)Title,
++        WA_ScreenTitle, (IPTR)Title,
++        WA_PubScreen, (IPTR)Scr,
++        WA_Gadgets, (IPTR)GadList,
++        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK |
++            BUTTONIDCMP | LISTVIEWIDCMP | STRINGIDCMP | CYCLEIDCMP | INTEGERIDCMP,
++        WA_Flags, WFLG_CLOSEGADGET | WFLG_DRAGBAR | WFLG_DEPTHGADGET |
++            WFLG_ACTIVATE | WFLG_SIMPLE_REFRESH,
++        WA_NewLookMenus, TRUE,
++        WA_AutoAdjust, TRUE,
++        TAG_DONE);
++    FreeVec(l);
++    if (Win == NULL) {
++        NSWindowClose();
++        return;
++    }
++    UnlockPubScreen(NULL, Scr);
++    NSWindowPort = Win->UserPort;
++    SetMenuStrip(Win, Menus);
++    GT_RefreshWindow(Win, NULL);
++    ns_frames();
++    NSWindowShow(NS_CHANGED_STATE | NS_CHANGED_STATUS);
++}
++
++void
++NSWindowClose(void)
++{
++    if (Win != NULL) {
++        WinLeft = Win->LeftEdge;
++        WinTop = Win->TopEdge;
++        SDStrCopy(Kept.hs_Name, (const char *)ns_string(G_HS_NAME),
++            (LONG)sizeof(Kept.hs_Name));
++        SDStrCopy(Kept.hs_Type, (const char *)ns_kind_chosen(&ReachKinds, G_HS_KIND),
++            (LONG)sizeof(Kept.hs_Type));
++        SDStrCopy(Kept.sh_Name, (const char *)ns_string(G_SH_NAME),
++            (LONG)sizeof(Kept.sh_Name));
++        SDStrCopy(Kept.sh_Type, (const char *)ns_kind_chosen(&ShareKinds, G_SH_KIND),
++            (LONG)sizeof(Kept.sh_Type));
++        Kept.sh_Port = (LONG)ns_get(G_SH_PORT, GTIN_Number);
++        SDStrCopy(Kept.sh_Info, (const char *)ns_string(G_SH_INFO),
++            (LONG)sizeof(Kept.sh_Info));
++        ClearMenuStrip(Win);
++        CloseWindow(Win);
++        Win = NULL;
++        Scr = NULL;     /* unlocked when the window opened */
++    }
++    if (Scr != NULL) {
++        UnlockPubScreen(NULL, Scr);
++        Scr = NULL;
++    }
++    NSWindowPort = NULL;
++    FreeMenus(Menus);
++    Menus = NULL;
++    FreeGadgets(GadList);
++    GadList = NULL;
++    FreeVisualInfo(VisInfo);
++    VisInfo = NULL;
++    if (FontOpen != NULL) {
++        CloseFont(FontOpen);
++        FontOpen = NULL;
++    }
++    /* nobody to show the list to: the browse ends with the window, and
++     * what it found, which would be stale when the window opens again */
++    NSStopBrowse();
++    NSClearNearby();
++}
++
++/*------------------------------------------------------------------------*/
++/* The user */
++
++static void
++ns_picked(LONG index)
++{
++    struct NSRow *r = NSRowAt(index);
++    LONG kind;
++
++    if (r == NULL) {
++        return;
++    }
++    if (r->nr_IsKind) {
++        ULONG changed;
++
++        /* a kind: browse for its services */
++        kind = ns_kind_of(&NearbyKinds, (CONST_STRPTR)r->nr_Type);
++        ns_set(G_NB_KIND, GTCY_Labels, (IPTR)NearbyKinds.nk_Labels);
++        ns_set(G_NB_KIND, GTCY_Active, kind);
++        NSWindowDetach();
++        changed = NSBrowse(NearbyKinds.nk_Types[kind]);
++        NSWindowAttach();
++        NSWindowShow(changed);
++        return;
++    }
++    /* a service: to Handshake */
++    kind = ns_kind_of(&ReachKinds, (CONST_STRPTR)r->nr_Type);
++    ns_set(G_HS_NAME, GTST_String, (IPTR)r->nr_Name);
++    ns_set(G_HS_KIND, GTCY_Labels, (IPTR)ReachKinds.nk_Labels);
++    ns_set(G_HS_KIND, GTCY_Active, kind);
++}
++
++static BOOL
++ns_command(LONG cmd)
++{
++    if (cmd == CMD_QUIT) {
++        return FALSE;
++    }
++    if (cmd == CMD_HIDE) {
++        NSWindowClose();
++    }
++    return TRUE;
++}
++
++static void
++ns_gadget(const struct Gadget *g, UWORD code)
++{
++    ULONG changed = 0;
++
++    NSWindowDetach();
++    switch (g->GadgetID) {
++    case G_NB_BROWSE:
++        changed = NSBrowse(ns_kind_chosen(&NearbyKinds, G_NB_KIND));
++        break;
++    case G_NB_STOP:
++        changed = NSStopBrowse();
++        break;
++    case G_NB_LIST:
++        NSWindowAttach();
++        ns_picked((LONG)code);
++        return;
++    case G_HS_NAME:
++    case G_HS_GO:
++        if (ns_string(G_HS_NAME)[0] != '\0') {
++            changed = NSReach(ns_string(G_HS_NAME),
++                ns_kind_chosen(&ReachKinds, G_HS_KIND));
++        }
++        break;
++    case G_SH_STOP:
++        changed = NSUnshare();
++        break;
++    case G_SH_GO:
++        if (ns_string(G_SH_NAME)[0] != '\0') {
++            changed = NSShare(ns_string(G_SH_NAME),
++                ns_kind_chosen(&ShareKinds, G_SH_KIND),
++                (LONG)ns_get(G_SH_PORT, GTIN_Number), ns_string(G_SH_INFO));
++        }
++        break;
++    }
++    NSWindowAttach();
++    NSWindowShow(changed);
++}
++
++BOOL
++NSWindowMessages(void)
++{
++    struct IntuiMessage *im;
++    BOOL ok = TRUE;
++
++    while (ok && Win != NULL && (im = GT_GetIMsg(Win->UserPort)) != NULL) {
++        ULONG class = im->Class;
++        UWORD code = im->Code;
++        struct Gadget *g = (struct Gadget *)im->IAddress;
++        UWORD item;
++
++        GT_ReplyIMsg(im);
++        switch (class) {
++        case IDCMP_CLOSEWINDOW:
++            NSWindowClose();
++            break;
++        case IDCMP_REFRESHWINDOW:
++            GT_BeginRefresh(Win);
++            ns_frames();
++            GT_EndRefresh(Win, TRUE);
++            break;
++        case IDCMP_GADGETUP:
++            ns_gadget(g, code);
++            break;
++        case IDCMP_MENUPICK:
++            for (item = code; ok && Win != NULL && item != MENUNULL; ) {
++                struct MenuItem *mi = ItemAddress(Menus, item);
++
++                ok = ns_command((LONG)(IPTR)GTMENUITEM_USERDATA(mi));
++                item = Win != NULL ? mi->NextSelect : MENUNULL;
++            }
++            break;
++        }
++    }
++    return ok;
++}

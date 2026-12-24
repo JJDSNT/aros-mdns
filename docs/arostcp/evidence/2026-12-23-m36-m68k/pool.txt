@@ -224,3 +224,93 @@ WORK child cunit-net-sendmem 0
 WORK end
 *** 'C:poolstat' returned with unfreed signal 0x10000
 
+
+######## m5s-pool2
+run_id=24459eee-6992-4042-a10a-7488993ed329
+pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=1
+scripts=25b3f9ede123e414
+also=
+date=2026-12-24T01:52:12Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=3.52 6.63 7.93
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+stack_patches=
+tests_origin=4599d4888fe51a6af0c4e0863703e4441244ce8d
+tests_changes=2
+tests_scripts=25b3f9ede123e414
+tests_pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+seconds=330
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+WORK need _mbstat 1
+WORK need _tcb 1
+WORK need _spl_semaphore 1
+WORK plan connect 300
+WORK plan carry 300
+WORK plan close 300
+before   mbufs   128, free    56; clusters   32, free    0;   96 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+WORK done carry 300
+open     mbufs   128, free    55; clusters   36, free    3;  104 KB; denied 0; data 33 header 36 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs   128, free    56; clusters   36, free    4;  104 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0
+WORK plan observe 8
+0 s      mbufs   128, free    56; clusters   36, free    4;  104 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 300: listen 0, established 0, TIME_WAIT 300, others 0; connect ok, 1 MB whole
+10 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 302: listen 0, established 0, TIME_WAIT 302, others 0; connect ok, 1 MB whole
+20 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 304: listen 0, established 0, TIME_WAIT 304, others 0; connect ok, 1 MB whole
+30 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 306: listen 0, established 0, TIME_WAIT 306, others 0; connect ok, 1 MB whole
+40 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 308: listen 0, established 0, TIME_WAIT 308, others 0; connect ok, 1 MB whole
+50 s     mbufs   256, free   184; clusters   92, free   60;  249 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 90: listen 0, established 0, TIME_WAIT 90, others 0; connect ok, 1 MB whole
+60 s     mbufs   256, free   184; clusters   92, free   60;  249 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+70 s     mbufs   256, free   184; clusters   92, free   60;  249 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+WORK done observe 8
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000
+
+######## m5s-pool
+run_id=c8995f3e-8f56-442a-b146-9f8d05bff40a
+pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+stack=~/aros-mdns/.work/stacks/m68k-i5
+emulator=~/emu/amiberry-dl/squashfs-root cpu=68030 fast=64 fpu=0 net=1
+scripts=25b3f9ede123e414
+also=
+date=2026-12-24T01:52:12Z
+host=6.18.58.1-microsoft-standard-WSL2 cpus=8 load=3.52 6.63 7.93
+stack_origin=1fafeed102c37f1f4edf1a1ce445b3fc1787ae80
+stack_branch=claude/arostcp-integration-5 (detached)
+stack_patches=
+tests_origin=4599d4888fe51a6af0c4e0863703e4441244ce8d
+tests_changes=2
+tests_scripts=25b3f9ede123e414
+tests_pair=~/aros-sdk/amiga-m68k/2026-12-22-5728b2fb7e-gcc6.5
+seconds=330
+PASS       poolstat: connect 300, carry 300, close 300, observe 8; returned 0
+RUN PASS
+WORK need _mbstat 1
+WORK need _tcb 1
+WORK need _spl_semaphore 1
+WORK plan connect 300
+WORK plan carry 300
+WORK plan close 300
+before   mbufs   128, free    56; clusters   32, free    0;   96 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 0: listen 0, established 0, TIME_WAIT 0, others 0
+WORK done connect 300
+WORK done carry 300
+open     mbufs   128, free    55; clusters   36, free    3;  104 KB; denied 0; data 33 header 36 name 0 frag 0; PCBs 600: listen 0, established 600, TIME_WAIT 0, others 0
+WORK done close 300
+ (300)
+closed   mbufs   128, free    56; clusters   36, free    4;  104 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 567: listen 0, established 0, TIME_WAIT 567, others 0
+WORK plan observe 8
+0 s      mbufs   128, free    56; clusters   36, free    4;  104 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 567: listen 0, established 0, TIME_WAIT 567, others 0; connect ok, 1 MB whole
+10 s     mbufs   192, free   120; clusters   76, free   44;  200 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 569: listen 0, established 0, TIME_WAIT 569, others 0; connect ok, 1 MB whole
+20 s     mbufs   192, free   120; clusters   76, free   44;  200 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 570: listen 0, established 0, TIME_WAIT 570, others 0; connect ok, 1 MB whole
+30 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 572: listen 0, established 0, TIME_WAIT 572, others 0; connect ok, 1 MB whole
+40 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 574: listen 0, established 0, TIME_WAIT 574, others 0; connect ok, 1 MB whole
+50 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 246: listen 0, established 0, TIME_WAIT 246, others 0; connect ok, 1 MB whole
+60 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 9: listen 0, established 0, TIME_WAIT 9, others 0; connect ok, 1 MB whole
+70 s     mbufs   256, free   184; clusters   80, free   48;  225 KB; denied 0; data 32 header 36 name 0 frag 0; PCBs 10: listen 0, established 0, TIME_WAIT 10, others 0; connect ok, 1 MB whole
+WORK done observe 8
+WORK end
+*** 'C:poolstat' returned with unfreed signal 0x10000

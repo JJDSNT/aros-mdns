@@ -1,0 +1,76 @@
+From ae447c329526e660bf9d6181e036fca6420a8974 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 20 Dec 2026 19:52:28 -0300
+Subject: Read hosted task eviction through kernel support
+
+---
+ arch/all-unix/kernel/kernel_cpusupport.c | 13 +++++++++++++
+ rom/kernel/kernel_evict.inc              | 20 +++++++++-----------
+ 2 files changed, 22 insertions(+), 11 deletions(-)
+
+diff --git a/arch/all-unix/kernel/kernel_cpusupport.c b/arch/all-unix/kernel/kernel_cpusupport.c
+index 10b1c245b2232d86dd4c7178ad7ba03e661ef458..a4c04986e031660e0235a51202539484ebedb16c 100644
+--- a/arch/all-unix/kernel/kernel_cpusupport.c
++++ b/arch/all-unix/kernel/kernel_cpusupport.c
+@@ -32,3 +32,16 @@ void setIETPrivTime(struct Task *task, ULONG cyles, ULONG sec, ULONG nsec)
+         IntETask(task->tc_UnionETask.tc_ETask)->iet_CpuTime.tv_sec++;
+     }
+ }
++
++BOOL kernel_TaskEvictionPending(struct Task *task)
++{
++#if defined(__AROSEXEC_SMP__)
++    struct IntETask *iet;
++
++    return task && (task->tc_Flags & TF_ETASK) &&
++        (iet = IntETask(task->tc_UnionETask.tc_ETask)) && iet->iet_Evict;
++#else
++    (void)task;
++    return FALSE;
++#endif
++}
+diff --git a/rom/kernel/kernel_evict.inc b/rom/kernel/kernel_evict.inc
+index 4e710953fcfba5e1cd938805246988c73a9ba710..1c182d947b844ca27333a6bc1123b87761d421ea 100644
+--- a/rom/kernel/kernel_evict.inc
++++ b/rom/kernel/kernel_evict.inc
+@@ -5,15 +5,15 @@
+ #if defined(__AROSEXEC_SMP__) && defined(FLAG_SCHEDEVICT_SET)
+ #include <proto/kernel.h>
+ #include <aros/types/spinlock_s.h>
+-/* Hosted kernel translation units have already included glibc time types.
+- * Keep the fixed-width AROS ETask time members distinct from those types. */
+-#define timespec aros_timespec
+-#define timeval aros_timeval
+-#define __time_t aros___time_t
++#if defined(AROS_LINUX_HOSTED_IPI)
++extern BOOL kernel_TaskEvictionPending(struct Task *task);
++#define CORE_TASK_EVICTION_PENDING(task) kernel_TaskEvictionPending(task)
++#else
+ #include "etask.h"
+-#undef __time_t
+-#undef timeval
+-#undef timespec
++#define CORE_TASK_EVICTION_PENDING(task) \
++    ((task)->tc_Flags & TF_ETASK) && \
++    IntETask((task)->tc_UnionETask.tc_ETask)->iet_Evict
++#endif
+ #include "exec_intern.h"
+ 
+ /*
+@@ -36,15 +36,13 @@
+ static BOOL core_EvictTask(regs_t *regs)
+ {
+     struct Task *task;
+-    struct IntETask *iet;
+ 
+     if (FLAG_SCHEDEVICT_ISSET)
+         return FALSE;
+ 
+     task = GET_THIS_TASK;
+     if (!task || (__atomic_load_n(&task->tc_State, __ATOMIC_ACQUIRE) != TS_REMOVED) ||
+-        !(task->tc_Flags & TF_ETASK) || !(iet = IntETask(task->tc_UnionETask.tc_ETask)) ||
+-        !iet->iet_Evict)
++        !CORE_TASK_EVICTION_PENDING(task))
+         return FALSE;
+ 
+     cpu_Switch(regs);

@@ -1,0 +1,2 @@
+# claude/at-m06-ioctl, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
+6ba58f9a9728-arostcp-ioctl-on-a-socket-does-what-ioctlsocket-do.patch

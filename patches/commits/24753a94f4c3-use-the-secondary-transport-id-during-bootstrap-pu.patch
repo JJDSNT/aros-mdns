@@ -1,0 +1,61 @@
+From 24753a94f4c371641b9887c8c21cbecdc2124f2f Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 19 Dec 2026 21:55:18 -0300
+Subject: Use the secondary transport ID during bootstrap publication
+
+---
+ arch/all-unix/kernel/kernel.c | 6 +++---
+ rom/kernel/kernel_scheduler.c | 4 ++--
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index 255c1ea4628781f6659e53c33679c64a821c31f2..ab3540e2a195ca38e29d4961ec598b037f8196db 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -728,7 +728,7 @@ asm(
+ );
+ 
+ #if defined(__AROSEXEC_SMP__)
+-void core_HostedBootstrapRunning(struct Task *task, BOOL enter);
++void core_HostedBootstrapRunning(struct Task *task, ULONG cpu, BOOL enter);
+ BOOL core_HostedCheckBootstrapRunning(struct Task *task, BOOL expected);
+ 
+ AROS_UFH3(IPTR, hosted_check_running,
+@@ -844,7 +844,7 @@ static void hosted_run_bootstrap(void *arg)
+ #if defined(__AROSEXEC_SMP__)
+     ULONG flags = krnIPIPortIntrDisable();
+     SUPERVISOR_ENTER;
+-    core_HostedBootstrapRunning(task, TRUE);
++    core_HostedBootstrapRunning(task, cpu, TRUE);
+     SUPERVISOR_LEAVE;
+     krnIPIPortIntrRestore(flags);
+ #else
+@@ -856,7 +856,7 @@ static void hosted_run_bootstrap(void *arg)
+ #if defined(__AROSEXEC_SMP__)
+     flags = krnIPIPortIntrDisable();
+     SUPERVISOR_ENTER;
+-    core_HostedBootstrapRunning(task, FALSE);
++    core_HostedBootstrapRunning(task, cpu, FALSE);
+     SUPERVISOR_LEAVE;
+     krnIPIPortIntrRestore(flags);
+ #else
+diff --git a/rom/kernel/kernel_scheduler.c b/rom/kernel/kernel_scheduler.c
+index 4d834feb47002982cc9a29986bb8186a182fb250..7200028e6623f59fa9643134b90a6109b26e04e0 100644
+--- a/rom/kernel/kernel_scheduler.c
++++ b/rom/kernel/kernel_scheduler.c
+@@ -198,13 +198,13 @@ struct Task *core_Dispatch(void)
+ #include <kernel_globals.h>
+ 
+ #if defined(__AROSEXEC_SMP__)
+-void core_HostedBootstrapRunning(struct Task *task, BOOL enter)
++void core_HostedBootstrapRunning(struct Task *task, ULONG cpu, BOOL enter)
+ {
+     struct IntExecBase *exec = PrivExecBase(SysBase);
+     KrnSpinLock(&exec->TaskRunningSpinLock, NULL, SPINLOCK_MODE_WRITE);
+     if (enter)
+     {
+-        GetIntETask(task)->iet_CpuNumber = KrnGetCPUNumber();
++        GetIntETask(task)->iet_CpuNumber = cpu;
+         SET_THIS_TASK_LOCKED(task);
+         __atomic_store_n(&task->tc_State, TS_RUN, __ATOMIC_RELEASE);
+     }

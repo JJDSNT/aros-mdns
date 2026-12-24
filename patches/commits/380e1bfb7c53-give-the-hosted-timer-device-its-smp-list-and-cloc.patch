@@ -1,0 +1,75 @@
+From 380e1bfb7c53d6d0badd5f6849e002412c3bfed7 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 20 Dec 2026 23:34:46 -0300
+Subject: Give the hosted timer.device its SMP list and clock locks
+
+rom/timer protects the request lists with tb_ListLock and the clock with
+tb_ClockLock when tb_ExecLockBase is set, because Disable() keeps out
+only the calling CPU. The native PC timer sets them up in hw_Init(); the
+UNIX-hosted Timer_Init() replaces the generic initialisation and never
+did, so on an SMP build a BeginIO() or AbortIO() on one CPU raced the
+SIGALRM tick walking the same lists on the other, and readers of the
+clock could see it half advanced.
+
+Allocate both locks there, as the native port does, and advance the
+clock in TimerTick() under TimerClockLock(), as rom/timer's contract
+asks. Uniprocessor builds are unchanged.
+
+The upstream SMP-Timer test hung after 10 or 20 seconds in 2 of 2 runs
+without this, and passes 5 of 5 with it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017akNWuDLMHkkmU2UbZQGWw
+---
+ arch/all-unix/timer/timer_init.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/arch/all-unix/timer/timer_init.c b/arch/all-unix/timer/timer_init.c
+index b66eedd590c1284d4c57a0aef6abb4abfff267cc..3bbf78b97dfce44df1b5c4062c24563d2ef41049 100644
+--- a/arch/all-unix/timer/timer_init.c
++++ b/arch/all-unix/timer/timer_init.c
+@@ -81,6 +81,12 @@ static void TimerTick(struct TimerBase *TimerBase, struct ExecBase *SysBase)
+      * The host's monotonic clock counts all of it. Without clock_gettime()
+      * a tick is still the period.
+      */
++    /*
++     * Another CPU can read the clock or set it (TR_SETSYSTIME) while this
++     * tick advances it: the clock lock keeps the fields consistent there,
++     * as Disable() does on one CPU. See TimerClockLock().
++     */
++    TimerClockLock(TimerBase);
+     if (TimerBase->tb_Platform.clock_gettime)
+     {
+         UQUAD now = HostNow(TimerBase);
+@@ -101,6 +107,7 @@ static void TimerTick(struct TimerBase *TimerBase, struct ExecBase *SysBase)
+         ADDTIME(&TimerBase->tb_Elapsed, &TimerBase->tb_Platform.tb_VBlankTime);
+         TimerBase->tb_ticks_total++;
+     }
++    TimerClockUnlock(TimerBase);
+ 
+     handleMicroHZ(TimerBase, SysBase);
+ 
+@@ -132,6 +139,23 @@ static int Timer_Init(struct TimerBase *TimerBase)
+     struct itimerval interval;
+     int ret;
+ 
++#if defined(__AROSEXEC_SMP__)
++    /*
++     * The request lists and the clock are shared by every CPU, and
++     * Disable() only keeps out the caller's own: rom/timer takes these
++     * locks when they exist, as on the native ports.
++     */
++    struct ExecLockBase *ExecLockBase;
++    if ((ExecLockBase = OpenResource("execlock.resource")) != NULL)
++    {
++        TimerBase->tb_ListLock = AllocLock();
++        TimerBase->tb_ClockLock = AllocLock();
++        if (!TimerBase->tb_ListLock || !TimerBase->tb_ClockLock)
++            return FALSE;
++        TimerBase->tb_ExecLockBase = ExecLockBase;
++    }
++#endif
++
+     HostLibBase = OpenResource("hostlib.resource");
+     if (!HostLibBase)
+         return FALSE;

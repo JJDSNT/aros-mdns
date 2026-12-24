@@ -1,0 +1,39 @@
+From 36da5bbd0f5349f75b75ed86b012e0132db0b986 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 30 Nov 2026 15:34:50 -0300
+Subject: AROSTCP: TS.Recent only from a segment that reaches the last ACK sent
+
+A segment wholly before the window is kept for its ACK or RST, but its
+timestamp was recorded too: SEG.SEQ <= Last.ACK.sent was the only
+condition. RFC 7323 section 5.3 rejects one outside the window (R2) before
+it takes the timestamp (R3). Any such segment with a newer timestamp made
+PAWS drop what the peer sent next.
+
+The segment must now reach the last ACK sent, as in FreeBSD's tcp_input().
+---
+ .../stacks/AROSTCP/bsdsocket/netinet/tcp_input.c       | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index cac61becdd9f371ce1114e35500d3eeaa2ce3c79..b5c4f795cea4df0b17337fc3430dfb2ae06f0c22 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -1797,12 +1797,14 @@ close:
+ 
+     /*
+      * If last ACK falls within this segment's sequence numbers,
+-     * record its timestamp.
+-     * NOTE that the test is modified according to the latest
+-     * proposal of the tcplw@cray.com list (Braden 1993/04/26).
++     * record its timestamp. One that ends before it is not acceptable,
++     * and only here for its ACK or RST: it must not change ts_recent
++     * (RFC 7323 section 5.3, R2 and R3; as FreeBSD).
+      */
+     if((to.to_flag & TOF_TS) != 0 &&
+-            SEQ_LEQ(th->th_seq, tp->last_ack_sent)) {
++            SEQ_LEQ(th->th_seq, tp->last_ack_sent) &&
++            SEQ_LEQ(tp->last_ack_sent, th->th_seq + tlen +
++                    ((tiflags & (TH_SYN | TH_FIN)) != 0))) {
+         tp->ts_recent_age = tcp_now;
+         tp->ts_recent = to.to_tsval;
+     }

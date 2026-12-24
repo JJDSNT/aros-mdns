@@ -1,0 +1,96 @@
+From 8fc8f90480de314ccbf3669b9a783fee3c9ef751 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 17:34:18 -0300
+Subject: AROSTCP: MiamiSysCtl() without a length
+
+A program that sets a value and does not ask for the old one passes NULL
+for the old value's length, as BSD's sysctl() allows. It went on as it
+was to what serves the name, which reads and writes the length: the
+write to address 0 kills the program inside the stack, with the API lock
+held, and every other caller waits for that lock for good.
+
+The length is now always there for what serves the name, 0 when the
+caller gave none. As on BSD a buffer without a length is then too small,
+ENOMEM, and nothing is written to it.
+---
+ .../debug/test/net/socket/cunit-net-sysctl.c  | 35 +++++++++++++++++++
+ .../stacks/AROSTCP/bsdsocket/api/miami_api.c  |  6 +++-
+ 2 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-sysctl.c b/developer/debug/test/net/socket/cunit-net-sysctl.c
+index 93f958b2887e3acb69c4eefa11768ee6a3fcb36a..d09c45ea7c42bdf98f9a1915eb5f3347dc7d28d8 100644
+--- a/developer/debug/test/net/socket/cunit-net-sysctl.c
++++ b/developer/debug/test/net/socket/cunit-net-sysctl.c
+@@ -196,6 +196,40 @@ void testSYSCTL_UNKNOWN(void)
+     CU_ASSERT_EQUAL(tcpctl(TCPCTL_MAXID + 20, &v, NULL), ENOPROTOOPT);
+ }
+ 
++/* Set without asking for the old value, as sysctl(name, 4, NULL, NULL, &v,
++ * sizeof(v)): the length may be NULL. A buffer needs one: ENOMEM, and nothing
++ * is written there. For an int, one whose value is checked and a structure. */
++void testSYSCTL_NOLENGTH(void)
++{
++    static const struct { int leaf; LONG dflt, other; } knobs[] = {
++        { TCPCTL_PMTUD, 1, 0 }, { TCPCTL_RACK, 1, 0 }
++    };
++    LONG name[4] = { CTL_NET, PF_INET, IPPROTO_TCP, 0 }, v, old;
++    int i;
++
++    for (i = 0; i < 2; i++) {
++        name[3] = knobs[i].leaf;
++        v = knobs[i].other;
++        CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, &v, sizeof(v), 0), 0);
++        CU_ASSERT_EQUAL(tcpctl(knobs[i].leaf, &old, NULL), 0);
++        CU_ASSERT_EQUAL(old, knobs[i].other);
++        v = knobs[i].dflt;
++        CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, &v, sizeof(v), 0), 0);
++        old = 0x5a5a5a5a;
++        CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, &old, NULL, NULL, 0, 0), ENOMEM);
++        CU_ASSERT_EQUAL(old, 0x5a5a5a5a);
++        CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, NULL, 0, 0), 0);
++        CU_ASSERT_EQUAL(tcpctl(knobs[i].leaf, &old, NULL), 0);
++        CU_ASSERT_EQUAL(old, knobs[i].dflt);
++    }
++    name[3] = TCPCTL_STATS;
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, NULL, 0, 0), 0);
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, &old, NULL, NULL, 0, 0), ENOMEM);
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, &v, sizeof(v), 0), EPERM);
++    name[3] = TCPCTL_MAXID + 20;
++    CU_ASSERT_EQUAL(MiamiSysCtl(name, 4, NULL, NULL, &v, sizeof(v), 0), ENOPROTOOPT);
++}
++
+ int main(void)
+ {
+     CU_pSuite p;
+@@ -229,6 +263,7 @@ int main(void)
+         !CU_add_test(p, "net.inet.tcp.minmss", testSYSCTL_MINMSS) ||
+         !CU_add_test(p, "net.inet.tcp.tlp", testSYSCTL_TLP) ||
+         !CU_add_test(p, "net.inet.tcp.rack", testSYSCTL_RACK) ||
++        !CU_add_test(p, "without a length", testSYSCTL_NOLENGTH) ||
+         !CU_add_test(p, "an unknown leaf is refused", testSYSCTL_UNKNOWN))
+     {
+         CU_cleanup_registry();
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+index f74e3223260c1c06dbf24b7b8ea9d3cff823fc87..e87feff874e87bb5d9fac84ad7dc2b22ddd7c981 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+@@ -188,6 +188,10 @@ AROS_LH7(int, MiamiSysCtl,
+      * the MIB OID path, e.g. { CTL_NET, PF_INET, IPPROTO_TCP, TCPCTL_STATS }.
+      * Returns 0 on success or a (positive) BSD error number.
+      *
++     * oldlenp may be NULL, as when a value is set and the old one not asked
++     * for: it counts as a length of 0, so a buffer without one is ENOMEM.
++     * What serves a name always gets a length to read and to write.
++     *
+      * NOTE: the 7th argument (len, register D2) is a Miami-specific parameter
+      * whose meaning is not yet verified against the Miami SDK autodoc.  For
+      * native AROS callers the MIB name[] is a LONG array (LONG == int here),
+@@ -204,7 +208,7 @@ AROS_LH7(int, MiamiSysCtl,
+ 
+     api_lock();
+     error = kern_sysctl((int *)name, (u_int)namelen, oldp,
+-                        oldlenp ? &oldlen : NULL, newp, nlen);
++                        &oldlen, newp, nlen);
+     api_unlock();
+ 
+     if(oldlenp)

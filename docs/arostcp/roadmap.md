@@ -34,10 +34,11 @@ submission upstream is authorized.
 | 3d | AT-M28, reassembly; AT-M29 with AT-M31, options of Neighbor Discovery | AT-M31 found on the way, same cause | **done on the fork**, `claude/at-m28-reassembly`, `claude/at-m29-ndoptions`, independent |
 | 3e | AT-M22 with AT-M27 | state by interface | **done on the fork**, `claude/at-m22-ndstate`, `claude/at-m27-perlink`, independent of each other |
 | 3f | AT-M23, AT-M24 | on AT-M22's state | **done on the fork**, `claude/at-m23-linkmtu`, `claude/at-m24-solicit`, each on AT-M22 |
-| 3g | AT-M32, AT-M33, AT-M34; AT-M35, found with AT-M32 | **approved by the owner 2026-12-23**, before the pool's measures on m68k | **on the fork's side**, each on a branch, tested one by one ([evidence](evidence/2026-12-23-m32-m35/README.md)); summed in `claude/arostcp-integration-4`; the whole suites run once, at the end |
-| 3h | AT-M36, the cause of the connections lost on m68k | a regression of ours (#2155), High | **on the fork's side**, `claude/at-m36-rtobackoff`, independent of the others; in `claude/arostcp-integration-5`. [Origin and genealogy](defects.md#at-m36-inherited-order-our-regression) |
-| 4 | Characterization on m68k | before the pool's architecture | **begun**: `run-m68k.sh` runs the tests in Amiberry; the reference passes a first 44 over the loopback ([output](evidence/2026-12-23-m22-m27-m23-m24/m68k-first.txt)). The corrected stack and the pool's measures are next |
-| 5 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open** | not started |
+| 3g | AT-M32, AT-M33, AT-M34; AT-M35, found with AT-M32 | **approved by the owner 2026-12-23**, before the pool's measures on m68k | **on the fork's side**, each on a branch, tested one by one ([evidence](evidence/2026-12-23-m32-m35/README.md)); summed in `claude/arostcp-integration-4`. **Qualified in integration-5**, x86_64 UP and SMP, m68k |
+| 3h | AT-M36, the cause of the connections lost on m68k | a regression of ours (#2155), High | **on the fork's side**, `claude/at-m36-rtobackoff`, independent of the others; **qualified** in `claude/arostcp-integration-5`, x86_64 UP and SMP, m68k. [Origin and genealogy](defects.md#at-m36-inherited-order-our-regression) |
+| 3i | AT-M13, AT-M16 and the alias prefix into the sum | **missing there**: qualified only by themselves; AT-M13 is memory corruption, High | open; first of the next sum, `net/if.c` conflicts |
+| 4 | Characterization on m68k | before the pool's architecture | **done in emulation, 2026-12-23**: the suite with a network, 519 of 519 tests run; the pool at rest, closed by client, server and both, and exhausted ([evidence](evidence/2026-12-23-m36-m68k/README.md)). Open: a real Amiga, a second interface |
+| 5 | AT-P02 with AT-P03, [the pool](pool-study.md) | **architecture open** | the study starts from the [brief](pool-architecture-brief.md), in a session of its own |
 | 6 | AT-M12, AT-M15, AT-M17, AT-M19, AT-M11, AT-M30; AT-T03, T05, T08, T09 | | open, lower |
 | 7 | AT-E01, with AT-M26 | endianness audit, required by AGENTS.md | open, not started |
 | - | AT-P04 | investigation | |
@@ -46,7 +47,9 @@ submission upstream is authorized.
 3a to 3d). One CPU: 546 of 546 tests run pass. SMP: 545, the one failure is `AUTOSIZE` (AT-T03, for AT-P03; no mbuf is short in it).
 12 checks skipped, known and judged. [Evidence](evidence/2026-12-23-m25-p01-m21-m28-m29/README.md). AT-M28 and AT-M29 are with this
 qualified on hosted x86_64, one CPU and SMP. **Then with 3e and 3f**, `claude/arostcp-integration-3` `b4d4e93ad8`: 557 of 557, and 556 on SMP
-with the same single failure ([evidence](evidence/2026-12-23-m22-m27-m23-m24/README.md)). **Stay open:** m68k, big-endian, a real
+with the same single failure ([evidence](evidence/2026-12-23-m22-m27-m23-m24/README.md)). **Then with 3g and 3h**, `claude/arostcp-integration-5`
+`5a32868f9f`: 569 of 569, 568 on SMP with the same failure, and 519 of 519 on an emulated m68k ([evidence](evidence/2026-12-23-m36-m68k/README.md#5-the-whole-suites)).
+**Stay open:** a real m68k, the byte vectors of Q3 (the suite passing on big-endian does not stand for them), a real
 Rust program, reloads under load on SMP.
 
 **How AT-P01, P02 and P03 hang together.** P01's templates are what fills the mbufs; P02's fixed division is why nothing
@@ -114,7 +117,7 @@ One qualification of the sum of the items, not one for each. Q1 has run, 2026-12
 | Part | What | Needs | Done when |
 |---|---|---|---|
 | Q1, SMP: **run**; reloads under load on SMP not | whole suite and the probes of each item with their controls, 4 CPUs, several rounds; reloads under load | exists: the SMP layer and `run-suite.sh` | no failure that is not in the inventory; each control still fails |
-| Q2, m68k | the stack, `libnet.a`, the tests of AT-M01 to M06, M14, M18, M20 run, not only compiled; 1 MB pool | **missing: an m68k guest with a network.** No emulator is installed here; choosing one and its image is the first step, with the SDK's rules | the same tests pass; memory at rest and code size noted |
+| Q2, m68k | the stack, `libnet.a`, the tests of AT-M01 to M06, M14, M18, M20 run, not only compiled; 1 MB pool | **done in emulation, 2026-12-23**: Amiberry, an A2065 board | the same tests pass; memory at rest and code size noted |
 | Q3, big-endian | byte vectors for what goes over the wire and for native structures (ports, indices, zones, messages of `NET_RT_IFLIST`), little-endian as control | m68k is big-endian and 32-bit: Q2's guest serves both. With AT-E01 | vectors equal; results for LE and BE recorded apart |
 | Q4, Rust | a real program: `std`'s own list, one that calls ours, both in one program with `-lnet` first and last; then LTO | **missing: a Rust toolchain for AROS here.** The patch in the tree is for 1.98.1 | the right pair each time; the list freed |
 | Q5, consumers | libwebsockets without its map of `ioctl`; Matter's enumeration; libssh, which declares `if_nametoindex()` | authorization to work in those repositories | as before or better, workarounds removed one by one |

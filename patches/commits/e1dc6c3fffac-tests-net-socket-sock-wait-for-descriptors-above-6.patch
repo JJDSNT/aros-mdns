@@ -1,0 +1,43 @@
+From e1dc6c3fffacfac1fbe28074bf783918887a2922 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 22:25:07 -0300
+Subject: tests/net/socket: sock_wait() for descriptors above 63
+
+sock_wait() had one fd_set, of 64 descriptors, on the stack.
+cunit-net-sendmem has over 300 open: the bit was set outside of it, and
+WaitSelect() was given whatever the stack held there as descriptors to wait
+for. Most of the time that was harmless; now and then a connection counted
+as failed. It has room for 1024 now, and refuses more.
+---
+ developer/debug/test/net/socket/socktest.h | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/socktest.h b/developer/debug/test/net/socket/socktest.h
+index b96545f91869ea36337f98f696358381de66e55c..bfee31bb71675180243fddd29b8a5b174e1a78f5 100644
+--- a/developer/debug/test/net/socket/socktest.h
++++ b/developer/debug/test/net/socket/socktest.h
+@@ -166,18 +166,18 @@ static void st_skip(const char *part, const char *reason)
+  * -1 for a descriptor that is none (a set-up step that failed). */
+ static int sock_wait(int fd, int forwrite, int secs)
+ {
+-    fd_set fs;
++    fd_set fs[1024 / FD_SETSIZE];       /* one alone has 64 descriptors */
+     struct timeval tv;
+ 
+-    if (fd < 0)
++    if (fd < 0 || fd >= 1024)
+         return -1;
+-    FD_ZERO(&fs);
+-    FD_SET(fd, &fs);
++    memset(fs, 0, sizeof(fs));
++    FD_SET(fd % FD_SETSIZE, &fs[fd / FD_SETSIZE]);
+     tv.tv_sec = secs;
+     tv.tv_usec = 0;
+     if (forwrite)
+-        return WaitSelect(fd + 1, NULL, &fs, NULL, &tv, NULL);
+-    return WaitSelect(fd + 1, &fs, NULL, NULL, &tv, NULL);
++        return WaitSelect(fd + 1, NULL, fs, NULL, &tv, NULL);
++    return WaitSelect(fd + 1, fs, NULL, NULL, &tv, NULL);
+ }
+ 
+ /*

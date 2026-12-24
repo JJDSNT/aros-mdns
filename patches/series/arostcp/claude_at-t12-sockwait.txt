@@ -1,0 +1,2 @@
+# claude/at-t12-sockwait, on upstream aae1127b75a9392a751ac720f128c05fc2ca3826
+afc8befd23bc-tests-net-socket-sock-wait-for-descriptors-above-6.patch

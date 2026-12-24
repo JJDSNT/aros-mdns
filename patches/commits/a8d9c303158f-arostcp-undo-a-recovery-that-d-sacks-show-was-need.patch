@@ -1,0 +1,159 @@
+From a8d9c303158f9d1f52726973dbfa6028f3c05ae7 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 9 Nov 2026 15:46:33 -0300
+Subject: AROSTCP: undo a recovery that D-SACKs show was needless
+
+A recovery entered on reordering, not loss, kept its cost: ssthresh
+and cwnd cut, and in the first window of a connection that ends slow
+start at a few segments. Nothing told the sender afterwards that every
+retransmission had been a duplicate, though the receiver's D-SACKs
+(RFC 2883) say so.
+
+As RFC 3708 section 3.2 with D-SACK, and Linux's tcp_try_undo_dsack():
+a SACK recovery records cwnd and ssthresh as they were before it and
+counts the bytes it retransmits (TF_UNDO, t_undo_*); each D-SACK
+subtracts what it reports, and when every retransmitted byte has come
+back as a duplicate, cwnd and ssthresh return to their old values and a
+recovery still running ends. An RTO ends the episode without undo.
+
+Measured (aros-matter tests/tcp/loss_probe.py, 1 MB, median of 5 runs,
+TLP + RACK + this against the tail loss probe alone): reordering 0.58 ->
+0.29 s (RACK alone: 0.67-0.74) with 27 -> 11 needless retransmissions;
+random losses 1.29 -> 0.52 s, several holes in a window 0.72 -> 0.38 s,
+a lost retransmission 0.37 -> 0.19 s; no timeouts, every byte through.
+The tail bench is unchanged (139 ms). The 51 cunit-net suites pass.
+---
+ .../network/common/include/netinet/tcp_var.h  |  8 +++++
+ .../stacks/AROSTCP/bsdsocket/Readme.md        | 10 +++++++
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     | 30 +++++++++++++++++++
+ .../AROSTCP/bsdsocket/netinet/tcp_output.c    |  2 ++
+ .../AROSTCP/bsdsocket/netinet/tcp_timer.c     |  1 +
+ 5 files changed, 51 insertions(+)
+
+diff --git a/workbench/network/common/include/netinet/tcp_var.h b/workbench/network/common/include/netinet/tcp_var.h
+index 515d26e798133cc2bdd74688476ad5fddb4f3f78..5535045da22db6acc047a72a63b040b24ff6f734 100644
+--- a/workbench/network/common/include/netinet/tcp_var.h
++++ b/workbench/network/common/include/netinet/tcp_var.h
+@@ -166,6 +166,7 @@ struct tcpcb {
+ #define TF_ECN_SYN	0x0200		/* our SYN asked for ECN */
+ #define TF_PTO		0x0400		/* TCPT_REXMT is the loss probe timeout (RFC 8985) */
+ #define TF_TLP		0x0800		/* a loss probe is out, up to t_tlp_end */
++#define TF_UNDO		0x1000		/* the last recovery may prove needless (D-SACKs) */
+ 
+ 	struct	tcpiphdr *t_template;	/* skeletal packet for transmit */
+ 	struct	inpcb *t_inpcb;		/* back pointer to internet pcb */
+@@ -333,6 +334,13 @@ struct tcpcb {
+ 	u_int32_t t_rack_minrtt;	/* least RACK.rtt (ms; 0: none) */
+ 	tcp_seq	t_rack_lost;		/* the holes below it are lost */
+ 
++/* Undoing a needless recovery (RFC 3708 with D-SACK, as Linux): cwnd and
++ * ssthresh before it, and the bytes it retransmitted that no D-SACK has
++ * reported yet */
++	u_long	t_undo_cwnd;
++	u_long	t_undo_ssthresh;
++	long	t_undo_bytes;
++
+ /* TUBA stuff */
+ 	caddr_t	t_tuba_pcb;		/* next level down pcb for TCP over z */
+ };
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 3f2ff546f1e792abdc2617d4e518c9380097e9a4..9c219c4ce37c81d440c77a677570a809938f98cc 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -302,6 +302,16 @@ is no reordering timer (section 6.2.6) - the tail loss probe or the RTO acts whe
+ clock is in milliseconds, so a segment counts as lost only once more than RACK.rtt + reo_wnd has
+ passed: the RTT and the elapsed time are each truncated.
+ 
++A recovery that D-SACKs show was needless is undone (RFC 3708 with D-SACK, as Linux's
++`tcp_try_undo_dsack()`): when every byte it retransmitted has come back reported as a duplicate,
++nothing was lost - segments were reordered or delayed - and `cwnd` and `ssthresh` return to their
++values before it; a recovery still running ends. An RTO is not undone this way.
++
++On the loss bench (`tests/tcp/loss_probe.py` in aros-matter, 1 MB, median of 5 runs, against the
++tail loss probe alone): random losses 1.29 -> 0.52 s, several holes in a window 0.72 -> 0.38 s, a
++lost retransmission 0.37 -> 0.19 s, reordering (a tenth of the segments 5 ms ahead) 0.58 -> 0.29 s
++with 27 -> 11 needless retransmissions.
++
+ As a receiver, the SACK blocks of an ACK (`tcp_sack_rcvblocks()`, from the reassembly queue once
+ `rcv_nxt` has moved) begin with the one that holds the segment just received, as RFC 2018
+ section 4 requires, then the ones sent before, most recent first, as many as fit. None lies below
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index 43113120cead01bf1d334301ba8840b15a498806..fee16d8add0c0e26cc773eefd5f55437fe70ffeb 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -769,6 +769,31 @@ tcp_dsack_block(const struct tcpopt *to, tcp_seq ack, struct sackblk *b)
+     return 1;
+ }
+ 
++/*
++ * Undo a needless recovery (RFC 3708 section 3.2 with D-SACK, as Linux's
++ * tcp_try_undo_dsack()): once D-SACKs have reported every byte the
++ * recovery retransmitted, nothing had been lost - the segments were
++ * reordered or delayed - and cwnd and ssthresh go back to what they were
++ * before it; a recovery still running ends.
++ */
++static void
++tcp_undo_dsack(struct tcpcb *tp, const struct tcpopt *to, tcp_seq ack)
++{
++    struct sackblk b;
++
++    if(!(tp->t_flagsext & TF_UNDO) || !tcp_dsack_block(to, ack, &b))
++        return;
++    tp->t_undo_bytes -= (long)(b.end - b.start);
++    if(tp->t_undo_bytes > 0)
++        return;
++    tp->t_flagsext &= ~(TF_UNDO | TF_IN_FASTRECOV | TF_PRR);
++    if(tp->snd_cwnd < tp->t_undo_cwnd)
++        tp->snd_cwnd = tp->t_undo_cwnd;
++    if(tp->snd_ssthresh < tp->t_undo_ssthresh)
++        tp->snd_ssthresh = tp->t_undo_ssthresh;
++    tp->t_dupacks = 0;
++}
++
+ /*
+  * Loss recovery with SACK starts (RFC 6675 section 5): DupThresh duplicate
+  * ACKs, or RACK finding a hole lost (tcp_rack.c), on any ACK. Retransmit
+@@ -780,6 +805,10 @@ tcp_sack_enter(struct tcpcb *tp, u_long delivered)
+ {
+     u_long sent;
+ 
++    tp->t_undo_cwnd = tp->snd_cwnd;     /* for tcp_undo_dsack() */
++    tp->t_undo_ssthresh = tp->snd_ssthresh;
++    tp->t_undo_bytes = 0;
++    tp->t_flagsext |= TF_UNDO;
+     CC_ON_LOSS(tp);
+     tp->t_timer[TCPT_REXMT] = 0;
+     tp->t_rtttime = 0;
+@@ -1969,6 +1998,7 @@ close:
+                     ti->ti_ack == tp->snd_una && ti->ti_len == 0 && !sacknew);
+         if(SEQ_LEQ(ti->ti_ack, tp->snd_max))
+             tcp_rack_ack(tp, &to, ti->ti_ack);
++        tcp_undo_dsack(tp, &to, ti->ti_ack);
+ 
+         if(SEQ_LEQ(ti->ti_ack, tp->snd_una)) {
+             /*
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+index 4332d1a0443e9fba10e399e888fc5b7bf1eb3672..fbd27f8cea9ebeb3fb439a783666b012e3f64e27 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_output.c
+@@ -772,6 +772,8 @@ skip_sack:
+         /* RACK (RFC 8985): when this data left (tcp_rack.c) */
+         if(len > 0)
+             tcp_rack_sent(tp, startseq, startseq + len, SEQ_LT(startseq, tp->snd_max));
++        if(len > 0 && SEQ_LT(startseq, tp->snd_max) && (tp->t_flagsext & TF_UNDO))
++            tp->t_undo_bytes += len;        /* retransmitted in a recovery */
+ 
+         /*
+          * PRR (RFC 6937): count every data byte transmitted during a
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+index 85d3b4fb9decbff74a6e7498f95b3026463d5b10..994c7d67510c3fe05df33a01b31b1cdfa88fa1e2 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_timer.c
+@@ -321,6 +321,7 @@ int timer;
+         }
+         tp->t_flagsext &= ~TF_TLP;          /* an RTO ends the probe's episode */
+         tcp_rack_reset(tp);
++        tp->t_flagsext &= ~TF_UNDO;         /* an RTO is not undone here */
+         D(bug("[AROSTCP:TCP] %s: REXMT timer fired: tp=0x%p state=%d "
+               "rxtshift=%d snd_una=%lu snd_nxt=%lu snd_max=%lu\n",
+               __func__, tp, tp->t_state, tp->t_rxtshift,

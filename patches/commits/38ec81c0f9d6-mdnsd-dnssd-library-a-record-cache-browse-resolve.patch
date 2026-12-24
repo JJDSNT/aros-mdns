@@ -1,0 +1,2360 @@
+From 38ec81c0f9d67af0d64d9b5a6cbd24823bcd64e0 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Thu, 12 Nov 2026 20:21:58 -0300
+Subject: mdnsd, dnssd.library: a record cache; browse, resolve and query
+
+The answers mdnsd hears go into one cache (mdns_cache.c): owner names
+and the names in the RDATA as uncompressed wire labels, so that a dot in
+an instance's name is never a separator; type, class, the link it came
+by, its TTL. A cache-flush answer ends the others of its set a second
+later and a goodbye ends its record a second later (RFC 6762 sections
+10.2, 10.1). A client's request is a watch on the cache: a question
+asked on the links within 20-120 ms and then after 1, 2, 4 s... up to an
+hour, with the answers known there that have more than half their life
+left (sections 5.2, 7.1), and a function told of each matching record as
+it comes and goes; a watched record is asked for again at 80-95 % of its
+life. The host's own records come in as they are announced and stay
+until their goodbye. Records are allocated one by one within
+MDNS_CACHE_BYTES (24 KB on m68k, 128 KB elsewhere); when it is full the
+one nearest its end goes.
+
+The DNSSD port's operations are watches, allocated while they run:
+- LookupAddress: A and AAAA, each address once, until the timeout;
+- Browse: the PTRs of a type (or of a subtype), an ADD for each
+  instance on each link and a REMOVE when it goes;
+- Resolve: SRV, TXT and the target's addresses, one RESOLVED with all
+  of them when the service has its TXT (RFC 6763 section 6) and an
+  address - again only when something changes - and REMOVE if the SRV
+  goes;
+- QueryRecord: any type, ADD/REMOVE with the RDATA.
+Names go between the library and mdnsd as wire labels; an event gives
+the name as text with RFC 1035 escapes and an instance's own label as
+it is, with its type and domain apart. The event says target, port,
+priority, weight, TXT and RDATA.
+
+dnssd.library: DNSSD_BrowseA(), DNSSD_ResolveA(), DNSSD_QueryRecordA();
+names are checked (DNSSD_ERR_BADNAME). The query sink of mdns_query.c,
+which the lookup used, goes.
+---
+ workbench/network/mdns/dnssd/dnssd.conf      |   3 +
+ workbench/network/mdns/dnssd/dnssd_api.c     | 299 +++++++-
+ workbench/network/mdns/dnssd_ipc.h           |  10 +
+ workbench/network/mdns/dnssd_server.c        | 699 +++++++++++++++----
+ workbench/network/mdns/include/dnssd/dnssd.h |  32 +-
+ workbench/network/mdns/mdns_cache.c          | 687 ++++++++++++++++++
+ workbench/network/mdns/mdns_packet.c         |   5 +
+ workbench/network/mdns/mdns_query.c          |  94 +--
+ workbench/network/mdns/mdnsd.c               |   6 +-
+ workbench/network/mdns/mdnsd.h               |  57 +-
+ workbench/network/mdns/mmakefile.src         |   2 +-
+ 11 files changed, 1626 insertions(+), 268 deletions(-)
+ create mode 100644 workbench/network/mdns/mdns_cache.c
+
+diff --git a/workbench/network/mdns/dnssd/dnssd.conf b/workbench/network/mdns/dnssd/dnssd.conf
+index 64f4c9f14d1fabcba05dce7932aeaf0ce1ac3762..9747a33474f15507dfea4c97acee5f138a177c85 100644
+--- a/workbench/network/mdns/dnssd/dnssd.conf
++++ b/workbench/network/mdns/dnssd/dnssd.conf
+@@ -24,4 +24,7 @@ LONG DNSSD_Cancel(DNSSDOperationRef operation) (A0)
+ LONG DNSSD_LookupAddressA(DNSSDSessionRef session, CONST_STRPTR name, DNSSDOperationRef *operation, struct TagItem *tags) (A0,A1,A2,A3)
+ LONG DNSSD_LookupAddressSyncA(CONST_STRPTR name, struct DNSSDAddress *addresses, ULONG *count, struct TagItem *tags) (A0,A1,A2,A3)
+ LONG DNSSD_GetStatusA(struct TagItem *tags) (A0)
++LONG DNSSD_BrowseA(DNSSDSessionRef session, CONST_STRPTR type, DNSSDOperationRef *operation, struct TagItem *tags) (A0,A1,A2,A3)
++LONG DNSSD_ResolveA(DNSSDSessionRef session, CONST_STRPTR instance, CONST_STRPTR type, DNSSDOperationRef *operation, struct TagItem *tags) (A0,A1,A2,A3,A4)
++LONG DNSSD_QueryRecordA(DNSSDSessionRef session, CONST_STRPTR name, ULONG rrtype, DNSSDOperationRef *operation, struct TagItem *tags) (A0,A1,D0,A2,A3)
+ ##end functionlist
+diff --git a/workbench/network/mdns/dnssd/dnssd_api.c b/workbench/network/mdns/dnssd/dnssd_api.c
+index 83c4ab9ede8aa9c174963ae431599604afc1dbd9..1bfe14483232e6e3abf098e9358dd33378668657 100644
+--- a/workbench/network/mdns/dnssd/dnssd_api.c
++++ b/workbench/network/mdns/dnssd/dnssd_api.c
+@@ -78,6 +78,108 @@ notify_back(struct DNSSDSession *ds)
+     return TRUE;
+ }
+ 
++/*
++ * A name as text - labels between dots, "\." a dot and "\\" a backslash
++ * inside a label (RFC 1035 section 5.1), a trailing dot allowed - as DNS
++ * wire labels at wire + at, ended by the root label. The length of the
++ * whole, or -1 if it does not make a name.
++ */
++static LONG
++text_to_wire(const char *text, UBYTE *wire, LONG at)
++{
++    while (*text != '\0') {
++        LONG start = at++;
++
++        while (*text != '\0' && *text != '.') {
++            if (*text == '\\' && text[1] != '\0') {
++                text++;
++            }
++            if (at >= 255 || at - start > 63) {
++                return -1;
++            }
++            wire[at++] = (UBYTE)*text++;
++        }
++        if (at - start == 1) {
++            return -1;                  /* an empty label */
++        }
++        wire[start] = (UBYTE)(at - start - 1);
++        if (*text == '.') {
++            text++;
++        }
++    }
++    if (at == 0 || at >= 256) {
++        return -1;
++    }
++    wire[at++] = 0;
++    return at;
++}
++
++/* One label, as it is (an instance's name may hold dots), at wire + at;
++ * the length so far, or -1. */
++static LONG
++label_to_wire(const char *label, UBYTE *wire, LONG at)
++{
++    ULONG length = strlen(label);
++
++    if (length == 0 || length > 63 || at + 1 + length > 255) {
++        return -1;
++    }
++    wire[at] = (UBYTE)length;
++    memcpy(wire + at + 1, label, length);
++    return at + 1 + length;
++}
++
++/* An operation of session from msg, which names it; the tags every one
++ * takes. */
++static LONG
++start(struct DNSSDSession *session, struct DNSSDIPCMsg *msg,
++    struct TagItem *tags, DNSSDOperationRef *operation)
++{
++    struct DNSSDOperation *op;
++    LONG rc;
++
++    op = AllocVec(sizeof(*op), MEMF_PUBLIC | MEMF_CLEAR);
++    if (op == NULL) {
++        return DNSSD_ERR_NOMEM;
++    }
++    msg->dm_Interface = GetTagData(DNSSD_Interface, 0, tags);
++    msg->dm_UserData = GetTagData(DNSSD_UserData, 0, tags);
++    rc = dnssdSend(msg);
++    if (rc != DNSSD_OK) {
++        FreeVec(op);
++        return rc;
++    }
++    op->do_Session = session;
++    op->do_ID = msg->dm_Operation;
++    AddTail((struct List *)&session->ds_Operations, (struct Node *)op);
++    *operation = op;
++    return DNSSD_OK;
++}
++
++/*
++ * <type>.<domain> after wire + at (and "<subtype>._sub." before them): the
++ * offsets of the type and the domain, and the whole length, or -1.
++ */
++static LONG
++service_to_wire(const char *subtype, const char *type, const char *domain,
++    UBYTE *wire, LONG at, UWORD *typeOffset, UWORD *domainOffset)
++{
++    if (subtype != NULL) {
++        if ((at = label_to_wire(subtype, wire, at)) < 0 ||
++            (at = label_to_wire("_sub", wire, at)) < 0) {
++            return -1;
++        }
++    }
++    *typeOffset = (UWORD)at;
++    /* a type is two labels, "_name._tcp" or "_name._udp" */
++    if ((at = text_to_wire(type, wire, at)) < 0) {
++        return -1;
++    }
++    at--;                               /* the domain follows */
++    *domainOffset = (UWORD)at;
++    return text_to_wire(domain, wire, at);
++}
++
+ static void
+ init_msg(struct DNSSDIPCMsg *msg, const struct DNSSDSession *ds, UWORD command)
+ {
+@@ -318,43 +420,26 @@ init_msg(struct DNSSDIPCMsg *msg, const struct DNSSDSession *ds, UWORD command)
+ {
+     AROS_LIBFUNC_INIT
+     struct DNSSDIPCMsg msg;
+-    struct DNSSDOperation *op;
+-    ULONG length;
+-    LONG rc;
++    UBYTE wire[256];
++    LONG length;
+ 
+     if (session == NULL || name == NULL || operation == NULL) {
+         return DNSSD_ERR_BADPARAM;
+     }
+     *operation = NULL;
+-    length = strlen(name);
+-    if (length == 0 || length > 255) {
+-        return DNSSD_ERR_BADPARAM;
+-    }
+-    op = AllocVec(sizeof(*op), MEMF_PUBLIC | MEMF_CLEAR);
+-    if (op == NULL) {
+-        return DNSSD_ERR_NOMEM;
++    length = text_to_wire(name, wire, 0);
++    if (length < 0) {
++        return DNSSD_ERR_BADNAME;
+     }
+     init_msg(&msg, session, DNSSD_IPC_LOOKUP);
+-    msg.dm_Data = (UBYTE *)name;
++    msg.dm_Data = wire;
+     msg.dm_DataSize = length;
+     msg.dm_Family = GetTagData(DNSSD_Family, DNSSD_FAMILY_ANY, tags);
+-    msg.dm_Interface = GetTagData(DNSSD_Interface, 0, tags);
+     msg.dm_Timeout = GetTagData(DNSSD_Timeout, 3, tags);
+-    msg.dm_UserData = GetTagData(DNSSD_UserData, 0, tags);
+     if (msg.dm_Timeout < 1 || msg.dm_Timeout > 60) {
+-        FreeVec(op);
+         return DNSSD_ERR_BADPARAM;
+     }
+-    rc = dnssdSend(&msg);
+-    if (rc != DNSSD_OK) {
+-        FreeVec(op);
+-        return rc;
+-    }
+-    op->do_Session = session;
+-    op->do_ID = msg.dm_Operation;
+-    AddTail((struct List *)&session->ds_Operations, (struct Node *)op);
+-    *operation = op;
+-    return DNSSD_OK;
++    return start(session, &msg, tags, operation);
+     AROS_LIBFUNC_EXIT
+ }
+ 
+@@ -576,3 +661,169 @@ out:
+     return DNSSD_OK;
+     AROS_LIBFUNC_EXIT
+ }
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH4(LONG, DNSSD_BrowseA,
++
++/*  SYNOPSIS */
++        AROS_LHA(DNSSDSessionRef, session, A0),
++        AROS_LHA(CONST_STRPTR, type, A1),
++        AROS_LHA(DNSSDOperationRef *, operation, A2),
++        AROS_LHA(struct TagItem *, tags, A3),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 12, DNSSD)
++
++/*  FUNCTION
++        Finds the instances of a service type ("_ipp._tcp") on the links,
++        until cancelled: DNSSD_EVENT_ADD for each instance on each link
++        (de_Instance, de_Type, de_Domain, de_Interface), DNSSD_EVENT_REMOVE
++        when it goes. What mdnsd knows already comes at once.
++
++    INPUTS
++        DNSSD_Domain - default "local"
++        DNSSD_Subtype - only the instances of this subtype ("_printer")
++        DNSSD_Interface - only this interface index
++        DNSSD_UserData - returned in the operation's events
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    struct DNSSDIPCMsg msg;
++    UBYTE wire[256];
++    LONG length;
++
++    if (session == NULL || type == NULL || operation == NULL) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    *operation = NULL;
++    init_msg(&msg, session, DNSSD_IPC_BROWSE);
++    length = service_to_wire((CONST_STRPTR)GetTagData(DNSSD_Subtype, 0, tags),
++        type, (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
++        wire, 0, &msg.dm_TypeOffset, &msg.dm_DomainOffset);
++    if (length < 0) {
++        return DNSSD_ERR_BADNAME;
++    }
++    msg.dm_Data = wire;
++    msg.dm_DataSize = length;
++    return start(session, &msg, tags, operation);
++    AROS_LIBFUNC_EXIT
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH5(LONG, DNSSD_ResolveA,
++
++/*  SYNOPSIS */
++        AROS_LHA(DNSSDSessionRef, session, A0),
++        AROS_LHA(CONST_STRPTR, instance, A1),
++        AROS_LHA(CONST_STRPTR, type, A2),
++        AROS_LHA(DNSSDOperationRef *, operation, A3),
++        AROS_LHA(struct TagItem *, tags, A4),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 13, DNSSD)
++
++/*  FUNCTION
++        What an instance (its own label, as Browse gave it in de_Instance)
++        of a type offers: DNSSD_EVENT_RESOLVED with the host (de_Target),
++        port, SRV priority and weight, the TXT record's data and every
++        address of the host known, each with its interface - again when
++        any of that changes, DNSSD_EVENT_REMOVE if the service goes. When
++        the time is up the operation ends (DNSSD_EVENT_END: DNSSD_OK if it
++        was resolved, DNSSD_ERR_TIMEOUT if not).
++
++    INPUTS
++        DNSSD_Domain - default "local"
++        DNSSD_Interface - only on this interface index
++        DNSSD_Timeout - seconds, 1 to 60, default 5
++        DNSSD_UserData - returned in the operation's events
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    struct DNSSDIPCMsg msg;
++    UBYTE wire[256];
++    LONG length;
++
++    if (session == NULL || instance == NULL || type == NULL ||
++        operation == NULL) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    *operation = NULL;
++    init_msg(&msg, session, DNSSD_IPC_RESOLVE);
++    length = label_to_wire(instance, wire, 0);
++    if (length >= 0) {
++        length = service_to_wire(NULL, type,
++            (CONST_STRPTR)GetTagData(DNSSD_Domain, (IPTR)"local", tags),
++            wire, length, &msg.dm_TypeOffset, &msg.dm_DomainOffset);
++    }
++    if (length < 0) {
++        return DNSSD_ERR_BADNAME;
++    }
++    msg.dm_Data = wire;
++    msg.dm_DataSize = length;
++    msg.dm_Timeout = GetTagData(DNSSD_Timeout, 5, tags);
++    if (msg.dm_Timeout < 1 || msg.dm_Timeout > 60) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    return start(session, &msg, tags, operation);
++    AROS_LIBFUNC_EXIT
++}
++
++/*****************************************************************************
++
++    NAME */
++        AROS_LH5(LONG, DNSSD_QueryRecordA,
++
++/*  SYNOPSIS */
++        AROS_LHA(DNSSDSessionRef, session, A0),
++        AROS_LHA(CONST_STRPTR, name, A1),
++        AROS_LHA(ULONG, rrtype, D0),
++        AROS_LHA(DNSSDOperationRef *, operation, A2),
++        AROS_LHA(struct TagItem *, tags, A3),
++
++/*  LOCATION */
++        struct DNSSDIntern *, DNSSDBase, 14, DNSSD)
++
++/*  FUNCTION
++        The records of a name and type (255 for every type) on the links:
++        DNSSD_EVENT_ADD for each (de_RRType, de_RData with the names in it
++        uncompressed, de_TTL, de_Interface), DNSSD_EVENT_REMOVE when it
++        goes - until cancelled, or until DNSSD_Timeout.
++
++    INPUTS
++        DNSSD_Interface - only on this interface index
++        DNSSD_Timeout - seconds, 1 to 60; none by default
++        DNSSD_UserData - returned in the operation's events
++
++*****************************************************************************/
++{
++    AROS_LIBFUNC_INIT
++    struct DNSSDIPCMsg msg;
++    UBYTE wire[256];
++    LONG length;
++
++    if (session == NULL || name == NULL || operation == NULL ||
++        rrtype == 0 || rrtype > 0xffff) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    *operation = NULL;
++    length = text_to_wire(name, wire, 0);
++    if (length < 0) {
++        return DNSSD_ERR_BADNAME;
++    }
++    init_msg(&msg, session, DNSSD_IPC_QUERY);
++    msg.dm_Data = wire;
++    msg.dm_DataSize = length;
++    msg.dm_RRType = (UWORD)rrtype;
++    msg.dm_Timeout = GetTagData(DNSSD_Timeout, 0, tags);
++    if (msg.dm_Timeout > 60) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    return start(session, &msg, tags, operation);
++    AROS_LIBFUNC_EXIT
++}
+diff --git a/workbench/network/mdns/dnssd_ipc.h b/workbench/network/mdns/dnssd_ipc.h
+index 4dbf6345f2cadf0c919b6a01bce7f308c6e74948..752caddfac373ce205c63061715f08a0f5f47f89 100644
+--- a/workbench/network/mdns/dnssd_ipc.h
++++ b/workbench/network/mdns/dnssd_ipc.h
+@@ -35,6 +35,12 @@
+ #define DNSSD_IPC_READ      4   /* next event into dm_Data/dm_DataMax; EMPTY lends dm_Notify again */
+ #define DNSSD_IPC_STATUS    5
+ #define DNSSD_IPC_LOOKUP    6   /* dm_Data: the name; dm_Family, dm_Interface, dm_Timeout -> dm_Operation */
++#define DNSSD_IPC_BROWSE    7   /* dm_Data: [subtype._sub.]type.domain; dm_TypeOffset, dm_DomainOffset, dm_Interface */
++#define DNSSD_IPC_RESOLVE   8   /* dm_Data: instance.type.domain; dm_TypeOffset, dm_DomainOffset, dm_Interface, dm_Timeout */
++#define DNSSD_IPC_QUERY     9   /* dm_Data: the name; dm_RRType, dm_Interface, dm_Timeout (0: until cancelled) */
++
++/* Names in dm_Data are DNS wire labels, uncompressed, dm_DataSize bytes
++ * with the root label; the offsets are where a part's labels start. */
+ 
+ struct DNSSDIPCMsg
+ {
+@@ -50,6 +56,10 @@ struct DNSSDIPCMsg
+     ULONG           dm_Family;
+     ULONG           dm_Interface;
+     ULONG           dm_Timeout;     /* seconds */
++    UWORD           dm_RRType;
++    UWORD           dm_TypeOffset;
++    UWORD           dm_DomainOffset;
++    UWORD           dm_Reserved;
+     IPTR            dm_UserData;
+     ULONG           dm_DataSize;    /* bytes of dm_Data used */
+     ULONG           dm_DataMax;     /* bytes of dm_Data */
+diff --git a/workbench/network/mdns/dnssd_server.c b/workbench/network/mdns/dnssd_server.c
+index 1e28d2f48b62c0b5dbde18c1d81accb323a188bc..4fb92e235028ed0486acf267df46262712f92724 100644
+--- a/workbench/network/mdns/dnssd_server.c
++++ b/workbench/network/mdns/dnssd_server.c
+@@ -32,6 +32,11 @@
+ #define LOOKUP_ADDRESSES        16     /* distinct addresses one lookup reports */
+ 
+ #define OP_LOOKUP               1
++#define OP_BROWSE               2
++#define OP_RESOLVE              3
++#define OP_QUERY                4
++
++#define RESOLVE_TXT_MAX         1024
+ 
+ struct QueuedEvent
+ {
+@@ -52,28 +57,63 @@ struct ServerSession
+     ULONG           ss_Operations;
+ };
+ 
++/*
++ * An operation: the watches it keeps on the cache and what it has said.
++ * Allocated while it runs (a resolve holds a TXT record).
++ */
+ struct ServerOperation
+ {
++    struct MDNSDaemon *so_Daemon;
+     UWORD           so_Generation;
+-    UBYTE           so_Active;
++    UWORD           so_Slot;
+     UBYTE           so_Kind;
++    UBYTE           so_Found;           /* addresses in so_Seen */
+     UWORD           so_Session;         /* slot */
+-    UBYTE           so_Pending;         /* questions still asked */
+-    UBYTE           so_Found;           /* addresses reported */
++    UWORD           so_RRType;
++    UWORD           so_TypeOffset;      /* where the type starts in so_Name */
++    UWORD           so_DomainOffset;
++    UWORD           so_Port, so_Priority, so_Weight;
++    UWORD           so_TXTLength;
++    BOOL            so_HaveSRV, so_HaveTXT;
+     ULONG           so_Sequence;
+     ULONG           so_Interface;       /* 0: all */
++    ULONG           so_Deadline;        /* mdnsTicks(), 0: none */
++    ULONG           so_TTL;
++    ULONG           so_Reported;        /* Resolve: signature of what was said */
+     IPTR            so_UserData;
+-    APTR            so_Query[2];
++    APTR            so_Watch[4];
++    UBYTE           so_Name[256];       /* wire labels */
++    UBYTE           so_Target[256];     /* Resolve: the SRV's target */
+     struct DNSSDAddress so_Seen[LOOKUP_ADDRESSES];
+-    struct MDNSDaemon *so_Daemon;
++    UBYTE           so_TXT[RESOLVE_TXT_MAX];
+ };
+ 
+ struct DNSSDServer
+ {
+     UWORD                   sv_NextGeneration;
+     struct ServerSession    sv_Sessions[SERVER_SESSIONS];
+-    struct ServerOperation  sv_Operations[SERVER_OPERATIONS];
++    struct ServerOperation *sv_Operations[SERVER_OPERATIONS];
++};
++
++/* The parts of an event (dnssd/dnssd.h), each a pointer and a length. */
++struct EventParts
++{
++    UWORD           ep_Kind;
++    UWORD           ep_RRType;
++    LONG            ep_Result;
++    ULONG           ep_Interface, ep_TTL;
++    UWORD           ep_Port, ep_Priority, ep_Weight, ep_AddressCount;
++    const UBYTE    *ep_Part[7];         /* name, instance, type, domain, target, TXT, RDATA */
++    ULONG           ep_Length[7];
++    const struct DNSSDAddress *ep_Addresses;
+ };
++#define PART_NAME       0
++#define PART_INSTANCE   1
++#define PART_TYPE       2
++#define PART_DOMAIN     3
++#define PART_TARGET     4
++#define PART_TXT        5
++#define PART_RDATA      6
+ 
+ static UWORD
+ next_generation(struct DNSSDServer *sv)
+@@ -90,20 +130,6 @@ make_id(UWORD generation, LONG slot)
+     return ((ULONG)generation << 16) | (ULONG)(slot + 1);
+ }
+ 
+-static LONG
+-mdns_error(LONG rc)
+-{
+-    switch (rc) {
+-    case MDNS_OK:           return DNSSD_OK;
+-    case MDNSERR_NOMEM:     return DNSSD_ERR_NOMEM;
+-    case MDNSERR_BUSY:      return DNSSD_ERR_BUSY;
+-    case MDNSERR_TIMEOUT:   return DNSSD_ERR_TIMEOUT;
+-    case MDNSERR_CANCELLED: return DNSSD_ERR_CANCELLED;
+-    case MDNSERR_NOENGINE:  return DNSSD_ERR_NOENGINE;
+-    default:                return DNSSD_ERR_BADPARAM;
+-    }
+-}
+-
+ static struct ServerSession *
+ find_session(struct MDNSDaemon *md, const struct DNSSDIPCMsg *msg)
+ {
+@@ -150,32 +176,28 @@ drop_queue(struct ServerSession *ss)
+     ss->ss_Queued = 0;
+ }
+ 
++
+ /*
+- * Queue an event of op: the header, the name (len bytes, not terminated)
+- * and count addresses. A queue already full drops what it holds: the
+- * client reads DNSSD_EVENT_LOST and starts again.
++ * Queue an event of op made of parts. A queue already full drops what it
++ * holds: the client reads DNSSD_EVENT_LOST and starts again.
+  */
+ static void
+-push_event(struct DNSSDServer *sv, struct ServerOperation *op, UWORD kind,
+-    LONG result, ULONG ifindex, ULONG ttl, UWORD rrtype, const char *name,
+-    ULONG len, const struct DNSSDAddress *addresses, UWORD count)
++push_event(struct DNSSDServer *sv, struct ServerOperation *op,
++    const struct EventParts *ep)
+ {
+     struct ServerSession *ss = &sv->sv_Sessions[op->so_Session];
+     struct QueuedEvent *qe;
+     struct DNSSDEvent *event;
+-    ULONG size = sizeof(*event) + len;
+-    ULONG addrOffset;
++    struct DNSSDRef *refs[7];
++    ULONG size = sizeof(*event), at, i;
+ 
+-    addrOffset = (size + 3) & ~3UL;
+-    size = addrOffset + (ULONG)count * sizeof(*addresses);
+-    if (ss->ss_Queued >= SESSION_EVENTS) {
+-        drop_queue(ss);
+-        ss->ss_Lost = 1;
+-        notify(ss);
+-        return;
++    for (i = 0; i < 7; i++) {
++        size += ep->ep_Length[i];
+     }
+-    qe = AllocVec(sizeof(*qe) + size, MEMF_CLEAR);
+-    if (qe == NULL) {
++    size = (size + 3) & ~3UL;
++    size += (ULONG)ep->ep_AddressCount * sizeof(struct DNSSDAddress);
++    if (ss->ss_Queued >= SESSION_EVENTS ||
++        (qe = AllocVec(sizeof(*qe) + size, MEMF_ANY | MEMF_CLEAR)) == NULL) {
+         drop_queue(ss);
+         ss->ss_Lost = 1;
+         notify(ss);
+@@ -185,24 +207,40 @@ push_event(struct DNSSDServer *sv, struct ServerOperation *op, UWORD kind,
+     event = (struct DNSSDEvent *)(qe + 1);
+     event->de_Size = size;
+     event->de_Version = DNSSD_EVENT_VERSION;
+-    event->de_Kind = kind;
+-    event->de_Result = result;
++    event->de_Kind = ep->ep_Kind;
++    event->de_Result = ep->ep_Result;
+     event->de_Sequence = ++op->so_Sequence;
+-    event->de_Interface = ifindex;
+-    event->de_TTL = ttl;
+-    event->de_RRType = rrtype;
+-    event->de_AddressCount = count;
++    event->de_Interface = ep->ep_Interface;
++    event->de_TTL = ep->ep_TTL;
++    event->de_RRType = ep->ep_RRType;
++    event->de_Port = ep->ep_Port;
++    event->de_Priority = ep->ep_Priority;
++    event->de_Weight = ep->ep_Weight;
+     event->de_UserData = op->so_UserData;
+-    if (len != 0) {
+-        event->de_Name.dr_Offset = sizeof(*event);
+-        event->de_Name.dr_Size = len;
+-        memcpy((UBYTE *)event + sizeof(*event), name, len);
++    refs[PART_NAME] = &event->de_Name;
++    refs[PART_INSTANCE] = &event->de_Instance;
++    refs[PART_TYPE] = &event->de_Type;
++    refs[PART_DOMAIN] = &event->de_Domain;
++    refs[PART_TARGET] = &event->de_Target;
++    refs[PART_TXT] = &event->de_TXT;
++    refs[PART_RDATA] = &event->de_RData;
++    at = sizeof(*event);
++    for (i = 0; i < 7; i++) {
++        if (ep->ep_Length[i] != 0) {
++            refs[i]->dr_Offset = at;
++            refs[i]->dr_Size = ep->ep_Length[i];
++            memcpy((UBYTE *)event + at, ep->ep_Part[i], ep->ep_Length[i]);
++            at += ep->ep_Length[i];
++        }
+     }
+-    if (count != 0) {
+-        event->de_Addresses.dr_Offset = addrOffset;
+-        event->de_Addresses.dr_Size = (ULONG)count * sizeof(*addresses);
+-        memcpy((UBYTE *)event + addrOffset, addresses,
+-            (ULONG)count * sizeof(*addresses));
++    if (ep->ep_AddressCount != 0) {
++        at = (at + 3) & ~3UL;
++        event->de_AddressCount = ep->ep_AddressCount;
++        event->de_Addresses.dr_Offset = at;
++        event->de_Addresses.dr_Size =
++            (ULONG)ep->ep_AddressCount * sizeof(struct DNSSDAddress);
++        memcpy((UBYTE *)event + at, ep->ep_Addresses,
++            event->de_Addresses.dr_Size);
+     }
+     AddTail((struct List *)&ss->ss_Queue, (struct Node *)qe);
+     if (ss->ss_Queued++ == 0) {
+@@ -210,159 +248,539 @@ push_event(struct DNSSDServer *sv, struct ServerOperation *op, UWORD kind,
+     }
+ }
+ 
++/*
++ * Wire labels from at to the end (or to stop, an offset) as text: dots
++ * between labels, a dot or backslash in a label escaped (RFC 1035 section
++ * 5.1). Its length.
++ */
++static ULONG
++name_text(const UBYTE *wire, LONG at, LONG stop, char *text, ULONG max)
++{
++    ULONG n = 0;
++
++    while (wire[at] != 0 && (stop < 0 || at < stop)) {
++        UBYTE len = wire[at++], i;
++
++        if (n != 0 && n < max) {
++            text[n++] = '.';
++        }
++        for (i = 0; i < len; i++, at++) {
++            if ((wire[at] == '.' || wire[at] == '\\') && n + 1 < max) {
++                text[n++] = '\\';
++            }
++            if (n < max) {
++                text[n++] = (char)wire[at];
++            }
++        }
++    }
++    return n;
++}
++
+ static void
+ end_operation(struct DNSSDServer *sv, struct ServerOperation *op)
+ {
+     struct ServerSession *ss = &sv->sv_Sessions[op->so_Session];
+     LONG i;
+ 
+-    for (i = 0; i < 2; i++) {
+-        if (op->so_Query[i] != NULL) {
+-            mdnsQueryStopSink(op->so_Daemon, op->so_Query[i]);
+-            op->so_Query[i] = NULL;
++    for (i = 0; i < 4; i++) {
++        if (op->so_Watch[i] != NULL) {
++            mdnsCacheUnwatch(op->so_Daemon, op->so_Watch[i]);
++            op->so_Watch[i] = NULL;
+         }
+     }
+     if (ss->ss_Operations != 0) {
+         ss->ss_Operations--;
+     }
+-    op->so_Active = 0;
++    sv->sv_Operations[op->so_Slot] = NULL;
++    FreeVec(op);
++}
++
++static void
++end_with(struct DNSSDServer *sv, struct ServerOperation *op, LONG result)
++{
++    struct EventParts ep;
++
++    memset(&ep, 0, sizeof(ep));
++    ep.ep_Kind = DNSSD_EVENT_END;
++    ep.ep_Result = result;
++    push_event(sv, op, &ep);
++    end_operation(sv, op);
++}
++
++/* An address record as a struct DNSSDAddress; FALSE if it is not one. */
++static BOOL
++address_of(const struct MDNSCacheEntry *e, struct DNSSDAddress *a)
++{
++    memset(a, 0, sizeof(*a));
++    if (e->ce_Type == DNS_TYPE_A && e->ce_DataLength == 4) {
++        a->da_Family = DNSSD_FAMILY_IPV4;
++    } else if (e->ce_Type == DNS_TYPE_AAAA && e->ce_DataLength == 16) {
++        a->da_Family = DNSSD_FAMILY_IPV6;
++    } else {
++        return FALSE;
++    }
++    a->da_Length = e->ce_DataLength;
++    a->da_Interface = e->ce_Link;
++    memcpy(a->da_Bytes, e->ce_Data, e->ce_DataLength);
++    return TRUE;
++}
++
++static LONG
++seen_index(const struct ServerOperation *op, const struct DNSSDAddress *a)
++{
++    LONG i;
++
++    for (i = 0; i < op->so_Found; i++) {
++        if (memcmp(&op->so_Seen[i], a, sizeof(*a)) == 0) {
++            return i;
++        }
++    }
++    return -1;
+ }
+ 
+-/* A record answering a lookup's question `which' (0 A, 1 AAAA), or (record
+- * NULL) the end of that question. */
++/* LookupAddress: each address once, as it comes. */
+ static void
+-lookup_answer(struct ServerOperation *op, LONG which,
+-    const struct MDNSRecordEvent *record)
++lookup_notify(APTR data, const struct MDNSCacheEntry *e, BOOL added)
+ {
++    struct ServerOperation *op = data;
+     struct DNSSDServer *sv = op->so_Daemon->md_DNSSD;
+     struct DNSSDAddress address;
+-    LONG i;
++    struct EventParts ep;
++    char text[256];
+ 
+-    if (!op->so_Active) {
++    if (!added || !address_of(e, &address) ||
++        (op->so_Interface != 0 && op->so_Interface != e->ce_Link) ||
++        seen_index(op, &address) >= 0 || op->so_Found >= LOOKUP_ADDRESSES) {
+         return;
+     }
+-    if (record == NULL) {
+-        /* the question's session is gone already */
+-        op->so_Query[which] = NULL;
+-        if (op->so_Pending != 0 && --op->so_Pending == 0) {
+-            push_event(sv, op, DNSSD_EVENT_END,
+-                op->so_Found != 0 ? DNSSD_OK : DNSSD_ERR_TIMEOUT,
+-                0, 0, 0, NULL, 0, NULL, 0);
+-            end_operation(sv, op);
+-        }
++    op->so_Seen[op->so_Found++] = address;
++    memset(&ep, 0, sizeof(ep));
++    ep.ep_Kind = DNSSD_EVENT_ADDRESS;
++    ep.ep_Interface = e->ce_Link;
++    ep.ep_TTL = e->ce_TTL;
++    ep.ep_RRType = e->ce_Type;
++    ep.ep_Part[PART_NAME] = (const UBYTE *)text;
++    ep.ep_Length[PART_NAME] = name_text(e->ce_Name, 0, -1, text, sizeof(text));
++    ep.ep_Addresses = &address;
++    ep.ep_AddressCount = 1;
++    push_event(sv, op, &ep);
++}
++
++/* QueryRecord: each record as it comes and as it goes. */
++static void
++query_notify(APTR data, const struct MDNSCacheEntry *e, BOOL added)
++{
++    struct ServerOperation *op = data;
++    struct EventParts ep;
++    char text[256];
++
++    if (op->so_Interface != 0 && op->so_Interface != e->ce_Link) {
+         return;
+     }
+-    memset(&address, 0, sizeof(address));
+-    if (record->re_Type == DNS_TYPE_A && record->re_DataLength == 4) {
+-        address.da_Family = DNSSD_FAMILY_IPV4;
+-        address.da_Length = 4;
+-    } else if (record->re_Type == DNS_TYPE_AAAA &&
+-               record->re_DataLength == 16) {
+-        address.da_Family = DNSSD_FAMILY_IPV6;
+-        address.da_Length = 16;
+-    } else {
++    memset(&ep, 0, sizeof(ep));
++    ep.ep_Kind = added ? DNSSD_EVENT_ADD : DNSSD_EVENT_REMOVE;
++    ep.ep_Interface = e->ce_Link;
++    ep.ep_TTL = added ? e->ce_TTL : 0;
++    ep.ep_RRType = e->ce_Type;
++    ep.ep_Part[PART_NAME] = (const UBYTE *)text;
++    ep.ep_Length[PART_NAME] = name_text(e->ce_Name, 0, -1, text, sizeof(text));
++    ep.ep_Part[PART_RDATA] = e->ce_Data;
++    ep.ep_Length[PART_RDATA] = e->ce_DataLength;
++    push_event(op->so_Daemon->md_DNSSD, op, &ep);
++}
++
++/* The parts that name a service instance (wire labels at name): instance
++ * label, type, domain, and the full name as text. */
++static void
++service_parts(struct EventParts *ep, const UBYTE *name, UWORD typeOffset,
++    UWORD domainOffset, char *full, char *type, char *domain)
++{
++    ep->ep_Part[PART_INSTANCE] = name + 1;
++    ep->ep_Length[PART_INSTANCE] = name[0];
++    ep->ep_Part[PART_NAME] = (const UBYTE *)full;
++    ep->ep_Length[PART_NAME] = name_text(name, 0, -1, full, 256);
++    ep->ep_Part[PART_TYPE] = (const UBYTE *)type;
++    ep->ep_Length[PART_TYPE] = name_text(name, typeOffset, domainOffset, type, 256);
++    ep->ep_Part[PART_DOMAIN] = (const UBYTE *)domain;
++    ep->ep_Length[PART_DOMAIN] = name_text(name, domainOffset, -1, domain, 256);
++}
++
++/*
++ * Browse: a PTR whose target is <instance>.<type>.<domain> is an instance
++ * on the link it was heard on (RFC 6763 section 4.1); it comes and goes.
++ */
++static void
++browse_notify(APTR data, const struct MDNSCacheEntry *e, BOOL added)
++{
++    struct ServerOperation *op = data;
++    struct EventParts ep;
++    char full[256], type[256], domain[256];
++    const UBYTE *target = e->ce_Data;
++    const UBYTE *base = op->so_Name + op->so_TypeOffset;
++    LONG baseLength = mdnsWireNameLength(base);
++
++    if ((op->so_Interface != 0 && op->so_Interface != e->ce_Link) ||
++        e->ce_DataLength < 2 || target[0] == 0 ||
++        baseLength < 0 || 1 + target[0] + baseLength != e->ce_DataLength ||
++        !mdnsWireNameEqual(target + 1 + target[0], base)) {
+         return;
+     }
+-    if (op->so_Interface != 0 &&
+-        op->so_Interface != record->re_InterfaceIndex) {
++    memset(&ep, 0, sizeof(ep));
++    ep.ep_Kind = added ? DNSSD_EVENT_ADD : DNSSD_EVENT_REMOVE;
++    ep.ep_Interface = e->ce_Link;
++    ep.ep_TTL = added ? e->ce_TTL : 0;
++    ep.ep_RRType = DNS_TYPE_PTR;
++    service_parts(&ep, target, (UWORD)(1 + target[0]),
++        (UWORD)(1 + target[0] + op->so_DomainOffset - op->so_TypeOffset),
++        full, type, domain);
++    push_event(op->so_Daemon->md_DNSSD, op, &ep);
++}
++
++/* A signature of what a resolve knows: it is said again only when that
++ * changes. */
++static ULONG
++resolve_signature(const struct ServerOperation *op)
++{
++    ULONG sum = 1 + op->so_Port + ((ULONG)op->so_Priority << 8) +
++        ((ULONG)op->so_Weight << 16) + op->so_Found * 7919UL;
++    LONG i, n = mdnsWireNameLength(op->so_Target);
++
++    for (i = 0; i < n; i++) {
++        sum = sum * 31 + op->so_Target[i];
++    }
++    for (i = 0; op->so_HaveTXT && i < op->so_TXTLength; i++) {
++        sum = sum * 31 + op->so_TXT[i];
++    }
++    for (i = 0; i < op->so_Found * (LONG)sizeof(op->so_Seen[0]); i++) {
++        sum += ((const UBYTE *)op->so_Seen)[i] * (ULONG)(i + 1);
++    }
++    return sum == 0 ? 1 : sum;
++}
++
++/*
++ * Resolve: what is known, once the service has its SRV, its TXT (every
++ * DNS-SD service has one, RFC 6763 section 6) and an address - or, when
++ * the time is up (final), without the TXT. Said again when it changes.
++ */
++static void
++resolve_report_when(struct ServerOperation *op, BOOL final)
++{
++    struct EventParts ep;
++    char full[256], type[256], domain[256], target[256];
++    ULONG signature;
++
++    if (!op->so_HaveSRV || op->so_Found == 0 ||
++        (!op->so_HaveTXT && !final)) {
+         return;
+     }
+-    address.da_Interface = record->re_InterfaceIndex;
+-    memcpy(address.da_Bytes, record->re_Data, address.da_Length);
+-    for (i = 0; i < op->so_Found; i++) {
+-        if (memcmp(&op->so_Seen[i], &address, sizeof(address)) == 0) {
+-            return;                     /* said already */
+-        }
++    signature = resolve_signature(op);
++    if (signature == op->so_Reported) {
++        return;
+     }
+-    if (op->so_Found < LOOKUP_ADDRESSES) {
++    op->so_Reported = signature;
++    memset(&ep, 0, sizeof(ep));
++    ep.ep_Kind = DNSSD_EVENT_RESOLVED;
++    ep.ep_Interface = op->so_Interface;
++    ep.ep_TTL = op->so_TTL;
++    ep.ep_RRType = DNS_TYPE_SRV;
++    ep.ep_Port = op->so_Port;
++    ep.ep_Priority = op->so_Priority;
++    ep.ep_Weight = op->so_Weight;
++    service_parts(&ep, op->so_Name, op->so_TypeOffset, op->so_DomainOffset,
++        full, type, domain);
++    ep.ep_Part[PART_TARGET] = (const UBYTE *)target;
++    ep.ep_Length[PART_TARGET] = name_text(op->so_Target, 0, -1, target,
++        sizeof(target));
++    if (op->so_HaveTXT) {
++        ep.ep_Part[PART_TXT] = op->so_TXT;
++        ep.ep_Length[PART_TXT] = op->so_TXTLength;
++    }
++    ep.ep_Addresses = op->so_Seen;
++    ep.ep_AddressCount = op->so_Found;
++    push_event(op->so_Daemon->md_DNSSD, op, &ep);
++}
++
++static void
++resolve_report(struct ServerOperation *op)
++{
++    resolve_report_when(op, FALSE);
++}
++
++static void
++resolve_address(APTR data, const struct MDNSCacheEntry *e, BOOL added)
++{
++    struct ServerOperation *op = data;
++    struct DNSSDAddress address;
++    LONG i;
++
++    if (!address_of(e, &address) ||
++        (op->so_Interface != 0 && op->so_Interface != e->ce_Link)) {
++        return;
++    }
++    i = seen_index(op, &address);
++    if (added && i < 0 && op->so_Found < LOOKUP_ADDRESSES) {
+         op->so_Seen[op->so_Found++] = address;
+-        push_event(sv, op, DNSSD_EVENT_ADDRESS, DNSSD_OK,
+-            address.da_Interface, record->re_TTL, record->re_Type,
+-            record->re_Name, strlen(record->re_Name), &address, 1);
++    } else if (!added && i >= 0) {
++        op->so_Seen[i] = op->so_Seen[--op->so_Found];
++    } else {
++        return;
+     }
++    resolve_report(op);
+ }
+ 
+ static void
+-lookup_sink_a(APTR data, const struct MDNSRecordEvent *record, LONG result)
++resolve_srv(APTR data, const struct MDNSCacheEntry *e, BOOL added)
+ {
+-    lookup_answer((struct ServerOperation *)data, 0, record);
++    struct ServerOperation *op = data;
++    struct MDNSDaemon *md = op->so_Daemon;
++    const UBYTE *d = e->ce_Data;
++
++    if ((op->so_Interface != 0 && op->so_Interface != e->ce_Link) ||
++        e->ce_DataLength < 7) {
++        return;
++    }
++    if (!added) {
++        if (op->so_HaveSRV && mdnsWireNameEqual(op->so_Target, d + 6)) {
++            struct EventParts ep;
++            char full[256], type[256], domain[256];
++
++            op->so_HaveSRV = FALSE;
++            op->so_Reported = 0;
++            memset(&ep, 0, sizeof(ep));
++            ep.ep_Kind = DNSSD_EVENT_REMOVE;
++            ep.ep_Interface = e->ce_Link;
++            ep.ep_RRType = DNS_TYPE_SRV;
++            service_parts(&ep, op->so_Name, op->so_TypeOffset,
++                op->so_DomainOffset, full, type, domain);
++            push_event(md->md_DNSSD, op, &ep);
++        }
++        return;
++    }
++    op->so_Priority = (UWORD)((d[0] << 8) | d[1]);
++    op->so_Weight = (UWORD)((d[2] << 8) | d[3]);
++    op->so_Port = (UWORD)((d[4] << 8) | d[5]);
++    op->so_TTL = e->ce_TTL;
++    if (!op->so_HaveSRV || !mdnsWireNameEqual(op->so_Target, d + 6)) {
++        /* another host: its addresses are asked for */
++        memcpy(op->so_Target, d + 6, e->ce_DataLength - 6);
++        op->so_HaveSRV = TRUE;
++        op->so_Found = 0;
++        if (op->so_Watch[2] != NULL) {
++            mdnsCacheUnwatch(md, op->so_Watch[2]);
++        }
++        if (op->so_Watch[3] != NULL) {
++            mdnsCacheUnwatch(md, op->so_Watch[3]);
++        }
++        op->so_Watch[2] = mdnsCacheWatch(md, op->so_Target, DNS_TYPE_A,
++            op->so_Interface, resolve_address, op);
++        op->so_Watch[3] = mdnsCacheWatch(md, op->so_Target, DNS_TYPE_AAAA,
++            op->so_Interface, resolve_address, op);
++    }
++    resolve_report(op);
+ }
+ 
+ static void
+-lookup_sink_aaaa(APTR data, const struct MDNSRecordEvent *record, LONG result)
++resolve_txt(APTR data, const struct MDNSCacheEntry *e, BOOL added)
+ {
+-    lookup_answer((struct ServerOperation *)data, 1, record);
++    struct ServerOperation *op = data;
++
++    if ((op->so_Interface != 0 && op->so_Interface != e->ce_Link) ||
++        e->ce_DataLength > RESOLVE_TXT_MAX) {
++        return;
++    }
++    if (!added) {
++        op->so_HaveTXT = FALSE;
++        return;
++    }
++    if (op->so_HaveTXT && op->so_TXTLength == e->ce_DataLength &&
++        memcmp(op->so_TXT, e->ce_Data, e->ce_DataLength) == 0) {
++        return;
++    }
++    memcpy(op->so_TXT, e->ce_Data, e->ce_DataLength);
++    op->so_TXTLength = e->ce_DataLength;
++    op->so_HaveTXT = TRUE;
++    resolve_report(op);
++}
++
++/* Is the name in a message wire labels that end where it says? */
++static BOOL
++valid_name(const struct DNSSDIPCMsg *msg)
++{
++    LONG length;
++
++    if (msg->dm_Data == NULL || msg->dm_DataSize < 2 ||
++        msg->dm_DataSize > 255) {
++        return FALSE;
++    }
++    length = mdnsWireNameLength(msg->dm_Data);
++    return length == (LONG)msg->dm_DataSize;
++}
++
++static BOOL
++label_at(const UBYTE *name, ULONG size, UWORD offset)
++{
++    ULONG at = 0;
++
++    while (at < size && name[at] != 0) {
++        if (at == offset) {
++            return TRUE;
++        }
++        at += name[at] + 1;
++    }
++    return FALSE;
+ }
+ 
+ static LONG
+-start_lookup(struct MDNSDaemon *md, struct ServerSession *ss, LONG sslot,
++start_operation(struct MDNSDaemon *md, struct ServerSession *ss, LONG sslot,
+     struct DNSSDIPCMsg *msg)
+ {
+     struct DNSSDServer *sv = md->md_DNSSD;
+-    struct ServerOperation *op = NULL;
+-    char name[256];
+-    ULONG timeout = msg->dm_Timeout != 0 ? msg->dm_Timeout : 3;
+-    LONG i, rc = MDNS_OK;
+-
+-    if (msg->dm_Data == NULL || msg->dm_DataSize == 0 ||
+-        msg->dm_DataSize >= sizeof(name) || timeout > 60 ||
+-        (msg->dm_Family != DNSSD_FAMILY_ANY &&
+-         msg->dm_Family != DNSSD_FAMILY_IPV4 &&
+-         msg->dm_Family != DNSSD_FAMILY_IPV6)) {
++    struct ServerOperation *op;
++    ULONG timeout = msg->dm_Timeout;
++    UBYTE kind;
++    LONG i;
++
++    switch (msg->dm_Command) {
++    case DNSSD_IPC_LOOKUP:
++        kind = OP_LOOKUP;
++        if (timeout == 0) {
++            timeout = 3;
++        }
++        if (msg->dm_Family != DNSSD_FAMILY_ANY &&
++            msg->dm_Family != DNSSD_FAMILY_IPV4 &&
++            msg->dm_Family != DNSSD_FAMILY_IPV6) {
++            return DNSSD_ERR_BADPARAM;
++        }
++        break;
++    case DNSSD_IPC_QUERY:
++        kind = OP_QUERY;
++        break;
++    case DNSSD_IPC_BROWSE:
++        kind = OP_BROWSE;
++        timeout = 0;
++        break;
++    default:
++        kind = OP_RESOLVE;
++        if (timeout == 0) {
++            timeout = 5;
++        }
++        break;
++    }
++    if (!valid_name(msg) || timeout > 60) {
++        return DNSSD_ERR_BADPARAM;
++    }
++    if ((kind == OP_BROWSE || kind == OP_RESOLVE) &&
++        (!label_at(msg->dm_Data, msg->dm_DataSize, msg->dm_TypeOffset) ||
++         !label_at(msg->dm_Data, msg->dm_DataSize, msg->dm_DomainOffset) ||
++         msg->dm_DomainOffset <= msg->dm_TypeOffset)) {
+         return DNSSD_ERR_BADPARAM;
+     }
+-    memcpy(name, msg->dm_Data, msg->dm_DataSize);
+-    name[msg->dm_DataSize] = '\0';
+     if (ss->ss_Operations >= SESSION_OPERATIONS) {
+         return DNSSD_ERR_BUSY;
+     }
+-    for (i = 0; i < SERVER_OPERATIONS; i++) {
+-        if (!sv->sv_Operations[i].so_Active) {
+-            op = &sv->sv_Operations[i];
+-            break;
+-        }
++    for (i = 0; i < SERVER_OPERATIONS && sv->sv_Operations[i] != NULL; i++) {
+     }
+-    if (op == NULL) {
++    if (i == SERVER_OPERATIONS) {
+         return DNSSD_ERR_BUSY;
+     }
+-    memset(op, 0, sizeof(*op));
++    op = AllocVec(sizeof(*op), MEMF_ANY | MEMF_CLEAR);
++    if (op == NULL) {
++        return DNSSD_ERR_NOMEM;
++    }
++    op->so_Daemon = md;
+     op->so_Generation = next_generation(sv);
+-    op->so_Active = 1;
+-    op->so_Kind = OP_LOOKUP;
++    op->so_Slot = (UWORD)i;
++    op->so_Kind = kind;
+     op->so_Session = (UWORD)sslot;
+     op->so_Interface = msg->dm_Interface;
+     op->so_UserData = msg->dm_UserData;
+-    op->so_Daemon = md;
++    op->so_RRType = msg->dm_RRType;
++    op->so_TypeOffset = msg->dm_TypeOffset;
++    op->so_DomainOffset = msg->dm_DomainOffset;
++    op->so_Deadline = timeout != 0 ? (mdnsTicks() + timeout * 50) | 1 : 0;
++    memcpy(op->so_Name, msg->dm_Data, msg->dm_DataSize);
++    sv->sv_Operations[i] = op;
+     ss->ss_Operations++;
+     msg->dm_Operation = make_id(op->so_Generation, i);
+-    /* both questions are counted before either is asked: an own-host answer
+-     * comes back during the start */
+-    op->so_Pending = msg->dm_Family == DNSSD_FAMILY_ANY ? 2 : 1;
+-    if (msg->dm_Family != DNSSD_FAMILY_IPV6) {
+-        rc = mdnsQueryStartSink(md, name, DNS_TYPE_A, (UWORD)timeout,
+-            lookup_sink_a, op, &op->so_Query[0]);
+-    }
+-    if (rc == MDNS_OK && msg->dm_Family != DNSSD_FAMILY_IPV4) {
+-        rc = mdnsQueryStartSink(md, name, DNS_TYPE_AAAA, (UWORD)timeout,
+-            lookup_sink_aaaa, op, &op->so_Query[1]);
+-    }
+-    if (rc != MDNS_OK) {
++
++    /* a watch tells at once what is known: the events may come now */
++    switch (kind) {
++    case OP_LOOKUP:
++        if (msg->dm_Family != DNSSD_FAMILY_IPV6) {
++            op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_A,
++                op->so_Interface, lookup_notify, op);
++        }
++        if (msg->dm_Family != DNSSD_FAMILY_IPV4) {
++            op->so_Watch[1] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_AAAA,
++                op->so_Interface, lookup_notify, op);
++        }
++        break;
++    case OP_QUERY:
++        op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, op->so_RRType,
++            op->so_Interface, query_notify, op);
++        break;
++    case OP_BROWSE:
++        /* a subtype's PTRs name instances of the base type: the base is
++         * what follows "<subtype>._sub" (RFC 6763 section 7.1) */
++        op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_PTR,
++            op->so_Interface, browse_notify, op);
++        break;
++    default:
++        op->so_Watch[0] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_SRV,
++            op->so_Interface, resolve_srv, op);
++        op->so_Watch[1] = mdnsCacheWatch(md, op->so_Name, DNS_TYPE_TXT,
++            op->so_Interface, resolve_txt, op);
++        break;
++    }
++    if (op->so_Watch[0] == NULL && op->so_Watch[1] == NULL) {
+         end_operation(sv, op);
+         msg->dm_Operation = 0;
+-        return mdns_error(rc);
++        return DNSSD_ERR_NOMEM;
+     }
+     return DNSSD_OK;
+ }
+ 
++/* Operations whose time is up end: a lookup or resolve that found
++ * something with DNSSD_OK, else DNSSD_ERR_TIMEOUT; a query with
++ * DNSSD_ERR_TIMEOUT. */
++void
++dnssdServerTick(struct MDNSDaemon *md)
++{
++    struct DNSSDServer *sv = md->md_DNSSD;
++    ULONG now = mdnsTicks();
++    LONG i;
++
++    if (sv == NULL) {
++        return;
++    }
++    for (i = 0; i < SERVER_OPERATIONS; i++) {
++        struct ServerOperation *op = sv->sv_Operations[i];
++
++        if (op != NULL && op->so_Deadline != 0 &&
++            (LONG)(now - op->so_Deadline) >= 0) {
++            BOOL found;
++
++            if (op->so_Kind == OP_RESOLVE) {
++                resolve_report_when(op, TRUE);  /* without a TXT, if none came */
++            }
++            found = op->so_Kind == OP_LOOKUP ? op->so_Found != 0 :
++                op->so_Kind == OP_RESOLVE ? op->so_HaveSRV && op->so_Found != 0 :
++                FALSE;
++
++            end_with(sv, op, found ? DNSSD_OK : DNSSD_ERR_TIMEOUT);
++        }
++    }
++}
++
+ static void
+ close_session(struct DNSSDServer *sv, struct ServerSession *ss, LONG slot)
+ {
+     LONG i;
+ 
+     for (i = 0; i < SERVER_OPERATIONS; i++) {
+-        struct ServerOperation *op = &sv->sv_Operations[i];
++        struct ServerOperation *op = sv->sv_Operations[i];
+ 
+-        if (op->so_Active && op->so_Session == slot) {
++        if (op != NULL && op->so_Session == slot) {
+             end_operation(sv, op);
+         }
+     }
+@@ -466,7 +884,7 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+             msg->dm_StatusSessions += sv->sv_Sessions[i].ss_Active;
+         }
+         for (i = 0; i < SERVER_OPERATIONS; i++) {
+-            msg->dm_StatusOperations += sv->sv_Operations[i].so_Active;
++            msg->dm_StatusOperations += sv->sv_Operations[i] != NULL;
+         }
+         msg->dm_Result = DNSSD_OK;
+         return;
+@@ -486,7 +904,10 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+         msg->dm_Result = read_event(ss, msg);
+         break;
+     case DNSSD_IPC_LOOKUP:
+-        msg->dm_Result = start_lookup(md, ss, slot, msg);
++    case DNSSD_IPC_BROWSE:
++    case DNSSD_IPC_RESOLVE:
++    case DNSSD_IPC_QUERY:
++        msg->dm_Result = start_operation(md, ss, slot, msg);
+         break;
+     case DNSSD_IPC_CANCEL: {
+         ULONG oslot = (msg->dm_Operation & 0xffff) - 1;
+@@ -497,8 +918,8 @@ dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg)
+             msg->dm_Result = DNSSD_ERR_BADPARAM;
+             break;
+         }
+-        op = &sv->sv_Operations[oslot];
+-        if (op->so_Active && op->so_Session == slot &&
++        op = sv->sv_Operations[oslot];
++        if (op != NULL && op->so_Session == slot &&
+             op->so_Generation == (msg->dm_Operation >> 16)) {
+             end_operation(sv, op);
+         }
+diff --git a/workbench/network/mdns/include/dnssd/dnssd.h b/workbench/network/mdns/include/dnssd/dnssd.h
+index eb8d27aa5e8d1da4bf802e75876cee62c9683cda..5fbf552d843132e724391009254cf3774efea612 100644
+--- a/workbench/network/mdns/include/dnssd/dnssd.h
++++ b/workbench/network/mdns/include/dnssd/dnssd.h
+@@ -39,6 +39,7 @@
+ #define DNSSD_ERR_TIMEOUT   (-8)
+ #define DNSSD_ERR_NOTFOUND  (-9)
+ #define DNSSD_ERR_CANCELLED (-10)
++#define DNSSD_ERR_BADNAME   (-11)   /* not a name DNS can carry */
+ 
+ /* Address families of struct DNSSDAddress (and of DNSSD_Family). */
+ #define DNSSD_FAMILY_ANY    0
+@@ -70,13 +71,24 @@ struct DNSSDAddress
+ #define DNSSD_EVENT_ADDRESS     1   /* LookupAddress: de_Addresses has one or more addresses of de_Name */
+ #define DNSSD_EVENT_END         2   /* the operation is over: de_Result says how (DNSSD_OK, DNSSD_ERR_TIMEOUT, ...) */
+ #define DNSSD_EVENT_LOST        3   /* events were dropped: start the operation again */
++#define DNSSD_EVENT_ADD         4   /* Browse: an instance on de_Interface; QueryRecord: a record */
++#define DNSSD_EVENT_REMOVE      5   /* what an ADD said is gone */
++#define DNSSD_EVENT_RESOLVED    6   /* Resolve: target, port, TXT and every address known, again when they change */
+ 
+ #define DNSSD_EVENT_VERSION     1
+ 
+ /*
+  * An event, as DNSSD_ReadEvent() copies it: this header, then its parts.
+- * Texts (de_Name...) are UTF-8, not terminated, de_Size bytes long; parts
+- * not used by a kind have size 0.
++ * Parts not used by a kind have size 0. Texts are UTF-8, not terminated:
++ *   de_Name      the name the event is about, as text with RFC 1035 escapes
++ *                ("My\.Printer._ipp._tcp.local")
++ *   de_Instance  Browse, Resolve: the instance's own label, as it is shown
++ *   de_Type      Browse, Resolve: the service type ("_ipp._tcp")
++ *   de_Domain    Browse, Resolve: the domain ("local")
++ *   de_Target    Resolve: the host that offers it ("printer.local")
++ *   de_TXT       Resolve: the TXT record's data - length-prefixed strings
++ *   de_RData     QueryRecord: the record's data, names in it uncompressed
++ *   de_Addresses LookupAddress, Resolve: de_AddressCount struct DNSSDAddress
+  */
+ struct DNSSDEvent
+ {
+@@ -90,8 +102,18 @@ struct DNSSDEvent
+     ULONG           de_TTL;         /* seconds */
+     UWORD           de_RRType;
+     UWORD           de_AddressCount;
++    UWORD           de_Port;        /* Resolve */
++    UWORD           de_Priority;    /* Resolve: the SRV record's */
++    UWORD           de_Weight;
++    UWORD           de_Reserved;
+     struct DNSSDRef de_Name;
+-    struct DNSSDRef de_Addresses;   /* de_AddressCount struct DNSSDAddress */
++    struct DNSSDRef de_Instance;
++    struct DNSSDRef de_Type;
++    struct DNSSDRef de_Domain;
++    struct DNSSDRef de_Target;
++    struct DNSSDRef de_TXT;
++    struct DNSSDRef de_RData;
++    struct DNSSDRef de_Addresses;
+     IPTR            de_UserData;    /* DNSSD_UserData of the operation */
+ };
+ 
+@@ -99,8 +121,10 @@ struct DNSSDEvent
+ #define DNSSD_Dummy         (TAG_USER + 0x0d55d000)
+ #define DNSSD_Family        (DNSSD_Dummy + 1)   /* LookupAddress: DNSSD_FAMILY_*, default ANY */
+ #define DNSSD_Interface     (DNSSD_Dummy + 2)   /* only this interface index, default all */
+-#define DNSSD_Timeout       (DNSSD_Dummy + 3)   /* seconds, 1-60, default 3 */
++#define DNSSD_Timeout       (DNSSD_Dummy + 3)   /* seconds, 1-60; LookupAddress default 3, Resolve 5; QueryRecord: none */
+ #define DNSSD_UserData      (DNSSD_Dummy + 4)   /* IPTR returned in the operation's events */
++#define DNSSD_Domain        (DNSSD_Dummy + 5)   /* Browse, Resolve: default "local" */
++#define DNSSD_Subtype       (DNSSD_Dummy + 6)   /* Browse: only instances of this subtype ("_printer") */
+ 
+ /* DNSSD_GetStatusA() */
+ #define DNSSD_Status_Incarnation (DNSSD_Dummy + 0x100)  /* ULONG *: mdnsd's incarnation */
+diff --git a/workbench/network/mdns/mdns_cache.c b/workbench/network/mdns/mdns_cache.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d58fe1f23a5141a28b037102ba53736808549695
+--- /dev/null
++++ b/workbench/network/mdns/mdns_cache.c
+@@ -0,0 +1,687 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * mdns_cache.c - the records heard on the links, and the questions that
++ * keep them (RFC 6762 sections 5.2, 7.1, 10)
++ *
++ * Every answer mdnsd hears goes into one cache: owner name and the names in
++ * the RDATA as uncompressed wire labels (so a dot inside an instance name
++ * is never a separator), type, class, the link it came by, its TTL. What a
++ * client wants is a watch: a question (name, type, one link or all) asked
++ * on the links as RFC 6762 says - first within 20-120 ms, then after 1, 2,
++ * 4 s... up to an hour, with the answers already known in it (section
++ * 7.1) - and a function told of each record that matches as it comes and
++ * as it goes. A record watched is asked for again at 80, 85, 90 and 95 % of
++ * its life (section 5.2); one a cache-flush answer replaces, or a goodbye
++ * (TTL 0), goes a second later (sections 10.2, 10.1).
++ *
++ * The host's own records come in as they are announced (mdnsReflectPacket())
++ * and stay until their goodbye: nobody refreshes them.
++ *
++ * Memory: each record is allocated by itself, within MDNS_CACHE_BYTES; when
++ * that is full, the record nearest its end goes first.
++ */
++#include <exec/memory.h>
++#include <proto/exec.h>
++#include <string.h>
++#include <netinet/in.h>
++#include "mdnsd.h"
++
++#define TICKS               50          /* mdnsTicks() per second */
++#define QUERY_MAX_INTERVAL  (3600 * TICKS)
++
++struct CacheWatch
++{
++    struct MinNode      cw_Node;
++    struct CacheQuestion *cw_Question;
++    MDNSCacheNotify     cw_Notify;
++    APTR                cw_Data;
++};
++
++struct CacheQuestion
++{
++    struct MinNode  cq_Node;
++    UBYTE           cq_Name[256];
++    UWORD           cq_Type;
++    ULONG           cq_Link;            /* 0: every link */
++    ULONG           cq_Next;            /* mdnsTicks() of the next query */
++    ULONG           cq_Interval;
++    struct MinList  cq_Watches;
++};
++
++struct MDNSCache
++{
++    struct MinList  mc_Records;
++    struct MinList  mc_Questions;
++    ULONG           mc_Bytes;
++    ULONG           mc_Seed;
++    BOOL            mc_Notifying;
++};
++
++static BOOL
++due(ULONG now, ULONG at)
++{
++    return (LONG)(now - at) >= 0;
++}
++
++static ULONG
++random_ticks(struct MDNSCache *c, ULONG low, ULONG high)
++{
++    c->mc_Seed = c->mc_Seed * 1103515245UL + 12345UL;
++    return low + (c->mc_Seed >> 16) % (high - low + 1);
++}
++
++LONG
++mdnsWireNameLength(const UBYTE *name)
++{
++    LONG at = 0;
++
++    while (at < 255 && name[at] != 0) {
++        at += name[at] + 1;
++    }
++    return at < 255 ? at + 1 : -1;
++}
++
++static UBYTE
++lower(UBYTE c)
++{
++    return c >= 'A' && c <= 'Z' ? (UBYTE)(c + 32) : c;
++}
++
++BOOL
++mdnsWireNameEqual(const UBYTE *a, const UBYTE *b)
++{
++    LONG la = mdnsWireNameLength(a), lb = mdnsWireNameLength(b), i;
++
++    if (la < 0 || la != lb) {
++        return FALSE;
++    }
++    for (i = 0; i < la; i++) {
++        if (lower(a[i]) != lower(b[i])) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++/* A name at offset of pkt, compressed or not, into name as wire labels;
++ * the bytes it takes at offset, or -1. */
++LONG
++mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name)
++{
++    LONG at = 0, consumed = 0, jumps = 0;
++    BOOL jumped = FALSE;
++
++    while (offset >= 0 && offset < length && jumps++ < 128) {
++        UBYTE n = pkt[offset++];
++
++        if (!jumped) {
++            consumed++;
++        }
++        if ((n & 0xc0) == 0xc0) {
++            if (offset >= length) {
++                return -1;
++            }
++            if (!jumped) {
++                consumed++;
++            }
++            offset = ((n & 0x3f) << 8) | pkt[offset];
++            jumped = TRUE;
++        } else {
++            if (n > 63 || at + n + 1 > 255 || offset + n > length) {
++                return -1;
++            }
++            name[at++] = n;
++            if (n == 0) {
++                return consumed;
++            }
++            memcpy(name + at, pkt + offset, n);
++            at += n;
++            offset += n;
++            if (!jumped) {
++                consumed += n;
++            }
++        }
++    }
++    return -1;
++}
++
++/* A text name ("host.local", dots separate labels, no escapes) as wire
++ * labels; FALSE if it does not make a name. */
++BOOL
++mdnsWireNameFromText(const char *text, UBYTE *name)
++{
++    LONG at = 0, start;
++
++    while (*text != '\0') {
++        start = at++;
++        while (*text != '\0' && *text != '.') {
++            if (at >= 254 || at - start > 63) {
++                return FALSE;
++            }
++            name[at++] = (UBYTE)*text++;
++        }
++        if (at - start - 1 == 0) {
++            return FALSE;
++        }
++        name[start] = (UBYTE)(at - start - 1);
++        if (*text == '.') {
++            text++;
++        }
++    }
++    name[at] = 0;
++    return at > 0;
++}
++
++/*
++ * The RDATA of a record at rdoffset (rdlength bytes) with the names in it
++ * expanded, into data (at most 512 bytes); its length, or -1.
++ */
++static LONG
++expand_rdata(UWORD type, const UBYTE *pkt, LONG length, LONG rdoffset,
++    UWORD rdlength, UBYTE *data)
++{
++    LONG n;
++
++    if (rdoffset + rdlength > length) {
++        return -1;
++    }
++    switch (type) {
++    case DNS_TYPE_PTR:
++    case 5:     /* CNAME */
++    case 2:     /* NS */
++        if (mdnsWireNameRead(pkt, length, rdoffset, data) < 0) {
++            return -1;
++        }
++        return mdnsWireNameLength(data);
++    case DNS_TYPE_SRV:
++        if (rdlength < 7) {
++            return -1;
++        }
++        memcpy(data, pkt + rdoffset, 6);
++        if (mdnsWireNameRead(pkt, length, rdoffset + 6, data + 6) < 0) {
++            return -1;
++        }
++        n = mdnsWireNameLength(data + 6);
++        return n < 0 ? -1 : 6 + n;
++    default:
++        if (rdlength > 512) {
++            return -1;
++        }
++        memcpy(data, pkt + rdoffset, rdlength);
++        return rdlength;
++    }
++}
++
++static BOOL
++matches(const struct CacheQuestion *q, const struct MDNSCacheEntry *e)
++{
++    return (q->cq_Link == 0 || q->cq_Link == e->ce_Link) &&
++        (q->cq_Type == DNS_TYPE_ANY || q->cq_Type == e->ce_Type) &&
++        mdnsWireNameEqual(q->cq_Name, e->ce_Name);
++}
++
++static void
++tell(struct MDNSCache *c, const struct MDNSCacheEntry *e, BOOL added)
++{
++    struct CacheQuestion *q, *qn;
++    struct CacheWatch *w, *wn;
++
++    /* a watch may end itself (or another) from its function */
++    c->mc_Notifying = TRUE;
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         (qn = (struct CacheQuestion *)q->cq_Node.mln_Succ) != NULL; q = qn) {
++        if (!matches(q, e)) {
++            continue;
++        }
++        for (w = (struct CacheWatch *)q->cq_Watches.mlh_Head;
++             (wn = (struct CacheWatch *)w->cw_Node.mln_Succ) != NULL; w = wn) {
++            if (w->cw_Notify != NULL) {
++                w->cw_Notify(w->cw_Data, e, added);
++            }
++        }
++    }
++    c->mc_Notifying = FALSE;
++    /* the watches ended while being told are freed now */
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         (qn = (struct CacheQuestion *)q->cq_Node.mln_Succ) != NULL; q = qn) {
++        for (w = (struct CacheWatch *)q->cq_Watches.mlh_Head;
++             (wn = (struct CacheWatch *)w->cw_Node.mln_Succ) != NULL; w = wn) {
++            if (w->cw_Notify == NULL) {
++                Remove((struct Node *)w);
++                FreeVec(w);
++            }
++        }
++        if (IsListEmpty((struct List *)&q->cq_Watches)) {
++            Remove((struct Node *)q);
++            FreeVec(q);
++        }
++    }
++}
++
++static void
++drop(struct MDNSCache *c, struct MDNSCacheEntry *e)
++{
++    Remove((struct Node *)e);
++    c->mc_Bytes -= e->ce_Size;
++    tell(c, e, FALSE);
++    FreeVec(e);
++}
++
++/* Room for bytes more: the records nearest their end go. */
++static void
++make_room(struct MDNSCache *c, ULONG bytes)
++{
++    while (c->mc_Bytes + bytes > MDNS_CACHE_BYTES) {
++        struct MDNSCacheEntry *e, *oldest = NULL;
++
++        for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++             e->ce_Node.mln_Succ != NULL;
++             e = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) {
++            if (!(e->ce_Flags & MDNS_CACHE_LOCAL) &&
++                (oldest == NULL || (LONG)(e->ce_Expires - oldest->ce_Expires) < 0)) {
++                oldest = e;
++            }
++        }
++        if (oldest == NULL) {
++            return;
++        }
++        drop(c, oldest);
++    }
++}
++
++void
++mdnsCacheRecord(struct MDNSDaemon *md, const UBYTE *pkt, LONG length,
++    LONG offset, ULONG link, BOOL local)
++{
++    struct MDNSCache *c = md->md_Cache;
++    UBYTE name[256], data[512];
++    struct MDNSCacheEntry *e, *next, *same = NULL;
++    LONG consumed, namelen, datalen;
++    UWORD type, rclass, rdlength;
++    ULONG ttl, now = mdnsTicks(), expires;
++    BOOL flush;
++
++    if (c == NULL || link == 0 ||
++        (consumed = mdnsWireNameRead(pkt, length, offset, name)) < 0 ||
++        offset + consumed + 10 > length) {
++        return;
++    }
++    offset += consumed;
++    type = (UWORD)((pkt[offset] << 8) | pkt[offset + 1]);
++    rclass = (UWORD)((pkt[offset + 2] << 8) | pkt[offset + 3]);
++    ttl = ((ULONG)pkt[offset + 4] << 24) | ((ULONG)pkt[offset + 5] << 16) |
++          ((ULONG)pkt[offset + 6] << 8) | pkt[offset + 7];
++    rdlength = (UWORD)((pkt[offset + 8] << 8) | pkt[offset + 9]);
++    flush = (rclass & 0x8000) != 0;
++    rclass &= 0x7fff;
++    if (rclass != DNS_CLASS_IN || type == DNS_TYPE_ANY || type == 41 /* OPT */ ||
++        (datalen = expand_rdata(type, pkt, length, offset + 10, rdlength, data)) < 0) {
++        return;
++    }
++    if (ttl > 0x7fffffffUL / TICKS) {
++        ttl = 0x7fffffffUL / TICKS;
++    }
++    namelen = mdnsWireNameLength(name);
++    /* a goodbye (TTL 0) ends the record a second from now */
++    expires = now + (ttl == 0 ? TICKS : ttl * TICKS);
++
++    for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++         (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
++        if (e->ce_Link != link || e->ce_Type != type ||
++            !mdnsWireNameEqual(e->ce_Name, name)) {
++            continue;
++        }
++        if (e->ce_DataLength == datalen &&
++            memcmp(e->ce_Data, data, datalen) == 0) {
++            same = e;
++        } else if (flush && !local && !(e->ce_Flags & MDNS_CACHE_LOCAL) &&
++                   due(now, e->ce_Received + TICKS) &&
++                   (LONG)(e->ce_Expires - (now + TICKS)) > 0) {
++            /* the sender holds the whole set: the others go in a second */
++            e->ce_Expires = now + TICKS;
++        }
++    }
++    if (same != NULL) {
++        if (ttl == 0 && local != ((same->ce_Flags & MDNS_CACHE_LOCAL) != 0)) {
++            return;
++        }
++        same->ce_Received = now;
++        same->ce_TTL = ttl;
++        same->ce_Expires = expires;
++        same->ce_Refresh = 0;
++        return;
++    }
++    if (ttl == 0) {
++        return;
++    }
++    make_room(c, sizeof(*e) + namelen + datalen);
++    e = AllocVec(sizeof(*e) + namelen + datalen, MEMF_ANY | MEMF_CLEAR);
++    if (e == NULL) {
++        return;
++    }
++    e->ce_Size = sizeof(*e) + namelen + datalen;
++    e->ce_Name = (UBYTE *)(e + 1);
++    e->ce_Data = e->ce_Name + namelen;
++    memcpy(e->ce_Name, name, namelen);
++    memcpy(e->ce_Data, data, datalen);
++    e->ce_NameLength = (UWORD)namelen;
++    e->ce_DataLength = (UWORD)datalen;
++    e->ce_Type = type;
++    e->ce_Link = link;
++    e->ce_TTL = ttl;
++    e->ce_Received = now;
++    e->ce_Expires = expires;
++    e->ce_Flags = local ? MDNS_CACHE_LOCAL : 0;
++    AddTail((struct List *)&c->mc_Records, (struct Node *)e);
++    c->mc_Bytes += e->ce_Size;
++    tell(c, e, TRUE);
++}
++
++/* The question on link (a slot) with the answers known there that have
++ * more than half their life left (RFC 6762 section 7.1). */
++static void
++ask(struct MDNSDaemon *md, const UBYTE *name, UWORD type, LONG slot)
++{
++    struct MDNSCache *c = md->md_Cache;
++    UBYTE *pkt = md->md_TxBuf;
++    struct MDNSCacheEntry *e;
++    ULONG now = mdnsTicks();
++    LONG at, namelen = mdnsWireNameLength(name);
++    UWORD answers = 0;
++    UWORD savedFamily = md->md_SendFamily;
++
++    if (pkt == NULL || namelen < 0) {
++        return;
++    }
++    memset(pkt, 0, 12);
++    pkt[5] = 1;                         /* one question */
++    memcpy(pkt + 12, name, namelen);
++    at = 12 + namelen;
++    pkt[at++] = (UBYTE)(type >> 8);
++    pkt[at++] = (UBYTE)type;
++    pkt[at++] = 0;
++    pkt[at++] = DNS_CLASS_IN;
++    for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++         e->ce_Node.mln_Succ != NULL;
++         e = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) {
++        LONG left, rdlen;
++
++        if (e->ce_Link != md->md_Ifs[slot].mi_Index ||
++            (type != DNS_TYPE_ANY && e->ce_Type != type) ||
++            !mdnsWireNameEqual(e->ce_Name, name) ||
++            (e->ce_Flags & MDNS_CACHE_LOCAL)) {
++            continue;
++        }
++        left = (LONG)(e->ce_Expires - now) / TICKS;
++        if (left <= 0 || (ULONG)left * 2 < e->ce_TTL) {
++            continue;
++        }
++        rdlen = e->ce_DataLength;
++        if (at + 2 + 10 + rdlen > MDNS_MAX_PACKET - 64 || at + 12 > 1400) {
++            break;          /* the rest would make it more than one packet */
++        }
++        pkt[at++] = 0xc0;               /* the question's name */
++        pkt[at++] = 12;
++        pkt[at++] = (UBYTE)(e->ce_Type >> 8);
++        pkt[at++] = (UBYTE)e->ce_Type;
++        pkt[at++] = 0;
++        pkt[at++] = DNS_CLASS_IN;
++        pkt[at++] = (UBYTE)(left >> 24);
++        pkt[at++] = (UBYTE)(left >> 16);
++        pkt[at++] = (UBYTE)(left >> 8);
++        pkt[at++] = (UBYTE)left;
++        pkt[at++] = (UBYTE)(rdlen >> 8);
++        pkt[at++] = (UBYTE)rdlen;
++        memcpy(pkt + at, e->ce_Data, rdlen);
++        at += rdlen;
++        answers++;
++    }
++    pkt[6] = (UBYTE)(answers >> 8);
++    pkt[7] = (UBYTE)answers;
++    md->md_SendFamily = 0;              /* both families of the link */
++    mdnsNetSendOn(md, slot, pkt, at);
++    md->md_SendFamily = savedFamily;
++}
++
++static void
++ask_question(struct MDNSDaemon *md, const struct CacheQuestion *q)
++{
++    LONG i;
++
++    for (i = 0; i < md->md_IfCount; i++) {
++        if (q->cq_Link == 0 || q->cq_Link == md->md_Ifs[i].mi_Index) {
++            ask(md, q->cq_Name, q->cq_Type, i);
++        }
++    }
++}
++
++static BOOL
++link_active(const struct MDNSDaemon *md, ULONG link)
++{
++    LONG i;
++
++    for (i = 0; i < md->md_IfCount; i++) {
++        if (md->md_Ifs[i].mi_Index == link) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++static BOOL
++watched(const struct MDNSCache *c, const struct MDNSCacheEntry *e)
++{
++    const struct CacheQuestion *q;
++
++    for (q = (const struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         q->cq_Node.mln_Succ != NULL;
++         q = (const struct CacheQuestion *)q->cq_Node.mln_Succ) {
++        if (matches(q, e)) {
++            return TRUE;
++        }
++    }
++    return FALSE;
++}
++
++/* The next of 80, 85, 90, 95 % of a record's life, with up to 2 % more
++ * (RFC 6762 section 5.2). */
++static ULONG
++refresh_at(struct MDNSCache *c, const struct MDNSCacheEntry *e)
++{
++    ULONG life = e->ce_TTL * TICKS;
++    ULONG percent = 80 + 5 * e->ce_Refresh;
++
++    return e->ce_Received + life / 100 * percent +
++        random_ticks(c, 0, life / 50 + 1);
++}
++
++void
++mdnsCacheTick(struct MDNSDaemon *md)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct MDNSCacheEntry *e, *next;
++    struct CacheQuestion *q;
++    ULONG now = mdnsTicks();
++
++    if (c == NULL) {
++        return;
++    }
++    for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++         (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
++        if (!link_active(md, e->ce_Link) ||
++            (!(e->ce_Flags & MDNS_CACHE_LOCAL) && due(now, e->ce_Expires))) {
++            drop(c, e);
++            continue;
++        }
++        if (e->ce_Flags & MDNS_CACHE_LOCAL || e->ce_Refresh >= 4 ||
++            e->ce_TTL < 2) {
++            continue;
++        }
++        if (e->ce_Next == 0) {
++            e->ce_Next = refresh_at(c, e) | 1;
++        }
++        if (due(now, e->ce_Next)) {
++            e->ce_Refresh++;
++            e->ce_Next = 0;
++            if (watched(c, e)) {
++                LONG i;
++
++                for (i = 0; i < md->md_IfCount; i++) {
++                    if (md->md_Ifs[i].mi_Index == e->ce_Link) {
++                        ask(md, e->ce_Name, e->ce_Type, i);
++                    }
++                }
++            }
++        }
++    }
++    if (md->md_Socket < 0) {
++        return;
++    }
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         q->cq_Node.mln_Succ != NULL;
++         q = (struct CacheQuestion *)q->cq_Node.mln_Succ) {
++        if (!due(now, q->cq_Next)) {
++            continue;
++        }
++        ask_question(md, q);
++        q->cq_Next = now + q->cq_Interval;
++        q->cq_Interval = q->cq_Interval * 2 > QUERY_MAX_INTERVAL ?
++            QUERY_MAX_INTERVAL : q->cq_Interval * 2;
++    }
++}
++
++APTR
++mdnsCacheWatch(struct MDNSDaemon *md, const UBYTE *name, UWORD type,
++    ULONG link, MDNSCacheNotify notify, APTR data)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct CacheQuestion *q;
++    struct CacheWatch *w;
++    struct MDNSCacheEntry *e, *next;
++    LONG namelen = mdnsWireNameLength(name);
++
++    if (c == NULL || namelen < 0 || notify == NULL) {
++        return NULL;
++    }
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         q->cq_Node.mln_Succ != NULL;
++         q = (struct CacheQuestion *)q->cq_Node.mln_Succ) {
++        if (q->cq_Type == type && q->cq_Link == link &&
++            mdnsWireNameEqual(q->cq_Name, name)) {
++            break;
++        }
++    }
++    w = AllocVec(sizeof(*w), MEMF_ANY | MEMF_CLEAR);
++    if (w == NULL) {
++        return NULL;
++    }
++    if (q->cq_Node.mln_Succ == NULL) {
++        q = AllocVec(sizeof(*q), MEMF_ANY | MEMF_CLEAR);
++        if (q == NULL) {
++            FreeVec(w);
++            return NULL;
++        }
++        memcpy(q->cq_Name, name, namelen);
++        q->cq_Type = type;
++        q->cq_Link = link;
++        q->cq_Interval = TICKS;
++        q->cq_Next = mdnsTicks() + random_ticks(c, 1, 6);  /* 20-120 ms */
++        NEWLIST((struct List *)&q->cq_Watches);
++        AddTail((struct List *)&c->mc_Questions, (struct Node *)q);
++    }
++    w->cw_Question = q;
++    w->cw_Notify = notify;
++    w->cw_Data = data;
++    AddTail((struct List *)&q->cq_Watches, (struct Node *)w);
++    /* what is known already, at once */
++    for (e = (struct MDNSCacheEntry *)c->mc_Records.mlh_Head;
++         (next = (struct MDNSCacheEntry *)e->ce_Node.mln_Succ) != NULL; e = next) {
++        if (matches(q, e)) {
++            notify(data, e, TRUE);
++        }
++    }
++    return w;
++}
++
++void
++mdnsCacheUnwatch(struct MDNSDaemon *md, APTR handle)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct CacheWatch *w = handle;
++    struct CacheQuestion *q;
++
++    if (c == NULL || w == NULL) {
++        return;
++    }
++    if (c->mc_Notifying) {
++        w->cw_Notify = NULL;            /* freed after the telling */
++        return;
++    }
++    q = w->cw_Question;
++    Remove((struct Node *)w);
++    FreeVec(w);
++    if (IsListEmpty((struct List *)&q->cq_Watches)) {
++        Remove((struct Node *)q);
++        FreeVec(q);
++    }
++}
++
++/* The links changed: what each watch wants is asked for again at once. */
++void
++mdnsCacheLinksChanged(struct MDNSDaemon *md)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct CacheQuestion *q;
++
++    if (c == NULL) {
++        return;
++    }
++    for (q = (struct CacheQuestion *)c->mc_Questions.mlh_Head;
++         q->cq_Node.mln_Succ != NULL;
++         q = (struct CacheQuestion *)q->cq_Node.mln_Succ) {
++        q->cq_Interval = TICKS;
++        q->cq_Next = mdnsTicks() + random_ticks(c, 1, 6);
++    }
++}
++
++BOOL
++mdnsCacheInit(struct MDNSDaemon *md)
++{
++    struct MDNSCache *c = AllocVec(sizeof(*c), MEMF_ANY | MEMF_CLEAR);
++
++    if (c == NULL) {
++        return FALSE;
++    }
++    NEWLIST((struct List *)&c->mc_Records);
++    NEWLIST((struct List *)&c->mc_Questions);
++    c->mc_Seed = mdnsTicks() ^ (ULONG)(IPTR)c;
++    md->md_Cache = c;
++    return TRUE;
++}
++
++void
++mdnsCacheFree(struct MDNSDaemon *md)
++{
++    struct MDNSCache *c = md->md_Cache;
++    struct Node *n;
++
++    if (c == NULL) {
++        return;
++    }
++    while ((n = RemHead((struct List *)&c->mc_Records)) != NULL) {
++        FreeVec(n);
++    }
++    while ((n = RemHead((struct List *)&c->mc_Questions)) != NULL) {
++        struct CacheQuestion *q = (struct CacheQuestion *)n;
++        struct Node *w;
++
++        while ((w = RemHead((struct List *)&q->cq_Watches)) != NULL) {
++            FreeVec(w);
++        }
++        FreeVec(q);
++    }
++    FreeVec(c);
++    md->md_Cache = NULL;
++}
+diff --git a/workbench/network/mdns/mdns_packet.c b/workbench/network/mdns/mdns_packet.c
+index 1e927c56630f1acab022fdae216b38d92c094506..d1ddd148a88de1ed03221dc5143cb4feae4246be 100644
+--- a/workbench/network/mdns/mdns_packet.c
++++ b/workbench/network/mdns/mdns_packet.c
+@@ -156,6 +156,9 @@ handle_packet(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+         if (i < answers || i >= (UWORD)(answers + authorities)) {
+             mdnsRegHandleRecord(md, &record, pkt, pktlen);
+             if (srcport == MDNS_DNS_PORT && ntohs(hdr->id) == 0) {
++                mdnsCacheRecord(md, pkt, pktlen, offset,
++                    md->md_SendIf >= 0 ? md->md_Ifs[md->md_SendIf].mi_Index : 0,
++                    FALSE);
+                 mdnsDiscoveryRecord(md, &record, pkt, pktlen, offset);
+                 mdnsQueryRecord(md, &record, pkt, pktlen);
+             }
+@@ -219,6 +222,8 @@ mdnsReflectPacket(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen,
+             break;
+         }
+         if (i < answers || i >= (UWORD)(answers + authorities)) {
++            mdnsCacheRecord(md, pkt, pktlen, offset,
++                md->md_Ifs[ifindex].mi_Index, TRUE);
+             if (consumers & MDNS_REFLECT_DISCOVERY) {
+                 mdnsDiscoveryRecord(md, &record, pkt, pktlen, offset);
+             }
+diff --git a/workbench/network/mdns/mdns_query.c b/workbench/network/mdns/mdns_query.c
+index 82f176f564b59f52a8bd6bcf97c481705d8e46a4..35e100c162e225efb582dbd2d972f4280615b5bd 100644
+--- a/workbench/network/mdns/mdns_query.c
++++ b/workbench/network/mdns/mdns_query.c
+@@ -19,9 +19,7 @@
+ struct QuerySession
+ {
+     APTR handle;
+-    ULONG owner;                /* 0: the daemon's own (sink) */
+-    MDNSQuerySink sink;         /* records go here, not to the queue */
+-    APTR sinkData;
++    ULONG owner;
+     char name[256];
+     UWORD type;
+     UWORD head, count;
+@@ -80,9 +78,6 @@ wake(struct QuerySession *session, LONG result)
+ {
+     struct MDNSEventRequest *request = session->request;
+ 
+-    if (session->sink != NULL) {
+-        return;
+-    }
+     if (request == NULL) {
+         return;
+     }
+@@ -113,12 +108,6 @@ enqueue(struct QuerySession *session, const struct MDNSRecordEvent *event)
+     if (session->failed) {
+         return;
+     }
+-    /* A sink gets every record as it comes; it ends with its deadline, not
+-     * with the first answer: a name may have several addresses. */
+-    if (session->sink != NULL) {
+-        session->sink(session->sinkData, event, MDNS_OK);
+-        return;
+-    }
+     for (i = 0; i < session->count; i++) {
+         struct MDNSRecordEvent *old =
+             &session->queue[(session->head + i) % QUERY_QUEUE];
+@@ -435,13 +424,6 @@ mdnsQueryTick(struct MDNSDaemon *md)
+             session->ended = TRUE;
+             session->endResult = MDNSERR_TIMEOUT;
+             wake(session, MDNSERR_TIMEOUT);
+-            if (session->sink != NULL) {
+-                MDNSQuerySink sink = session->sink;
+-                APTR data = session->sinkData;
+-
+-                memset(session, 0, sizeof(*session));
+-                sink(data, NULL, MDNSERR_TIMEOUT);
+-            }
+             continue;
+         }
+         if (md->md_Socket < 0 || md->md_IfCount == 0 ||
+@@ -503,8 +485,7 @@ mdnsQueryReap(struct MDNSDaemon *md)
+     for (i = 0; i < QUERY_SESSIONS; i++) {
+         struct QuerySession *session = &state->sessions[i];
+ 
+-        if (session->handle != NULL && session->owner != 0 &&
+-            FindTaskByPID(session->owner) == NULL) {
++        if (session->handle != NULL && FindTaskByPID(session->owner) == NULL) {
+             memset(session, 0, sizeof(*session));
+         }
+     }
+@@ -524,77 +505,6 @@ mdnsQueryCancel(struct MDNSDaemon *md)
+     }
+ }
+ 
+-/*
+- * A question of the daemon's own (dnssd.library's operations): every record
+- * that answers it is given to sink as it comes, and when timeout seconds are
+- * up sink is called once more with no record and the session is gone. The
+- * handle stops it before then (mdnsQueryStopSink(): sink is not called).
+- */
+-LONG
+-mdnsQueryStartSink(struct MDNSDaemon *md, CONST_STRPTR name, UWORD type,
+-    UWORD timeout, MDNSQuerySink sink, APTR data, APTR *handle)
+-{
+-    struct MDNSQueryState *state = md->md_Query;
+-    struct QuerySession *session = NULL;
+-    LONG i, rc;
+-
+-    if (name == NULL || type == 0 || sink == NULL || timeout == 0 ||
+-        timeout > 60) {
+-        return MDNSERR_BADPARAM;
+-    }
+-    if (state == NULL) {
+-        state = AllocMem(sizeof(*state), MEMF_CLEAR);
+-        if (state == NULL) {
+-            return MDNSERR_NOMEM;
+-        }
+-        state->nextHandle = 1;
+-        md->md_Query = state;
+-    }
+-    for (i = 0; i < QUERY_SESSIONS; i++) {
+-        if (state->sessions[i].handle == NULL) {
+-            session = &state->sessions[i];
+-            break;
+-        }
+-    }
+-    if (session == NULL || state->nextHandle == 0) {
+-        return MDNSERR_BUSY;
+-    }
+-    memset(session, 0, sizeof(*session));
+-    rc = normalize_name(session->name, sizeof(session->name), name);
+-    if (rc != MDNS_OK) {
+-        return rc;
+-    }
+-    session->handle = (APTR)state->nextHandle++;
+-    session->type = type;
+-    session->timed = TRUE;
+-    session->deadline = mdnsTicks() + (ULONG)timeout * 50;
+-    session->interval = 50;
+-    session->nextQuery = mdnsTicks();
+-    session->sink = sink;
+-    session->sinkData = data;
+-    *handle = session->handle;
+-    answer_own_host(md, session);
+-    mdnsRegAnswerLocal(md, MDNS_REFLECT_QUERY, session->handle);
+-    return MDNS_OK;
+-}
+-
+-void
+-mdnsQueryStopSink(struct MDNSDaemon *md, APTR handle)
+-{
+-    struct MDNSQueryState *state = md->md_Query;
+-    LONG i;
+-
+-    if (state == NULL || handle == NULL) {
+-        return;
+-    }
+-    for (i = 0; i < QUERY_SESSIONS; i++) {
+-        if (state->sessions[i].handle == handle &&
+-            state->sessions[i].sink != NULL) {
+-            memset(&state->sessions[i], 0, sizeof(state->sessions[i]));
+-        }
+-    }
+-}
+-
+ void
+ mdnsQueryFree(struct MDNSDaemon *md)
+ {
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 0aa8e8aa4db7f6956f2acb947ba023319b1143c7..40e8d066213971ffeb860a3569bfebb3d67c13cc 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -103,6 +103,7 @@ net_up(struct MDNSDaemon *md, ULONG addressMask)
+     /* An interface came, went or changed its address: the name is asked
+      * for again with the addresses as they are now. */
+     if (mdnsNetRescan(md)) {
++        mdnsCacheLinksChanged(md);
+         mdnsDiscoveryReset(md);
+         mdnsQueryReset(md);
+         mdnsHostRestart(md);
+@@ -320,7 +321,7 @@ main(void)
+     port = CreateMsgPort();
+     dport = CreateMsgPort();
+     if (md->md_RxBuf == NULL || md->md_TxBuf == NULL || port == NULL ||
+-        dport == NULL) {
++        dport == NULL || !mdnsCacheInit(md)) {
+         if (md->md_RxBuf != NULL) {
+             FreeMem(md->md_RxBuf, MDNS_MAX_PACKET);
+         }
+@@ -397,6 +398,8 @@ main(void)
+ 
+         mdnsDiscoveryTick(md);
+         mdnsQueryTick(md);
++        mdnsCacheTick(md);
++        dnssdServerTick(md);
+         probing = FALSE;
+         if (running && md->md_Socket >= 0) {
+             /* the host's name first: no service is announced before it */
+@@ -436,6 +439,7 @@ main(void)
+     mdnsDiscoveryFree(md);
+     dnssdServerFree(md);
+     mdnsQueryFree(md);
++    mdnsCacheFree(md);
+     mdnsdServiceClose();
+     if (addressSignal >= 0) {
+         FreeSignal(addressSignal);
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 0b63bf141e29055a4dd74435dfc3445bde6392c2..ae13a56cf89c6e2d6730bb267baef62854ad65a4 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -95,6 +95,7 @@ struct MDNSKnownAnswer
+ 
+ struct MDNSDiscovery;
+ struct MDNSQueryState;
++struct MDNSCache;
+ struct DNSSDServer;
+ 
+ /* The daemon has one task and one of these. */
+@@ -163,6 +164,7 @@ struct MDNSDaemon
+ 
+     struct MDNSDiscovery   *md_Discovery;
+     struct MDNSQueryState  *md_Query;
++    struct MDNSCache       *md_Cache;
+     struct DNSSDServer     *md_DNSSD;   /* dnssd.library's sessions */
+     struct MsgPort         *md_DNSSDPort;
+     ULONG                   md_DaemonID;
+@@ -215,6 +217,53 @@ void mdnsDiscoveryRelease(struct MDNSDaemon *md, ULONG taskID);
+ void mdnsDiscoveryCancel(struct MDNSDaemon *md);
+ void mdnsDiscoveryFree(struct MDNSDaemon *md);
+ 
++/* mdns_cache.c: the records heard on the links and the questions that
++ * keep them. */
++#ifndef MDNS_CACHE_BYTES
++#if defined(__mc68000__)
++#define MDNS_CACHE_BYTES    (24 * 1024)
++#else
++#define MDNS_CACHE_BYTES    (128 * 1024)
++#endif
++#endif
++#define MDNS_CACHE_LOCAL    1       /* one of the host's own records */
++
++struct MDNSCacheEntry
++{
++    struct MinNode  ce_Node;
++    ULONG           ce_Link;        /* interface index it was heard on */
++    ULONG           ce_Received;    /* mdnsTicks() */
++    ULONG           ce_Expires;     /* mdnsTicks() */
++    ULONG           ce_TTL;         /* seconds, as received */
++    ULONG           ce_Next;        /* the next refresh, 0 not set */
++    ULONG           ce_Size;        /* bytes allocated */
++    UBYTE          *ce_Name;        /* wire labels, uncompressed */
++    UBYTE          *ce_Data;        /* RDATA, its names expanded */
++    UWORD           ce_Type;
++    UWORD           ce_NameLength;
++    UWORD           ce_DataLength;
++    UBYTE           ce_Flags;
++    UBYTE           ce_Refresh;     /* refreshes asked: 0-4 */
++};
++
++/* Told of a record that matches a watch as it comes (added) and goes. */
++typedef void (*MDNSCacheNotify)(APTR data, const struct MDNSCacheEntry *entry,
++    BOOL added);
++
++BOOL mdnsCacheInit(struct MDNSDaemon *md);
++void mdnsCacheFree(struct MDNSDaemon *md);
++void mdnsCacheRecord(struct MDNSDaemon *md, const UBYTE *pkt, LONG length,
++    LONG offset, ULONG link, BOOL local);
++void mdnsCacheTick(struct MDNSDaemon *md);
++void mdnsCacheLinksChanged(struct MDNSDaemon *md);
++APTR mdnsCacheWatch(struct MDNSDaemon *md, const UBYTE *name, UWORD type,
++    ULONG link, MDNSCacheNotify notify, APTR data);
++void mdnsCacheUnwatch(struct MDNSDaemon *md, APTR watch);
++LONG mdnsWireNameLength(const UBYTE *name);
++BOOL mdnsWireNameEqual(const UBYTE *a, const UBYTE *b);
++LONG mdnsWireNameRead(const UBYTE *pkt, LONG length, LONG offset, UBYTE *name);
++BOOL mdnsWireNameFromText(const char *text, UBYTE *name);
++
+ /* mdns_query.c: generic record questions and their event queues. */
+ LONG mdnsQueryMessage(struct MDNSDaemon *md, struct MDNSIPCMsg *msg);
+ void mdnsQueryRecord(struct MDNSDaemon *md, const struct MDNSRecord *record,
+@@ -228,17 +277,11 @@ void mdnsQueryRelease(struct MDNSDaemon *md, ULONG owner);
+ void mdnsQueryReap(struct MDNSDaemon *md);
+ void mdnsQueryCancel(struct MDNSDaemon *md);
+ void mdnsQueryFree(struct MDNSDaemon *md);
+-/* A question of the daemon's own: each answering record, then (record NULL)
+- * the end, with its result. */
+-typedef void (*MDNSQuerySink)(APTR data, const struct MDNSRecordEvent *record,
+-    LONG result);
+-LONG mdnsQueryStartSink(struct MDNSDaemon *md, CONST_STRPTR name, UWORD type,
+-    UWORD timeout, MDNSQuerySink sink, APTR data, APTR *handle);
+-void mdnsQueryStopSink(struct MDNSDaemon *md, APTR handle);
+ 
+ /* dnssd_server.c: dnssd.library's sessions and operations. */
+ void dnssdServerMessage(struct MDNSDaemon *md, struct DNSSDIPCMsg *msg);
+ void dnssdServerReap(struct MDNSDaemon *md);
++void dnssdServerTick(struct MDNSDaemon *md);
+ void dnssdServerCancel(struct MDNSDaemon *md);
+ void dnssdServerFree(struct MDNSDaemon *md);
+ 
+diff --git a/workbench/network/mdns/mmakefile.src b/workbench/network/mdns/mmakefile.src
+index f48028c856b023e3b4a4671b0861a827158aa69e..fbdbb05a64c1c1e428d4a712534a9f63d9c6e521 100644
+--- a/workbench/network/mdns/mmakefile.src
++++ b/workbench/network/mdns/mmakefile.src
+@@ -18,6 +18,6 @@ USER_CFLAGS := $(CFLAGS_GNU99)
+     progname=mdnsd targetdir=$(AROS_SYSTEM)/Network/Services \
+     files="mdnsd mdnsd_service mdns_net mdns_dns mdns_host mdns_packet \
+            mdns_reg mdns_client mdns_discovery mdns_query dnssd_link \
+-           dnssd_link_aros dnssd_server"
++           dnssd_link_aros dnssd_server mdns_cache"
+ 
+ %common

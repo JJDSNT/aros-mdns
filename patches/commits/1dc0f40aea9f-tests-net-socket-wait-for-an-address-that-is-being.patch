@@ -1,0 +1,607 @@
+From 1dc0f40aea9fc62d926c9ff746d4e3bcc2362ded Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 13:14:38 -0300
+Subject: tests/net/socket: wait for an address that is being probed
+
+An IPv4 address is tentative for some seconds after the stack starts
+(RFC 5227), and nothing is sent from it meanwhile, with no error: the
+stack is right, and cunit-net-arpqueue failed when it ran that early.
+cunit-net-pktinfo asked for the state of its addresses (SIOCGIFAFLAG_IN)
+and waited for them. That is st_ready_wait() in socktest.h now, and the
+other tests that send from the interface's address use it: arpqueue,
+cmsg, pmtu4 and udppmtu.
+
+IPv6 has the same wait in cunit-net-nd6cache (RFC 4862): it is
+st_ready_wait6() now, and cunit-net-nd6limits uses it. It failed when it
+ran right after cunit-net-mcastgone had the stack read its configuration
+again.
+
+cunit-net-ndqueue6 waits too. Right after the start no neighbour answered it,
+so one of its tests was skipped, and the other failed in 5 of 24 runs: the
+address it sends from was tentative.
+
+A reload of the configuration starts duplicate address detection again on
+every interface, so the same happens to a test that runs right after
+cunit-net-mcastgone. Each program was run in that place; the 15 that failed
+or were skipped there now wait for the address they send from: addrflags6,
+bindtodev6, frag6, icmp6err, mcast6, mcast6if, pmtu6, prefix6if, rdnss,
+scope6, sendto6, slaac6, slaaclife, tcpsyn6 and unreach6. The wait asks for
+the address's state, ends after 10 s, and says what the address lacks if it
+is not ready.
+---
+ .../test/net/socket/cunit-net-addrflags6.c    |   1 +
+ .../test/net/socket/cunit-net-arpqueue.c      |   1 +
+ .../test/net/socket/cunit-net-bindtodev6.c    |   2 +
+ .../debug/test/net/socket/cunit-net-cmsg.c    |   1 +
+ .../debug/test/net/socket/cunit-net-frag6.c   |   2 +
+ .../test/net/socket/cunit-net-icmp6err.c      |   2 +
+ .../debug/test/net/socket/cunit-net-mcast6.c  |   2 +
+ .../test/net/socket/cunit-net-mcast6if.c      |   2 +
+ .../test/net/socket/cunit-net-nd6cache.c      |  63 +----------
+ .../test/net/socket/cunit-net-nd6limits.c     |   2 +
+ .../test/net/socket/cunit-net-ndqueue6.c      |   5 +-
+ .../debug/test/net/socket/cunit-net-pktinfo.c |  45 +-------
+ .../debug/test/net/socket/cunit-net-pmtu4.c   |   1 +
+ .../debug/test/net/socket/cunit-net-pmtu6.c   |   4 +
+ .../test/net/socket/cunit-net-prefix6if.c     |   2 +
+ .../debug/test/net/socket/cunit-net-rdnss.c   |   2 +
+ .../debug/test/net/socket/cunit-net-scope6.c  |   2 +
+ .../debug/test/net/socket/cunit-net-sendto6.c |   2 +
+ .../debug/test/net/socket/cunit-net-slaac6.c  |   2 +
+ .../test/net/socket/cunit-net-slaaclife.c     |   2 +
+ .../debug/test/net/socket/cunit-net-tcpsyn6.c |   2 +-
+ .../debug/test/net/socket/cunit-net-udppmtu.c |   2 +
+ .../test/net/socket/cunit-net-unreach6.c      |   2 +
+ developer/debug/test/net/socket/socktest.h    | 107 ++++++++++++++++++
+ 24 files changed, 151 insertions(+), 107 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-addrflags6.c b/developer/debug/test/net/socket/cunit-net-addrflags6.c
+index 196495720edde46e29e43c40be71c082477f366c..49af7de78f5f91e0df21c22134e2f2cd686804ab 100644
+--- a/developer/debug/test/net/socket/cunit-net-addrflags6.c
++++ b/developer/debug/test/net/socket/cunit-net-addrflags6.c
+@@ -353,6 +353,7 @@ int main(int argc, char **argv)
+     ready = index_of(ifname, &ifindex) == 0 && get_linklocal(&linklocal) &&
+             (sig = AllocSignal(-1)) != -1;
+     if (ready) {
++        st_ready_wait6(ifname);
+         sigmask = 1UL << sig;
+         SocketBaseTags(SBTM_SETVAL(SBTC_SIG_ADDRESS_CHANGE_MASK), sigmask, TAG_END);
+     } else
+diff --git a/developer/debug/test/net/socket/cunit-net-arpqueue.c b/developer/debug/test/net/socket/cunit-net-arpqueue.c
+index f729769aa1101e2184ffc5763c7448f629a2cf90..cb28494db72638584557508a261b8ab744afc358 100644
+--- a/developer/debug/test/net/socket/cunit-net-arpqueue.c
++++ b/developer/debug/test/net/socket/cunit-net-arpqueue.c
+@@ -220,6 +220,7 @@ static int setup(void)
+     ((unsigned char *)&nobody)[3] = 254;
+     if (peer.s_addr == ours.s_addr || nobody.s_addr == ours.s_addr)
+         return 0;
++    st_ready_wait(ifname, ours);
+     return bpf_start() == 0;
+ }
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-bindtodev6.c b/developer/debug/test/net/socket/cunit-net-bindtodev6.c
+index 493ea8b2f56a89455394d027f2f9953f2ad9437c..36c66a2d68f06955de787594476a8a43bf451cb1 100644
+--- a/developer/debug/test/net/socket/cunit-net-bindtodev6.c
++++ b/developer/debug/test/net/socket/cunit-net-bindtodev6.c
+@@ -322,6 +322,8 @@ int main(int argc, char **argv)
+     for (i = 0; i < 2; i++) {
+         exists[i] = index_of(ifname[i], &ifindex[i]) == 0;
+         have[i] = exists[i] && st_have_family(AF_INET6) && get_linklocal(i, &linklocal[i]);
++        if (have[i])
++            st_ready_wait6(ifname[i]);
+     }
+     if (st_have_family(AF_INET6) && (!have[0] || !have[1]))
+         printf("%s, %s: not both with link-local addresses - skipping what needs them\n",
+diff --git a/developer/debug/test/net/socket/cunit-net-cmsg.c b/developer/debug/test/net/socket/cunit-net-cmsg.c
+index 7ae83787aa1a7ab4904b1fda87afbf2ce071e317..64cbacaddea8cde4b8fcb3b627ff212dffbb4820 100644
+--- a/developer/debug/test/net/socket/cunit-net-cmsg.c
++++ b/developer/debug/test/net/socket/cunit-net-cmsg.c
+@@ -472,6 +472,7 @@ void testCMSG_V4_MCAST(void)
+         ST_SKIP("no IPv4 address on the interface");
+         return;
+     }
++    st_ready_wait(ifname, ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr);
+     r = socket(AF_INET, SOCK_DGRAM, 0);     /* on the wildcard address */
+     CU_ASSERT_FATAL(r >= 0);
+     bzero(&a, sizeof(a));
+diff --git a/developer/debug/test/net/socket/cunit-net-frag6.c b/developer/debug/test/net/socket/cunit-net-frag6.c
+index c73a06ea11accdcb277363c9817ef1b673a39498..5fe691612ed3a23bdade317b45e9f40f66b86641 100644
+--- a/developer/debug/test/net/socket/cunit-net-frag6.c
++++ b/developer/debug/test/net/socket/cunit-net-frag6.c
+@@ -279,6 +279,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     ready = setup();
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no multicast interface with an MTU below %d - skipping FRAG6 tests\n", ifname, 40 + 8 + BIG);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-icmp6err.c b/developer/debug/test/net/socket/cunit-net-icmp6err.c
+index 1514da3172a1ada82bf57b70da7829fc7f6ecf52..eb5d20539821ae82fc299c9a0224ede86ee3a583 100644
+--- a/developer/debug/test/net/socket/cunit-net-icmp6err.c
++++ b/developer/debug/test/net/socket/cunit-net-icmp6err.c
+@@ -234,6 +234,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     ready = index_of(ifname, &ifindex) == 0 && find_linklocal(&linklocal);
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no interface with a link-local address - skipping ICMP6ERR tests\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-mcast6.c b/developer/debug/test/net/socket/cunit-net-mcast6.c
+index 9bd63265f6b4612220042ba91a68d339afee9320..e3519452b051fe663351210fde744212f2e87d7d 100644
+--- a/developer/debug/test/net/socket/cunit-net-mcast6.c
++++ b/developer/debug/test/net/socket/cunit-net-mcast6.c
+@@ -308,6 +308,8 @@ int main(int argc, char **argv)
+                 }
+         }
+     }
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no multicast interface with a link-local address - skipping MCAST6 tests\n", ifname);
+     if (s >= 0)
+diff --git a/developer/debug/test/net/socket/cunit-net-mcast6if.c b/developer/debug/test/net/socket/cunit-net-mcast6if.c
+index 5d9af0077eef0a98f97279d4c0298a404a05c044..07c58f35b652bcaef5ef5669b40f3c496d8d129c 100644
+--- a/developer/debug/test/net/socket/cunit-net-mcast6if.c
++++ b/developer/debug/test/net/socket/cunit-net-mcast6if.c
+@@ -275,6 +275,8 @@ int main(int argc, char **argv)
+     for (i = 0; i < 2; i++)
+         if (index_of(ifname[i], &ifindex[i]) != 0 || !get_linklocal(i, &linklocal[i]))
+             ready = 0;
++    for (i = 0; i < 2 && ready; i++)
++        st_ready_wait6(ifname[i]);
+     if (!ready)
+         printf("%s, %s: not two interfaces with link-local addresses - skipping MCAST6IF tests\n",
+                ifname[0], ifname[1]);
+diff --git a/developer/debug/test/net/socket/cunit-net-nd6cache.c b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+index 0a6717de13af12d466a2d91d15eacdd4247eb59e..0cdf4247b1b7639034fe762e814bfe4cf3d116d4 100644
+--- a/developer/debug/test/net/socket/cunit-net-nd6cache.c
++++ b/developer/debug/test/net/socket/cunit-net-nd6cache.c
+@@ -422,67 +422,6 @@ void testND6CACHE_FULL(void)
+     CloseSocket(s);
+ }
+ 
+-/*
+- * Wait, up to 10 s, until the interface name has a link-local address that
+- * is no longer tentative (duplicate address detection, RFC 4862). 1 if it
+- * has one - or the stack does not say (SIOCGIFAFLAG_IN6 refused) - 0 if it
+- * has none ready, which is said.
+- */
+-static int ll_ready_wait(const char *name)
+-{
+-    int tick, flags = -1;
+-    struct in6_addr ll;
+-
+-    for (tick = 0; tick < 100; tick++) {
+-        struct in6_ifreq req[16];
+-        struct in6_ifconf ifc;
+-        int s = socket(AF_INET6, SOCK_DGRAM, 0), found = 0;
+-
+-        if (s < 0)
+-            return 1;
+-        bzero(req, sizeof(req));
+-        bzero(&ifc, sizeof(ifc));
+-        ifc.ifc6_len = sizeof(req);
+-        ifc.ifc6_req = req;
+-        if (IoctlSocket(s, SIOCGLIFADDR, (char *)&ifc) == 0) {
+-            int k, n = ifc.ifc6_len / sizeof(req[0]);
+-
+-            for (k = 0; k < n && !found; k++)
+-                if (strcmp(req[k].ifr_name, name) == 0 &&
+-                        IN6_IS_ADDR_LINKLOCAL(&req[k].ifr_ifru.ifru_addr.sin6_addr)) {
+-                    ll = req[k].ifr_ifru.ifru_addr.sin6_addr;
+-                    found = 1;
+-                }
+-        }
+-        if (found) {
+-            struct in6_ifreq ifr;
+-
+-            bzero(&ifr, sizeof(ifr));
+-            snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
+-            ifr.ifr_ifru.ifru_addr.sin6_len = sizeof(struct sockaddr_in6);
+-            ifr.ifr_ifru.ifru_addr.sin6_family = AF_INET6;
+-            ifr.ifr_ifru.ifru_addr.sin6_addr = ll;
+-            if (IoctlSocket(s, SIOCGIFAFLAG_IN6, (char *)&ifr) != 0) {
+-                CloseSocket(s);
+-                return 1;
+-            }
+-            flags = ifr.ifr_ifru.ifru_flags6;
+-        }
+-        CloseSocket(s);
+-        if (found && !(flags & (IN6_IFF_TENTATIVE | IN6_IFF_DUPLICATED))) {
+-            if (tick > 0)
+-                printf("%s: link-local address ready after %d ms\n", name, tick * 100);
+-            return 1;
+-        }
+-        Delay(TICKS_PER_SECOND / 10);
+-    }
+-    printf("%s: %s - the tests that send from it may fail\n", name,
+-           flags < 0 ? "no link-local address after 10 s" :
+-           (flags & IN6_IFF_DUPLICATED) ? "link-local address duplicated" :
+-           "link-local address still tentative after 10 s");
+-    return 0;
+-}
+-
+ static int setup(void)
+ {
+     struct ifreq ifr;
+@@ -504,7 +443,7 @@ static int setup(void)
+     }
+     CloseSocket(s);
+     for (i = 0; i < 2 && ok; i++)
+-        ll_ready_wait(ifname[i]);
++        st_ready_wait6(ifname[i]);
+     return ok;
+ }
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-nd6limits.c b/developer/debug/test/net/socket/cunit-net-nd6limits.c
+index 83fcd33ee28b383320b28c2bac73bf754e81768f..67676613db1eb5ccb5949b57cd179ed985491277 100644
+--- a/developer/debug/test/net/socket/cunit-net-nd6limits.c
++++ b/developer/debug/test/net/socket/cunit-net-nd6limits.c
+@@ -150,6 +150,8 @@ int main(int argc, char **argv)
+             ifindex = ifr.ifr_index;
+         if (s >= 0)
+             CloseSocket(s);
++        if (ifindex != 0)
++            st_ready_wait6(ifname);
+     }
+     if (CU_initialize_registry() != CUE_SUCCESS) {
+         CloseLibrary(SocketBase);
+diff --git a/developer/debug/test/net/socket/cunit-net-ndqueue6.c b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+index 952852d7911d4da13cd2b61e4530b4dfcaae0b74..ed1a77d827e0c91bf5b94b1880d19d34bd9295dd 100644
+--- a/developer/debug/test/net/socket/cunit-net-ndqueue6.c
++++ b/developer/debug/test/net/socket/cunit-net-ndqueue6.c
+@@ -304,7 +304,10 @@ static int setup(void)
+     if (ok && (IoctlSocket(s, SIOCGIFMTU, (char *)&ifr) != 0 || ifr.ifr_mtu >= 40 + 8 + BIG))
+         ok = 0;
+     CloseSocket(s);
+-    return ok && find_linklocal() && bpf_start() == 0;
++    if (!ok || !find_linklocal())
++        return 0;
++    st_ready_wait6(ifname);
++    return bpf_start() == 0;
+ }
+ 
+ int main(int argc, char **argv)
+diff --git a/developer/debug/test/net/socket/cunit-net-pktinfo.c b/developer/debug/test/net/socket/cunit-net-pktinfo.c
+index a359f6c02696a876ea2af6887eee6da4a9b9fd39..95be79452da182591718d14e53a4999fb19e9c19 100644
+--- a/developer/debug/test/net/socket/cunit-net-pktinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-pktinfo.c
+@@ -183,47 +183,6 @@ static struct in_addr ifaddr_of(const char *name)
+     return a;
+ }
+ 
+-/*
+- * Wait, up to 10 s, until the address a of the interface name is no longer
+- * tentative (being probed, RFC 5227). 1 if it is ready - or the stack does
+- * not say (SIOCGIFAFLAG_IN refused) - 0 if it is still tentative or came
+- * out duplicated.
+- */
+-static int ready_wait(const char *name, struct in_addr a)
+-{
+-    struct ifreq ifr;
+-    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-    int tick, flags = 0;
+-
+-    if (a.s_addr == INADDR_ANY)
+-        return 1;
+-    for (tick = 0; tick < 100; tick++) {
+-        int s = socket(AF_INET, SOCK_DGRAM, 0), r;
+-
+-        if (s < 0)
+-            return 1;
+-        bzero(&ifr, sizeof(ifr));
+-        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
+-        sin_set(sin, a, 0);
+-        r = IoctlSocket(s, SIOCGIFAFLAG_IN, (char *)&ifr);
+-        CloseSocket(s);
+-        if (r != 0)
+-            return 1;
+-        flags = ifr.ifr_addrflags;
+-        if (!(flags & (IN_IFF_TENTATIVE | IN_IFF_DUPLICATED))) {
+-            if (tick > 0)
+-                printf("%s: %s was tentative, ready after %d ms\n", name, inet_ntoa(a), tick * 100);
+-            return 1;
+-        }
+-        if (flags & IN_IFF_DUPLICATED)
+-            break;
+-        Delay(TICKS_PER_SECOND / 10);
+-    }
+-    printf("%s: %s is %s - the tests that send from it may fail\n", name, inet_ntoa(a),
+-           (flags & IN_IFF_DUPLICATED) ? "duplicated" : "still tentative after 10 s");
+-    return 0;
+-}
+-
+ /* Join (1) or leave GROUP on the interface whose address is a. */
+ static int group(int s, int join, struct in_addr a)
+ {
+@@ -566,8 +525,8 @@ int main(int argc, char **argv)
+     ifindex = index_of(ifname);
+     ifaddr2 = ifaddr_of(other);
+     ifindex2 = index_of(other);
+-    ready_wait(ifname, ifaddr);
+-    ready_wait(other, ifaddr2);
++    st_ready_wait(ifname, ifaddr);
++    st_ready_wait(other, ifaddr2);
+     if (CU_initialize_registry() != CUE_SUCCESS) {
+         CloseLibrary(SocketBase);
+         return CU_get_error();
+diff --git a/developer/debug/test/net/socket/cunit-net-pmtu4.c b/developer/debug/test/net/socket/cunit-net-pmtu4.c
+index c5279ec67e8e80a3ba336f9500b4d9915667619c..a22375b3ec3a0126133b33ec5289934f1701358e 100644
+--- a/developer/debug/test/net/socket/cunit-net-pmtu4.c
++++ b/developer/debug/test/net/socket/cunit-net-pmtu4.c
+@@ -307,6 +307,7 @@ static int setup(void)
+     ((unsigned char *)&neighbour)[3] = 1;
+     if (gw.s_addr == ours.s_addr || neighbour.s_addr == ours.s_addr)
+         return 0;
++    st_ready_wait(ifname, ours);
+     bpf = bpf_open(0);
+     if (bpf < 0)
+         return 0;
+diff --git a/developer/debug/test/net/socket/cunit-net-pmtu6.c b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+index 0504f03aaff45d33f6ed575b7024a357e3b912fc..78c0dc0bc4fe0ebeb9ea3a7103d783b0cf85c327 100644
+--- a/developer/debug/test/net/socket/cunit-net-pmtu6.c
++++ b/developer/debug/test/net/socket/cunit-net-pmtu6.c
+@@ -476,6 +476,10 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     ready = setup();
++    if (ready)
++        st_ready_wait6(ifname);
++    if (ready && ifindex2 != 0)
++        st_ready_wait6(strcmp(ifname, "eth1") ? "eth1" : "eth0");
+     if (!ready)
+         printf("%s: no interface with a link-local address - skipping PMTU6 tests\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-prefix6if.c b/developer/debug/test/net/socket/cunit-net-prefix6if.c
+index 65662c6dfd98bf4c20448845380d681e65647d46..3dd5bceda4f4500ca5650e463d76ddaaf0c22b7b 100644
+--- a/developer/debug/test/net/socket/cunit-net-prefix6if.c
++++ b/developer/debug/test/net/socket/cunit-net-prefix6if.c
+@@ -332,6 +332,8 @@ int main(int argc, char **argv)
+     for (i = 0; i < 2; i++)
+         if (index_of(ifname[i], &ifindex[i]) != 0 || !get_linklocal(i, &linklocal[i]))
+             ready = 0;
++    for (i = 0; i < 2 && ready; i++)
++        st_ready_wait6(ifname[i]);
+     if (!ready)
+         printf("%s, %s: not two interfaces with link-local addresses - skipping PREFIX6IF tests\n",
+                ifname[0], ifname[1]);
+diff --git a/developer/debug/test/net/socket/cunit-net-rdnss.c b/developer/debug/test/net/socket/cunit-net-rdnss.c
+index 649c5f4fa339a9b6ea261c06f4eab1622916cf14..585489cefd5348b6883a128f7fafb8712fb56edf 100644
+--- a/developer/debug/test/net/socket/cunit-net-rdnss.c
++++ b/developer/debug/test/net/socket/cunit-net-rdnss.c
+@@ -326,6 +326,8 @@ int main(int argc, char **argv)
+     }
+     MiamiBase = OpenLibrary("miami.library", 0);
+     ready = index_of(ifname, &ifindex) == 0 && get_linklocal(&linklocal);
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no interface with a link-local address - skipping RDNSS tests\n", ifname);
+     else if (dns_other_server()) {
+diff --git a/developer/debug/test/net/socket/cunit-net-scope6.c b/developer/debug/test/net/socket/cunit-net-scope6.c
+index 21e774924a02b6ee7c4f7ecb0770181f4befb66a..6e796a786b3a121db047aa2a50911bd7fa61d727 100644
+--- a/developer/debug/test/net/socket/cunit-net-scope6.c
++++ b/developer/debug/test/net/socket/cunit-net-scope6.c
+@@ -302,6 +302,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     ready = setup();
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no link-local address - skipping the SCOPE6 tests that need one\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-sendto6.c b/developer/debug/test/net/socket/cunit-net-sendto6.c
+index 5b236574fc18b39a767ab073d6b936ea342d6a08..e7561071899343749ad2f81b3a36cf8a95e22c26 100644
+--- a/developer/debug/test/net/socket/cunit-net-sendto6.c
++++ b/developer/debug/test/net/socket/cunit-net-sendto6.c
+@@ -287,6 +287,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     have_ll = setup();
++    if (have_ll)
++        st_ready_wait6(ifname);
+     if (!have_ll)
+         printf("%s: no link-local address - skipping the SENDTO6 tests that need one\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-slaac6.c b/developer/debug/test/net/socket/cunit-net-slaac6.c
+index deba5f691579803d9015349ab4e4ec0a93a9f106..a6c4be7dce1fc026acf18f0e42b3528f045db659 100644
+--- a/developer/debug/test/net/socket/cunit-net-slaac6.c
++++ b/developer/debug/test/net/socket/cunit-net-slaac6.c
+@@ -219,6 +219,8 @@ int main(int argc, char **argv)
+     }
+     ready = index_of(ifname, &ifindex) == 0 && have_addr(NULL, &linklocal) &&
+             FindPort((STRPTR)AROSTCP_CTRLPORT_NAME) != NULL;
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no interface with a link-local address - skipping SLAAC6 tests\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-slaaclife.c b/developer/debug/test/net/socket/cunit-net-slaaclife.c
+index 682fbc4759fa29510fb44d214268922eee624be3..0d5701d683fcc96a85ab026ea467c07ec5c009c4 100644
+--- a/developer/debug/test/net/socket/cunit-net-slaaclife.c
++++ b/developer/debug/test/net/socket/cunit-net-slaaclife.c
+@@ -232,6 +232,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     ready = index_of(ifname, &ifindex) == 0 && have_addr(NULL, &linklocal);
++    if (ready)
++        st_ready_wait6(ifname);
+     if (!ready)
+         printf("%s: no interface with a link-local address - skipping SLAACLIFE tests\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpsyn6.c b/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
+index e86c4fb879c8c7e92a8406146eef241e1486869d..b3343c3a94d091ae7b283effcb9f191a0fa73299 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpsyn6.c
+@@ -281,7 +281,7 @@ static int setup(void)
+     if (ok)
+         ifindex = ifr.ifr_index;
+     CloseSocket(s);
+-    return ok && find_linklocal() && find_peer() && bpf_start() == 0;
++    return ok && find_linklocal() && st_ready_wait6(ifname) && find_peer() && bpf_start() == 0;
+ }
+ 
+ int main(int argc, char **argv)
+diff --git a/developer/debug/test/net/socket/cunit-net-udppmtu.c b/developer/debug/test/net/socket/cunit-net-udppmtu.c
+index 64a3d0eb8db81fff3d6c816bbc0e6a1a7a0ff1cf..46f57b75844be853ee6dd9bdee36e4d0361eae22 100644
+--- a/developer/debug/test/net/socket/cunit-net-udppmtu.c
++++ b/developer/debug/test/net/socket/cunit-net-udppmtu.c
+@@ -585,6 +585,8 @@ static void setup(void)
+             ((unsigned char *)&neighbour)[3] = 1;
+             ready4 = ours.s_addr != 0 && gw4.s_addr != ours.s_addr &&
+                      neighbour.s_addr != ours.s_addr;
++            if (ready4)
++                st_ready_wait(ifname, ours);
+         }
+         CloseSocket(s);
+     }
+diff --git a/developer/debug/test/net/socket/cunit-net-unreach6.c b/developer/debug/test/net/socket/cunit-net-unreach6.c
+index b12273e833ae742ecd03ce7ea962c2a8757d5b0d..beda9db9dd7e0a019647291194d98fb914ae63ba 100644
+--- a/developer/debug/test/net/socket/cunit-net-unreach6.c
++++ b/developer/debug/test/net/socket/cunit-net-unreach6.c
+@@ -234,6 +234,8 @@ int main(int argc, char **argv)
+         return 0;
+     }
+     have_if = setup();
++    if (have_if)
++        st_ready_wait6(ifname);
+     if (!have_if)
+         printf("%s: no interface with a link-local address - skipping its UNREACH6 tests\n", ifname);
+ 
+diff --git a/developer/debug/test/net/socket/socktest.h b/developer/debug/test/net/socket/socktest.h
+index 72cfb230a42716821d5032dcb1d38a74710b5bfc..b96545f91869ea36337f98f696358381de66e55c 100644
+--- a/developer/debug/test/net/socket/socktest.h
++++ b/developer/debug/test/net/socket/socktest.h
+@@ -9,6 +9,7 @@
+ #define NET_SOCKTEST_H
+ 
+ #include <proto/exec.h>
++#include <proto/dos.h>
+ #include <proto/socket.h>
+ 
+ #include <sys/types.h>
+@@ -18,6 +19,7 @@
+ #include <netinet/in.h>
+ #include <netinet/tcp.h>
+ #include <net/if.h>
++#include <netinet/in_var.h>
+ 
+ #include <stdio.h>
+ #include <string.h>
+@@ -178,6 +180,111 @@ static int sock_wait(int fd, int forwrite, int secs)
+     return WaitSelect(fd + 1, &fs, NULL, NULL, &tv, NULL);
+ }
+ 
++/*
++ * Wait, up to 10 s, until the address a of the interface name is no longer
++ * tentative (being probed, RFC 5227): right after the stack starts nothing is
++ * sent from it, and no error says so. 1 if it is ready - or the stack does
++ * not say (SIOCGIFAFLAG_IN refused) - 0 if it is still tentative or came
++ * out duplicated.
++ */
++static int st_ready_wait(const char *name, struct in_addr a)
++{
++    struct ifreq ifr;
++    struct sockaddr_in *sin = (struct sockaddr_in *)&ifr.ifr_addr;
++    int tick, flags = 0;
++
++    if (a.s_addr == INADDR_ANY)
++        return 1;
++    for (tick = 0; tick < 100; tick++) {
++        int s = socket(AF_INET, SOCK_DGRAM, 0), r;
++
++        if (s < 0)
++            return 1;
++        bzero(&ifr, sizeof(ifr));
++        snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
++        sin->sin_len = sizeof(*sin);
++        sin->sin_family = AF_INET;
++        sin->sin_addr = a;
++        r = IoctlSocket(s, SIOCGIFAFLAG_IN, (char *)&ifr);
++        CloseSocket(s);
++        if (r != 0)
++            return 1;
++        flags = ifr.ifr_addrflags;
++        if (!(flags & (IN_IFF_TENTATIVE | IN_IFF_DUPLICATED))) {
++            if (tick > 0)
++                printf("%s: %s was tentative, ready after %d ms\n", name, inet_ntoa(a), tick * 100);
++            return 1;
++        }
++        if (flags & IN_IFF_DUPLICATED)
++            break;
++        Delay(TICKS_PER_SECOND / 10);
++    }
++    printf("%s: %s is %s - the tests that send from it may fail\n", name, inet_ntoa(a),
++           (flags & IN_IFF_DUPLICATED) ? "duplicated" : "still tentative after 10 s");
++    return 0;
++}
++
++/*
++ * Wait, up to 10 s, until the interface name has a link-local address that
++ * is no longer tentative (duplicate address detection, RFC 4862). 1 if it
++ * has one - or the stack does not say (SIOCGIFAFLAG_IN6 refused) - 0 if it
++ * has none ready, which is said.
++ */
++static int st_ready_wait6(const char *name)
++{
++    int tick, flags = -1;
++    struct in6_addr ll;
++
++    for (tick = 0; tick < 100; tick++) {
++        struct in6_ifreq req[16];
++        struct in6_ifconf ifc;
++        int s = socket(AF_INET6, SOCK_DGRAM, 0), found = 0;
++
++        if (s < 0)
++            return 1;
++        bzero(req, sizeof(req));
++        bzero(&ifc, sizeof(ifc));
++        ifc.ifc6_len = sizeof(req);
++        ifc.ifc6_req = req;
++        if (IoctlSocket(s, SIOCGLIFADDR, (char *)&ifc) == 0) {
++            int k, n = ifc.ifc6_len / sizeof(req[0]);
++
++            for (k = 0; k < n && !found; k++)
++                if (strcmp(req[k].ifr_name, name) == 0 &&
++                        IN6_IS_ADDR_LINKLOCAL(&req[k].ifr_ifru.ifru_addr.sin6_addr)) {
++                    ll = req[k].ifr_ifru.ifru_addr.sin6_addr;
++                    found = 1;
++                }
++        }
++        if (found) {
++            struct in6_ifreq ifr;
++
++            bzero(&ifr, sizeof(ifr));
++            snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", name);
++            ifr.ifr_ifru.ifru_addr.sin6_len = sizeof(struct sockaddr_in6);
++            ifr.ifr_ifru.ifru_addr.sin6_family = AF_INET6;
++            ifr.ifr_ifru.ifru_addr.sin6_addr = ll;
++            if (IoctlSocket(s, SIOCGIFAFLAG_IN6, (char *)&ifr) != 0) {
++                CloseSocket(s);
++                return 1;
++            }
++            flags = ifr.ifr_ifru.ifru_flags6;
++        }
++        CloseSocket(s);
++        if (found && !(flags & (IN6_IFF_TENTATIVE | IN6_IFF_DUPLICATED))) {
++            if (tick > 0)
++                printf("%s: link-local address ready after %d ms\n", name, tick * 100);
++            return 1;
++        }
++        Delay(TICKS_PER_SECOND / 10);
++    }
++    printf("%s: %s - the tests that send from it may fail\n", name,
++           flags < 0 ? "no link-local address after 10 s" :
++           (flags & IN6_IFF_DUPLICATED) ? "link-local address duplicated" :
++           "link-local address still tentative after 10 s");
++    return 0;
++}
++
+ /* Fill a loopback sockaddr for the given family.  Returns the address len. */
+ static socklen_t st_loopback(int family, struct sockaddr_storage *ss,
+     unsigned short nport)

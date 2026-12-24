@@ -1,0 +1,132 @@
+From ab4b01b120400290ce16e1e36c4de93958cfcac3 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 20 Nov 2026 06:10:02 -0300
+Subject: AROSTCP: the modules depend on core-linklibs
+
+The protocol and service modules (*.prot, *.atcp) are built with
+%build_module, which, unlike %build_module_simple and %build_prog, does
+not make the target depend on core-linklibs. The AROS compiler links
+every module against the default stubs (-lcodesets -lkeymap -lasl
+-lmuimaster ...), so a build of the stack alone, from a clean build
+directory, stopped at the first module:
+
+  make workbench-network-stacks-arostcp
+  x86_64-aros-ld: cannot find -lcodesets
+
+In a full build something else has built those stubs first. Each
+module now names core-linklibs itself.
+---
+ workbench/network/stacks/AROSTCP/modules/admin/mmakefile.src    | 2 +-
+ workbench/network/stacks/AROSTCP/modules/demo/mmakefile.src     | 2 +-
+ workbench/network/stacks/AROSTCP/modules/inet/mmakefile.src     | 2 +-
+ workbench/network/stacks/AROSTCP/modules/inet6/mmakefile.src    | 2 +-
+ .../network/stacks/AROSTCP/modules/netconfig/mmakefile.src      | 2 +-
+ workbench/network/stacks/AROSTCP/modules/packet/mmakefile.src   | 2 +-
+ workbench/network/stacks/AROSTCP/modules/resolver/mmakefile.src | 2 +-
+ .../network/stacks/AROSTCP/modules/transport/mmakefile.src      | 2 +-
+ 8 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/modules/admin/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/admin/mmakefile.src
+index 5dbcd7cc888bc3b27279e35536c73cf10f6c2f69..f241f8b6ae9ae22d24d66a85b9f67371529d9713 100644
+--- a/workbench/network/stacks/AROSTCP/modules/admin/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/admin/mmakefile.src
+@@ -26,7 +26,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-admin
+-#MM workbench-network-stacks-arostcp-modules-admin : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-admin : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/demo/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/demo/mmakefile.src
+index 11999475538adf482635bcb3e5c70eb16d4a01b8..93f35968164bb5dcaf5e88791c6bf6c195debb27 100644
+--- a/workbench/network/stacks/AROSTCP/modules/demo/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/demo/mmakefile.src
+@@ -13,7 +13,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-demo
+-#MM workbench-network-stacks-arostcp-modules-demo : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-demo : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/inet/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/inet/mmakefile.src
+index a5c947c5f23ef02191a8e0fe6ba6de23b278c546..b053daa1b60c8b207478d79b3a7ff9bd2eb8876b 100644
+--- a/workbench/network/stacks/AROSTCP/modules/inet/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/inet/mmakefile.src
+@@ -21,7 +21,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-inet
+-#MM workbench-network-stacks-arostcp-modules-inet : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-inet : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/inet6/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/inet6/mmakefile.src
+index c9b602cb77c0a74b2eae8af4af8d18eb80378e5f..1b016075da1f372aed31ca3fc1a6483011741379 100644
+--- a/workbench/network/stacks/AROSTCP/modules/inet6/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/inet6/mmakefile.src
+@@ -22,7 +22,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-inet6
+-#MM workbench-network-stacks-arostcp-modules-inet6 : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-inet6 : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/netconfig/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/netconfig/mmakefile.src
+index fb1fc0082c60e19e58eba0296436228024384ceb..19afc8acb2389739c946a3134b53e8165d30c042 100644
+--- a/workbench/network/stacks/AROSTCP/modules/netconfig/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/netconfig/mmakefile.src
+@@ -27,7 +27,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-netconfig
+-#MM workbench-network-stacks-arostcp-modules-netconfig : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-netconfig : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/packet/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/packet/mmakefile.src
+index d343b694caf68450b94a839b85d7bab82b975ca6..fa4fbea5793e35491363313a3bff2ac21342eb52 100644
+--- a/workbench/network/stacks/AROSTCP/modules/packet/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/packet/mmakefile.src
+@@ -24,7 +24,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-packet
+-#MM workbench-network-stacks-arostcp-modules-packet : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-packet : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/resolver/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/resolver/mmakefile.src
+index 40dcf46fa7f88f8defcc99491a860cffb7f6075c..3ecae3582124839eb93cdc6568775842d79aacae 100644
+--- a/workbench/network/stacks/AROSTCP/modules/resolver/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/resolver/mmakefile.src
+@@ -26,7 +26,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-resolver
+-#MM workbench-network-stacks-arostcp-modules-resolver : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-resolver : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)
+diff --git a/workbench/network/stacks/AROSTCP/modules/transport/mmakefile.src b/workbench/network/stacks/AROSTCP/modules/transport/mmakefile.src
+index 5b54c9182f85ec358e9f458e26dfb70abc8a7d22..10ef175dce25b0191f1cbaa17a550fcbf901bd52 100644
+--- a/workbench/network/stacks/AROSTCP/modules/transport/mmakefile.src
++++ b/workbench/network/stacks/AROSTCP/modules/transport/mmakefile.src
+@@ -22,7 +22,7 @@ include $(SRCDIR)/config/aros.cfg
+ include $(SRCDIR)/workbench/network/stacks/AROSTCP/bsdsocket/stack.cfg
+ 
+ #MM- workbench-network-stacks-arostcp-modules : workbench-network-stacks-arostcp-modules-transport
+-#MM workbench-network-stacks-arostcp-modules-transport : includes linklibs network-includes-copy
++#MM workbench-network-stacks-arostcp-modules-transport : includes core-linklibs linklibs network-includes-copy
+ 
+ USER_INCLUDES := $(STACK_INCLUDES)
+ USER_CPPFLAGS := $(STACK_MODULE_CPPFLAGS)

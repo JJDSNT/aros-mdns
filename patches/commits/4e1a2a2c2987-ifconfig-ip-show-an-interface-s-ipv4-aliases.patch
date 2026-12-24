@@ -1,0 +1,418 @@
+From 4e1a2a2c2987bf4de40a624698972b55355f4fb7 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sat, 14 Nov 2026 18:48:09 -0300
+Subject: ifconfig, ip: show an interface's IPv4 aliases
+
+ifconfig and ip addr printed one IPv4 address per interface, the one
+SIOCGIFADDR gives - the first - and used SIOCGIFCONF only for the
+interfaces' names: an alias, added with "ifconfig eth0 A netmask M alias"
+(SIOCAIFADDR), was on the interface and in the list but never shown, so
+it looked as if it had not been added.
+
+Both now print the first address, then the interface's other AF_INET
+entries of the list, each with its own netmask, broadcast (or
+destination) address and conflict detection state: SIOCGIFNETMASK,
+SIOCGIFBRDADDR, SIOCGIFDSTADDR and SIOCGIFAFLAG_IN are asked for that
+address, which the stack answers for the address named in ifr_addr
+(AROSTCP, the commit before; a stack that does not gives the first
+address's mask and broadcast for every alias). ifconfig with an
+interface named shows them too; its interface list is one function,
+getifconf(), which printall() uses as well.
+---
+ workbench/network/common/C/ifconfig.c   | 197 +++++++++++++-----------
+ workbench/network/common/C/ip/ip_addr.c | 115 +++++++++-----
+ 2 files changed, 183 insertions(+), 129 deletions(-)
+
+diff --git a/workbench/network/common/C/ifconfig.c b/workbench/network/common/C/ifconfig.c
+index e4bc3f0d6e546e85b7d3725bf39ca0432149f645..bf39a1c87572904df3b04583c38a4893ded7be3d 100644
+--- a/workbench/network/common/C/ifconfig.c
++++ b/workbench/network/common/C/ifconfig.c
+@@ -236,6 +236,7 @@ void	print_media_word __P((int));
+  * Maryland principally by James O'Toole and Chris Torek.
+  */
+ void	in_status __P((int));
++int	getifconf __P((struct ifconf *));
+ void 	in_getaddr __P((char *, int));
+ void	at_status __P((int));
+ void	at_getaddr __P((char *, int));
+@@ -491,43 +492,58 @@ getinfo(ifr)
+ 	return (0);
+ }
+ 
+-void
+-printall()
++int
++getifconf(ifc)
++	struct ifconf *ifc;
+ {
+-	char *inbuf = NULL;
+-	int len = 4096;
+-	const struct sockaddr_dl *sdl = NULL;
+-	struct ifconf ifc;
+-	struct ifreq ifreq, *ifr;
+-	int i, idx;
+-
+-	getsock(af);
+-	if (s < 0)
+-		err(1, "socket");
+ 	/*
+-	 * The list is as long as the machine has addresses: allocated, not on
+-	 * the stack (a command has 8 KB of it on an Amiga), and doubled until
+-	 * the answer leaves room for the largest entry - the name and a
+-	 * sockaddr_storage - since the stack stops at one that does not fit.
++	 * SIOCGIFCONF on s into a buffer of its own, ifc->ifc_buf, which the
++	 * caller frees: 0, or -1 with errno and nothing to free. The list is as
++	 * long as the machine has addresses: allocated, not on the stack (a
++	 * command has 8 KB of it on an Amiga), and doubled until the answer
++	 * leaves room for the largest entry - the name and a sockaddr_storage -
++	 * since the stack stops at one that does not fit.
+ 	 */
++	char *buf = NULL;
++	int len = 4096;
++
+ 	for (;;) {
+-		char *nbuf = realloc(inbuf, len);
++		char *nbuf = realloc(buf, len);
+ 
+ 		if (nbuf == NULL) {
+-			free(inbuf);
++			free(buf);
+ 			errno = ENOMEM;
+-			err(1, "SIOCGIFCONF");
++			return (-1);
+ 		}
+-		inbuf = nbuf;
+-		ifc.ifc_len = len;
+-		ifc.ifc_buf = inbuf;
+-		if (IoctlSocket(s, SIOCGIFCONF, (char *)&ifc) < 0)
+-			err(1, "SIOCGIFCONF");
+-		if (len - ifc.ifc_len >= (int)(sizeof(struct ifreq) +
++		buf = nbuf;
++		ifc->ifc_len = len;
++		ifc->ifc_buf = buf;
++		if (IoctlSocket(s, SIOCGIFCONF, (char *)ifc) < 0) {
++			free(buf);
++			return (-1);
++		}
++		if (len - ifc->ifc_len >= (int)(sizeof(struct ifreq) +
+ 		    sizeof(struct sockaddr_storage)))
+-			break;
++			return (0);
+ 		len *= 2;
+ 	}
++}
++
++void
++printall()
++{
++	char *inbuf;
++	const struct sockaddr_dl *sdl = NULL;
++	struct ifconf ifc;
++	struct ifreq ifreq, *ifr;
++	int i, idx;
++
++	getsock(af);
++	if (s < 0)
++		err(1, "socket");
++	if (getifconf(&ifc) < 0)
++		err(1, "SIOCGIFCONF");
++	inbuf = ifc.ifc_buf;
+ 	ifr = ifc.ifc_req;
+ 	ifreq.ifr_name[0] = '\0';
+ 	for (i = 0, idx = 0; i < ifc.ifc_len; ) {
+@@ -1169,12 +1185,60 @@ status(ap, alen)
+ 	}
+ }
+ 
++/*
++ * One IPv4 address of the interface name: its mask, its destination
++ * (point-to-point) or broadcast address, and conflict detection's state,
++ * each asked for that address (SIOCGIF* with it in ifr_addr).
++ */
++static void
++in_status_one(addr)
++	struct in_addr addr;
++{
++	struct ifreq req;
++	struct sockaddr_in *sin = (struct sockaddr_in *)&req.ifr_addr;
++
++#define	IN_ASK(cmd)	(memset(&req, 0, sizeof(req)), \
++	CopyMem(name, req.ifr_name, sizeof(req.ifr_name)), \
++	req.ifr_name[sizeof(req.ifr_name) - 1] = '\0', \
++	sin->sin_len = sizeof(*sin), sin->sin_family = AF_INET, \
++	sin->sin_addr = addr, IoctlSocket(s, (cmd), (caddr_t)&req))
++
++	printf("\tinet %s ", inet_ntoa(addr));
++	netmask.sin_addr.s_addr = 0;
++	if (IN_ASK(SIOCGIFNETMASK) < 0) {
++		if (errno != EADDRNOTAVAIL)
++			warn("SIOCGIFNETMASK");
++	} else
++		netmask.sin_addr = sin->sin_addr;
++	if ((flags & IFF_POINTOPOINT) && IN_ASK(SIOCGIFDSTADDR) == 0)
++		printf("--> %s ", inet_ntoa(((struct sockaddr_in *)&req.ifr_dstaddr)->sin_addr));
++	printf("netmask 0x%x ", (unsigned int)ntohl(netmask.sin_addr.s_addr));
++	if ((flags & IFF_BROADCAST) && IN_ASK(SIOCGIFBRDADDR) == 0 &&
++	    ((struct sockaddr_in *)&req.ifr_broadaddr)->sin_addr.s_addr != 0)
++		printf("broadcast %s", inet_ntoa(((struct sockaddr_in *)&req.ifr_broadaddr)->sin_addr));
++	/* conflict detection's state (RFC 5227; NetBSD's SIOCGIFAFLAG_IN) */
++	if (IN_ASK(SIOCGIFAFLAG_IN) == 0) {
++		if (req.ifr_addrflags & IN_IFF_TENTATIVE)
++			printf(" tentative");
++		if (req.ifr_addrflags & IN_IFF_DUPLICATED)
++			printf(" duplicated");
++	}
++#undef	IN_ASK
++	putchar('\n');
++}
++
++/*
++ * The interface's IPv4 addresses: the first (SIOCGIFADDR), then its
++ * aliases, the other AF_INET entries SIOCGIFCONF lists for it.
++ */
+ void
+ in_status(force)
+ 	int force;
+ {
+-	struct sockaddr_in *sin;
+-	struct in_addr addr;
++	struct in_addr first;
++	struct ifconf ifc;
++	char *cp;
++	const char *cplim;
+ 
+ 	getsock(AF_INET);
+ 	if (s < 0) {
+@@ -1185,72 +1249,31 @@ in_status(force)
+ 	(void) memset(&ifr, 0, sizeof(ifr));
+ 	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+ 	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
++	first.s_addr = 0;
+ 	if (IoctlSocket(s, SIOCGIFADDR, (caddr_t)&ifr) < 0) {
+ 		if (errno == EADDRNOTAVAIL || errno == EAFNOSUPPORT) {
+ 			if (!force)
+ 				return;
+-			(void) memset(&ifr.ifr_addr, 0, sizeof(ifr.ifr_addr));
+ 		} else
+ 			warn("SIOCGIFADDR");
++	} else
++		first = ((struct sockaddr_in *)&ifr.ifr_addr)->sin_addr;
++	in_status_one(first);
++
++	if (first.s_addr == 0 || getifconf(&ifc) < 0)
++		return;
++	for (cp = ifc.ifc_buf, cplim = cp + ifc.ifc_len; cp < cplim; ) {
++		struct ifreq *e = (struct ifreq *)cp;
++		const struct sockaddr_in *sin = (const struct sockaddr_in *)&e->ifr_addr;
++
++		cp += sizeof(e->ifr_name) + (e->ifr_addr.sa_len > sizeof(struct sockaddr) ?
++		    e->ifr_addr.sa_len : sizeof(struct sockaddr));
++		if (e->ifr_addr.sa_family == AF_INET &&
++		    strncmp(e->ifr_name, name, sizeof(e->ifr_name)) == 0 &&
++		    sin->sin_addr.s_addr != first.s_addr)
++			in_status_one(sin->sin_addr);
+ 	}
+-	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+-	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+-	sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-	addr = sin->sin_addr;
+-	printf("\tinet %s ", inet_ntoa(sin->sin_addr));
+-	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+-	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+-	if (IoctlSocket(s, SIOCGIFNETMASK, (caddr_t)&ifr) < 0) {
+-		if (errno != EADDRNOTAVAIL)
+-			warn("SIOCGIFNETMASK");
+-		(void) memset(&ifr.ifr_addr, 0, sizeof(ifr.ifr_addr));
+-	} else {
+-		struct sockaddr_in *nm_sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-		netmask.sin_addr = nm_sin->sin_addr;
+-        }
+-	if (flags & IFF_POINTOPOINT) {
+-		if (IoctlSocket(s, SIOCGIFDSTADDR, (caddr_t)&ifr) < 0) {
+-			if (errno == EADDRNOTAVAIL)
+-			    (void) memset(&ifr.ifr_addr, 0,
+-				sizeof(ifr.ifr_addr));
+-			else
+-			    warn("SIOCGIFDSTADDR");
+-		}
+-		CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+-		ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+-		sin = (struct sockaddr_in *)&ifr.ifr_dstaddr;
+-		printf("--> %s ", inet_ntoa(sin->sin_addr));
+-	}
+-	printf("netmask 0x%x ", (unsigned int)ntohl(netmask.sin_addr.s_addr));
+-	if (flags & IFF_BROADCAST) {
+-		if (IoctlSocket(s, SIOCGIFBRDADDR, (caddr_t)&ifr) < 0) {
+-			if (errno == EADDRNOTAVAIL)
+-				(void) memset(&ifr.ifr_addr, 0,
+-				    sizeof(ifr.ifr_addr));
+-			else
+-			    warn("SIOCGIFBRDADDR");
+-		}
+-		CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+-		ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+-		sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-		if (sin->sin_addr.s_addr != 0)
+-			printf("broadcast %s", inet_ntoa(sin->sin_addr));
+-	}
+-	/* conflict detection's state (RFC 5227; NetBSD's SIOCGIFAFLAG_IN) */
+-	(void) memset(&ifr, 0, sizeof(ifr));
+-	CopyMem(name, ifr.ifr_name, sizeof (ifr.ifr_name));
+-	ifr.ifr_name[sizeof(ifr.ifr_name) - 1] = '\0';
+-	sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-	sin->sin_len = sizeof(*sin);
+-	sin->sin_family = AF_INET;
+-	sin->sin_addr = addr;
+-	if (IoctlSocket(s, SIOCGIFAFLAG_IN, (caddr_t)&ifr) == 0) {
+-		if (ifr.ifr_addrflags & IN_IFF_TENTATIVE)
+-			printf(" tentative");
+-		if (ifr.ifr_addrflags & IN_IFF_DUPLICATED)
+-			printf(" duplicated");
+-	}
+-	putchar('\n');
++	free(ifc.ifc_buf);
+ }
+ 
+ #ifndef INET_ONLY
+diff --git a/workbench/network/common/C/ip/ip_addr.c b/workbench/network/common/C/ip/ip_addr.c
+index 4c9e266396438d5e5c0b591fd756ff403ca642cb..810c90baca78d169f3b1efaa10526b201ec4f705 100644
+--- a/workbench/network/common/C/ip/ip_addr.c
++++ b/workbench/network/common/C/ip/ip_addr.c
+@@ -40,57 +40,46 @@ addr_usage(void)
+ /*
+  * Print IPv4 addresses for an interface.
+  */
++/* An ioctl on name with addr in ifr_addr: that address's answer. */
++static int
++inet_ask(int s, const char *name, struct in_addr addr, int cmd, struct ifreq *ifr)
++{
++	struct sockaddr_in *sin = (struct sockaddr_in *)&ifr->ifr_addr;
++
++	memset(ifr, 0, sizeof(*ifr));
++	strncpy(ifr->ifr_name, name, IFNAMSIZ - 1);
++	sin->sin_len = sizeof(*sin);
++	sin->sin_family = AF_INET;
++	sin->sin_addr = addr;
++	return IoctlSocket(s, cmd, (caddr_t)ifr);
++}
++
++/* One IPv4 address of name, its prefix and broadcast asked for it. */
+ static void
+-show_inet_addr(const char *name, int s)
++show_inet_one(const char *name, int s, struct in_addr addr)
+ {
+ 	struct ifreq ifr;
+-	struct sockaddr_in *sin;
+ 	char buf[INET_ADDRSTRLEN];
+-	int prefix;
++	int prefix = 32;
+ 
+-	memset(&ifr, 0, sizeof(ifr));
+-	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+-
+-	if (IoctlSocket(s, SIOCGIFADDR, (caddr_t)&ifr) < 0)
+-		return;
+-	sin = (struct sockaddr_in *)&ifr.ifr_addr;
+-	if (sin->sin_family != AF_INET)
+-		return;
+-	inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf));
+-
+-	/* Get netmask for prefix length */
+-	prefix = 32;
+-	{
+-		struct ifreq mifr;
+-		memset(&mifr, 0, sizeof(mifr));
+-		strncpy(mifr.ifr_name, name, IFNAMSIZ - 1);
+-		if (IoctlSocket(s, SIOCGIFNETMASK, (caddr_t)&mifr) >= 0) {
+-			int p = mask2prefix(&mifr.ifr_addr);
+-			if (p >= 0)
+-				prefix = p;
+-		}
++	inet_ntop(AF_INET, &addr, buf, sizeof(buf));
++	if (inet_ask(s, name, addr, SIOCGIFNETMASK, &ifr) >= 0) {
++		int p = mask2prefix(&ifr.ifr_addr);
++		if (p >= 0)
++			prefix = p;
+ 	}
+-
+ 	printf("    inet %s/%d", buf, prefix);
+-
+-	/* Broadcast */
+-	{
+-		struct ifreq bifr;
+-		memset(&bifr, 0, sizeof(bifr));
+-		strncpy(bifr.ifr_name, name, IFNAMSIZ - 1);
+-		if (IoctlSocket(s, SIOCGIFBRDADDR, (caddr_t)&bifr) >= 0) {
+-			struct sockaddr_in *bsin =
+-			    (struct sockaddr_in *)&bifr.ifr_broadaddr;
+-			if (bsin->sin_family == AF_INET &&
+-			    bsin->sin_addr.s_addr != 0) {
+-				char bbuf[INET_ADDRSTRLEN];
+-				inet_ntop(AF_INET, &bsin->sin_addr,
+-				    bbuf, sizeof(bbuf));
+-				printf(" brd %s", bbuf);
+-			}
++	if (inet_ask(s, name, addr, SIOCGIFBRDADDR, &ifr) >= 0) {
++		struct sockaddr_in *bsin =
++		    (struct sockaddr_in *)&ifr.ifr_broadaddr;
++		if (bsin->sin_family == AF_INET &&
++		    bsin->sin_addr.s_addr != 0) {
++			char bbuf[INET_ADDRSTRLEN];
++			inet_ntop(AF_INET, &bsin->sin_addr,
++			    bbuf, sizeof(bbuf));
++			printf(" brd %s", bbuf);
+ 		}
+ 	}
+-
+ 	printf(" scope global %s\n", name);
+ 
+ 	/* Show valid/preferred lifetime if detailed */
+@@ -99,6 +88,48 @@ show_inet_addr(const char *name, int s)
+ 	}
+ }
+ 
++/*
++ * The interface's IPv4 addresses: the first (SIOCGIFADDR), then its
++ * aliases, the other AF_INET entries SIOCGIFCONF lists for it.
++ */
++static void
++show_inet_addr(const char *name, int s)
++{
++	struct ifreq ifr;
++	const struct sockaddr_in *sin;
++	struct in_addr first;
++	struct ifconf ifc;
++	char *cp;
++	const char *cplim;
++
++	memset(&ifr, 0, sizeof(ifr));
++	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
++
++	if (IoctlSocket(s, SIOCGIFADDR, (caddr_t)&ifr) < 0)
++		return;
++	sin = (const struct sockaddr_in *)&ifr.ifr_addr;
++	if (sin->sin_family != AF_INET)
++		return;
++	first = sin->sin_addr;
++	show_inet_one(name, s, first);
++
++	if (ip_getifconf(s, &ifc) < 0)
++		return;
++	for (cp = ifc.ifc_buf, cplim = cp + ifc.ifc_len; cp < cplim; ) {
++		struct ifreq *e = (struct ifreq *)cp;
++		const struct sockaddr_in *esin =
++		    (const struct sockaddr_in *)&e->ifr_addr;
++		int sz = sizeof(e->ifr_name) + e->ifr_addr.sa_len;
++
++		cp += sz < (int)sizeof(*e) ? (int)sizeof(*e) : sz;
++		if (e->ifr_addr.sa_family == AF_INET &&
++		    strcmp(e->ifr_name, name) == 0 &&
++		    esin->sin_addr.s_addr != first.s_addr)
++			show_inet_one(name, s, esin->sin_addr);
++	}
++	free(ifc.ifc_buf);
++}
++
+ /*
+  * Print IPv6 addresses for an interface.
+  * Uses the SIOCGIFADDR_IN6 ioctl, iterating over all IPv6 addresses

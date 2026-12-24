@@ -1,0 +1,169 @@
+From 898f18a539d3b9746081132953e4e75b3caa42e1 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 20 Nov 2026 04:31:46 -0300
+Subject: mdns tools: the large buffers off the stack
+
+dnssd -R/-P and Share kept a 1300-byte TXT record and a 400-byte line
+of its items on the stack, about 1.9 KB in one frame on m68k, and the
+record printer of dnssd -q a 512-byte name, inlined into DSQuery().
+These are static now: each tool runs as one task, and already keeps
+DNSSDBase in a global.
+
+SDPrintTXT() copied each string, escaped, into a 1 KB array before
+printing it. It now escapes straight into the output buffer it writes
+from, with the same output.
+
+Largest frames, m68k (-Os, 68000): DSRegister 1912 -> 212 bytes,
+ShareRun 1876 -> 176, SDPrintTXT 1080 -> 208, DSQuery 896 -> 384.
+
+dnssd, Nearby, Share and Handshake share the printer: all four are 42.1.
+---
+ workbench/network/mdns/tools/dnssd.c     | 10 +++++----
+ workbench/network/mdns/tools/handshake.c |  2 +-
+ workbench/network/mdns/tools/nearby.c    |  2 +-
+ workbench/network/mdns/tools/sd_common.c | 27 ++++++++++++++----------
+ workbench/network/mdns/tools/share.c     |  7 +++---
+ 5 files changed, 28 insertions(+), 20 deletions(-)
+
+diff --git a/workbench/network/mdns/tools/dnssd.c b/workbench/network/mdns/tools/dnssd.c
+index 0319f9ea708fa0569e0de5c16f83020d7a282ff7..16ecb5110c24199cc7a8943b2f63e6ec73931c2d 100644
+--- a/workbench/network/mdns/tools/dnssd.c
++++ b/workbench/network/mdns/tools/dnssd.c
+@@ -95,7 +95,7 @@
+ #include "sd_common.h"
+ 
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: dnssd 42.0 (13.11.2026)";
++    "\0$VER: dnssd 42.1 (20.11.2026)";
+ 
+ #define DS_DNS_A       1
+ #define DS_DNS_PTR     12
+@@ -257,7 +257,8 @@ DSPrintRecord(const struct DNSSDEvent *e)
+ {
+     const UBYTE *data = SDEventPart(e, &e->de_RData);
+     LONG length = (LONG)e->de_RData.dr_Size;
+-    char name[512];
++    /* static, off the stack: the tool runs as one task */
++    static char name[512];
+ 
+     SDEventName(e, &e->de_Name, name, (LONG)sizeof(name));
+     SDPrintf("%s%s.  type %ld  ttl %ld  ", (CONST_STRPTR)
+@@ -580,8 +581,9 @@ DSRegister(CONST_STRPTR name, CONST_STRPTR type, CONST_STRPTR domain,
+     struct SDSession session;
+     struct TagItem tags[6];
+     DNSSDOperationRef op;
+-    UBYTE txt[1300];
+-    char items[400];
++    /* static, off the stack: the tool runs as one task */
++    static UBYTE txt[1300];
++    static char items[400];
+     LONG txtLength, rc, why, ttl = 0;
+     int nt = 0, result = -1;
+ 
+diff --git a/workbench/network/mdns/tools/handshake.c b/workbench/network/mdns/tools/handshake.c
+index 625c36077ca87320a4d0ee542d127be1d394c9ad..ee4c10f96ef8cedc623de9ece3ab21fa14f343ad 100644
+--- a/workbench/network/mdns/tools/handshake.c
++++ b/workbench/network/mdns/tools/handshake.c
+@@ -71,7 +71,7 @@
+ 
+ static const char *HandshakeTemplate = "NAME/A,TYPE/A,DOMAIN/K,TIME/N/K";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Handshake 42.0 (13.11.2026)";
++    "\0$VER: Handshake 42.1 (20.11.2026)";
+ 
+ static void
+ HandshakeReport(CONST_STRPTR name, const struct DNSSDEvent *e)
+diff --git a/workbench/network/mdns/tools/nearby.c b/workbench/network/mdns/tools/nearby.c
+index 9f2b360faac9b374dc7abb9cc1e28e6cb18c8b2f..3d7eb2128c11fd5166dd4977505f95985efbf8df 100644
+--- a/workbench/network/mdns/tools/nearby.c
++++ b/workbench/network/mdns/tools/nearby.c
+@@ -79,7 +79,7 @@
+ 
+ static const char *NearbyTemplate = "TYPE,ALL/S,DOMAIN/K,TIME/N/K,RAW/S,PORTS/S";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Nearby 42.0 (13.11.2026)";
++    "\0$VER: Nearby 42.1 (20.11.2026)";
+ 
+ static void
+ NearbyPrintKind(const struct SDService *sv, BOOL gone, BOOL raw)
+diff --git a/workbench/network/mdns/tools/sd_common.c b/workbench/network/mdns/tools/sd_common.c
+index 5f893ab78bd130f6f6216ce5003b84f2f6c2d0c5..dc48ca1bf73c0343f935cc7d0d802119b681224e 100644
+--- a/workbench/network/mdns/tools/sd_common.c
++++ b/workbench/network/mdns/tools/sd_common.c
+@@ -116,35 +116,40 @@ void
+ SDPrintTXT(const UBYTE *txt, LONG length)
+ {
+     static const char hex[] = "0123456789abcdef";
++    struct SDOutput out;
+     LONG pos = 0;
+ 
++    /* each string escaped straight into the output buffer, no copy of it */
++    out.bo_File = Output();
++    out.bo_Length = 0;
+     while (pos < length) {
+         LONG n = txt[pos++];
+-        char item[256 * 4 + 1];
+-        LONG i, at = 0;
++        LONG i;
+ 
+         if (n > length - pos) {
+             break;                  /* a string longer than the record */
+         }
++        if (pos > 1) {
++            SDPutChar(&out, ' ');
++        }
+         for (i = 0; i < n; i++) {
+             UBYTE c = txt[pos + i];
+ 
+             if (c == ' ' || c == '\\') {
+-                item[at++] = '\\';
+-                item[at++] = (char)c;
++                SDPutChar(&out, '\\');
++                SDPutChar(&out, c);
+             } else if (c > 0x20 && c < 0x7f) {
+-                item[at++] = (char)c;
++                SDPutChar(&out, c);
+             } else {
+-                item[at++] = '\\';
+-                item[at++] = 'x';
+-                item[at++] = hex[c >> 4];
+-                item[at++] = hex[c & 15];
++                SDPutChar(&out, '\\');
++                SDPutChar(&out, 'x');
++                SDPutChar(&out, hex[c >> 4]);
++                SDPutChar(&out, hex[c & 15]);
+             }
+         }
+-        item[at] = '\0';
+-        SDPrintf("%s%s", (CONST_STRPTR)(pos > 1 ? " " : ""), item);
+         pos += n;
+     }
++    SDPutChar(&out, '\0');          /* writes what is left */
+ }
+ 
+ static LONG
+diff --git a/workbench/network/mdns/tools/share.c b/workbench/network/mdns/tools/share.c
+index 93cf0aa990a1dbdebe73b0228231aeb3eb7158bb..47d86f45388a54dcd71aae2d82d176c3ba127738 100644
+--- a/workbench/network/mdns/tools/share.c
++++ b/workbench/network/mdns/tools/share.c
+@@ -85,7 +85,7 @@
+ static const char *ShareTemplate =
+     "NAME/A,TYPE/A,PORT/N/A,DOMAIN/K,TEXT/M,QUIET/S";
+ static const char version_tag[] __attribute__((used)) =
+-    "\0$VER: Share 42.0 (13.11.2026)";
++    "\0$VER: Share 42.1 (20.11.2026)";
+ 
+ static int
+ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+@@ -94,8 +94,9 @@ ShareRun(CONST_STRPTR name, CONST_STRPTR word, UWORD port,
+     CONST_STRPTR type = SDTypeFromAlias(word);
+     struct SDSession session;
+     DNSSDOperationRef op;
+-    UBYTE txt[1300];
+-    char items[400];
++    /* static, off the stack: the tool runs as one task */
++    static UBYTE txt[1300];
++    static char items[400];
+     LONG txtLength, rc, why;
+     int result = -1;
+ 

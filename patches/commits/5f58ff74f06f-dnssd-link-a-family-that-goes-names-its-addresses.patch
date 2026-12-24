@@ -1,0 +1,213 @@
+From 5f58ff74f06fc695559b51a8095c593937b65b82 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 16 Nov 2026 20:05:03 -0300
+Subject: dnssd_link: a family that goes names its addresses; the collector
+ reports
+
+A family a link loses (FAMILY_DOWN) took addresses whose records others
+may still hold; to withdraw them a responder has to know which. The list
+now follows FAMILY_DOWN with an ADDRESS_REMOVED for each usable address
+the family had there, a link going down included.
+
+dnssd_link_aros_reconcile() takes the list too (NULL for none), and
+passes it to dnssd_link_inventory_reconcile_changes(): what mdnsd reads
+its links with. mdnsd passes NULL for now.
+
+dnssdlinktest: the last address going, and a link going down, name the
+addresses with their family's FAMILY_DOWN. dnssdlinkarostest: the
+collector without a list, as before.
+---
+ .../debug/test/dnssd/dnssd_link_aros_test.c    | 10 +++++-----
+ developer/debug/test/dnssd/dnssd_link_test.c   | 18 ++++++++++++------
+ workbench/network/mdns/dnssd_link.c            |  6 ++----
+ workbench/network/mdns/dnssd_link.h            | 12 +++++++-----
+ workbench/network/mdns/dnssd_link_aros.c       |  7 ++++---
+ workbench/network/mdns/dnssd_link_aros.h       |  6 ++++--
+ workbench/network/mdns/mdns_net.c              |  2 +-
+ 7 files changed, 35 insertions(+), 26 deletions(-)
+
+diff --git a/developer/debug/test/dnssd/dnssd_link_aros_test.c b/developer/debug/test/dnssd/dnssd_link_aros_test.c
+index 174bc90b493b4b786bcea05171c3859977956ce3..b48ff63708bb3cb1f2e0fcd1dc68e965587efb33 100644
+--- a/developer/debug/test/dnssd/dnssd_link_aros_test.c
++++ b/developer/debug/test/dnssd/dnssd_link_aros_test.c
+@@ -184,7 +184,7 @@ int main(void)
+     CHECK(dnssd_link_inventory_init(&inventory, links, link_scratch, 32u,
+               addresses, address_scratch, 256u) == DNSSD_LINK_OK,
+           "initialize native inventory storage");
+-    CHECK(dnssd_link_aros_reconcile(NULL, NULL, 65536u) ==
++    CHECK(dnssd_link_aros_reconcile(NULL, NULL, 65536u, NULL) ==
+               DNSSD_LINK_BAD_ARGUMENT,
+           "reject missing inventory and stack base");
+ 
+@@ -193,14 +193,14 @@ int main(void)
+     if (SocketBase == NULL)
+         goto done;
+ 
+-    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u) ==
++    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u, NULL) ==
+               DNSSD_LINK_OK,
+           "collect a complete AROSTCP snapshot");
+     CHECK(inventory.link_count != 0u && inventory.address_count != 0u,
+           "publish at least one link and address from the running stack");
+     revision = inventory.revision;
+     CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase,
+-              sizeof(struct in6_ifreq)) ==
++              sizeof(struct in6_ifreq), NULL) ==
+               DNSSD_LINK_AROS_SNAPSHOT_LIMIT &&
+               inventory.revision == revision,
+           "reject a saturated snapshot without publishing partial state");
+@@ -231,7 +231,7 @@ int main(void)
+           "receive address-change notification for IPv6 address");
+ 
+     revision = inventory.revision;
+-    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u) ==
++    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u, NULL) ==
+               DNSSD_LINK_OK,
+           "reconcile the stack after adding both address families");
+     CHECK(!added4 || find_address(&inventory, index, DNSSD_ADDRESS_IPV4,
+@@ -261,7 +261,7 @@ int main(void)
+     CHECK(wait_signal(signal_mask),
+           "receive address-change notification for address removal");
+     revision = inventory.revision;
+-    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u) ==
++    CHECK(dnssd_link_aros_reconcile(&inventory, SocketBase, 65536u, NULL) ==
+               DNSSD_LINK_OK,
+           "reconcile the stack after removing test addresses");
+     CHECK(!find_address(&inventory, index, DNSSD_ADDRESS_IPV4,
+diff --git a/developer/debug/test/dnssd/dnssd_link_test.c b/developer/debug/test/dnssd/dnssd_link_test.c
+index 348c2d11605b36a105c00403260c9c7bcd3db5a3..cd708da84e3b2fddf46d3c0133ac9070ff6b4e87 100644
+--- a/developer/debug/test/dnssd/dnssd_link_test.c
++++ b/developer/debug/test/dnssd/dnssd_link_test.c
+@@ -145,16 +145,22 @@ static void test_changes(void)
+           "changes: a replaced address is one removed and one added");
+     a[0].flags = DNSSD_ADDRESS_DUPLICATED;
+     CHECK(dnssd_link_inventory_reconcile_changes(&inv, l, 3u, a, 5u,
+-              &changes) == DNSSD_LINK_OK && changes.count == 1u &&
+-              has(&changes, 7u, DNSSD_ADDRESS_IPV4, DNSSD_LINK_FAMILY_DOWN, 0u),
+-          "changes: the last usable address of a family going takes it");
++              &changes) == DNSSD_LINK_OK && changes.count == 2u &&
++              has(&changes, 7u, DNSSD_ADDRESS_IPV4, DNSSD_LINK_FAMILY_DOWN, 0u) &&
++              has(&changes, 7u, DNSSD_ADDRESS_IPV4,
++                  DNSSD_LINK_ADDRESS_REMOVED, 30u),
++          "changes: the last usable address going takes the family, named");
+ 
+     l[1].flags = DNSSD_LINK_MULTICAST;          /* eth1 down */
+     CHECK(dnssd_link_inventory_reconcile_changes(&inv, l, 3u, a, 5u,
+-              &changes) == DNSSD_LINK_OK && changes.count == 2u &&
++              &changes) == DNSSD_LINK_OK && changes.count == 4u &&
+               has(&changes, 9u, DNSSD_ADDRESS_IPV4, DNSSD_LINK_FAMILY_DOWN, 0u) &&
+-              has(&changes, 9u, DNSSD_ADDRESS_IPV6, DNSSD_LINK_FAMILY_DOWN, 0u),
+-          "changes: a link going down takes both its families");
++              has(&changes, 9u, DNSSD_ADDRESS_IPV6, DNSSD_LINK_FAMILY_DOWN, 0u) &&
++              has(&changes, 9u, DNSSD_ADDRESS_IPV4,
++                  DNSSD_LINK_ADDRESS_REMOVED, 40u) &&
++              has(&changes, 9u, DNSSD_ADDRESS_IPV6,
++                  DNSSD_LINK_ADDRESS_REMOVED, 3u),
++          "changes: a link going down takes both its families, named");
+     l[1].flags = DNSSD_LINK_UP | DNSSD_LINK_MULTICAST;
+ 
+     small.items = one;
+diff --git a/workbench/network/mdns/dnssd_link.c b/workbench/network/mdns/dnssd_link.c
+index 6b18eb796967ebf8858fa483567c35567253a79d..9cd743621ca8c245512c6ccb5f828f2dacb8de11 100644
+--- a/workbench/network/mdns/dnssd_link.c
++++ b/workbench/network/mdns/dnssd_link.c
+@@ -409,10 +409,8 @@ static void link_family_changes(const struct dnssd_link_inventory *inventory,
+         add_change(changes, index, family, DNSSD_LINK_FAMILY_UP, NULL);
+         return;
+     }
+-    if (after == 0u) {
++    if (after == 0u)
+         add_change(changes, index, family, DNSSD_LINK_FAMILY_DOWN, NULL);
+-        return;
+-    }
+     for (i = 0; i < inventory->address_count; ++i) {
+         const struct dnssd_address_spec *a = &old_addresses[i].value;
+ 
+@@ -421,7 +419,7 @@ static void link_family_changes(const struct dnssd_link_inventory *inventory,
+             !usable_in(new_links, links, new_addresses, addresses, a))
+             add_change(changes, index, family, DNSSD_LINK_ADDRESS_REMOVED, a);
+     }
+-    for (i = 0; i < addresses; ++i) {
++    for (i = 0; after != 0u && i < addresses; ++i) {
+         const struct dnssd_address_spec *a = &new_addresses[i].value;
+ 
+         if (a->interface_index == index && a->family == family &&
+diff --git a/workbench/network/mdns/dnssd_link.h b/workbench/network/mdns/dnssd_link.h
+index 2fdbdc429d7e912aa99b0069723de529a35b103f..fe7a07e05593355587550142108f2bf54688d345 100644
+--- a/workbench/network/mdns/dnssd_link.h
++++ b/workbench/network/mdns/dnssd_link.h
+@@ -60,11 +60,13 @@ struct dnssd_address_entry {
+ /*
+  * What a reconcile changed, per link and family, in the addresses that are
+  * usable (dnssd_link_address_usable()): a family that a link now has its
+- * first usable address of, or no longer any; else, within a family the link
+- * had and still has, each address added or removed. A responder probes on a
+- * link and family that came (RFC 6762 section 8.3) and only announces again
+- * where the addresses changed (section 8.4). When more changes happen than
+- * the caller has room for, overflow is set: take everything as changed.
++ * first usable address of, or no longer any - followed by each address it
++ * had then, so that their records can be withdrawn; else, within a family
++ * the link had and still has, each address added or removed. A responder
++ * probes on a link and family that came (RFC 6762 section 8.3) and only
++ * announces again where the addresses changed (section 8.4). When more
++ * changes happen than the caller has room for, overflow is set: take
++ * everything as changed.
+  */
+ #define DNSSD_LINK_FAMILY_UP      1u
+ #define DNSSD_LINK_FAMILY_DOWN    2u
+diff --git a/workbench/network/mdns/dnssd_link_aros.c b/workbench/network/mdns/dnssd_link_aros.c
+index f61abf9fbb7cdc8adcefecf4178f6b914881e44d..6986460955bcff5567e33d5d7875df652a8c1441 100644
+--- a/workbench/network/mdns/dnssd_link_aros.c
++++ b/workbench/network/mdns/dnssd_link_aros.c
+@@ -345,7 +345,8 @@ static int build_specs(struct Library *SocketBase, int query_socket,
+ }
+ 
+ int dnssd_link_aros_reconcile(struct dnssd_link_inventory *inventory,
+-    struct Library *SocketBase, size_t snapshot_limit)
++    struct Library *SocketBase, size_t snapshot_limit,
++    struct dnssd_link_changes *changes)
+ {
+     struct raw_snapshot snapshot;
+     struct dnssd_link_spec *links = NULL;
+@@ -395,8 +396,8 @@ int dnssd_link_aros_reconcile(struct dnssd_link_inventory *inventory,
+                          links, candidates, &link_count,
+                          addresses, candidates, &address_count);
+     if (result == DNSSD_LINK_OK)
+-        result = dnssd_link_inventory_reconcile(inventory, links, link_count,
+-                                                 addresses, address_count);
++        result = dnssd_link_inventory_reconcile_changes(inventory, links,
++            link_count, addresses, address_count, changes);
+ out:
+     if (addresses != NULL)
+         FreeVec(addresses);
+diff --git a/workbench/network/mdns/dnssd_link_aros.h b/workbench/network/mdns/dnssd_link_aros.h
+index c9d3fb1cb10983e4498d89ffbc90970a2e0a9bdd..3cc5297f4e622607f660d231a944a3b6bd06f6ac 100644
+--- a/workbench/network/mdns/dnssd_link_aros.h
++++ b/workbench/network/mdns/dnssd_link_aros.h
+@@ -23,9 +23,11 @@ enum dnssd_link_aros_result {
+  * Read one complete AROSTCP interface/address snapshot and reconcile it.
+  * snapshot_limit is the maximum temporary byte buffer used for either
+  * address family. Saturated snapshots grow up to that limit; a partial
+- * snapshot is never passed to the inventory.
++ * snapshot is never passed to the inventory. changes, when not NULL, gets
++ * what the snapshot changed (dnssd_link_inventory_reconcile_changes()).
+  */
+ int dnssd_link_aros_reconcile(struct dnssd_link_inventory *inventory,
+-    struct Library *SocketBase, size_t snapshot_limit);
++    struct Library *SocketBase, size_t snapshot_limit,
++    struct dnssd_link_changes *changes);
+ 
+ #endif
+diff --git a/workbench/network/mdns/mdns_net.c b/workbench/network/mdns/mdns_net.c
+index 781cf5478ddea97a115e14ef92730257b8120c3d..943417e73f503c0fc569d30ab1f5695b413a63f1 100644
+--- a/workbench/network/mdns/mdns_net.c
++++ b/workbench/network/mdns/mdns_net.c
+@@ -309,7 +309,7 @@ mdnsNetRescan(struct MDNSDaemon *md)
+     SocketBase = md->md_SocketBase;
+     previous_revision = md->md_LinkInventory.revision;
+     result = dnssd_link_aros_reconcile(&md->md_LinkInventory, SocketBase,
+-                                       MDNS_LINK_SNAPSHOT_MAX);
++                                       MDNS_LINK_SNAPSHOT_MAX, NULL);
+     if (result != DNSSD_LINK_OK ||
+         md->md_LinkInventory.revision == previous_revision)
+         return FALSE;

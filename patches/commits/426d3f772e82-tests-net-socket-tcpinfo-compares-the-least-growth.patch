@@ -1,0 +1,50 @@
+From 426d3f772e8298bbf6c0f4cf6a9480c4ee7ab70d Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 22:32:32 -0300
+Subject: tests/net/socket: tcpinfo compares the least growth of slow start
+
+The growth of eight rounds was summed for each limit. On a slow machine
+that is busy as well, more of the rounds have two ACKs that grow the
+window, for either limit, and the sums came too close. The least growth
+shows the limit of one ACK whatever their number: 1448 bytes and 2896 in
+every run on m68k, 4344 and 8688 on hosted x86_64.
+---
+ .../debug/test/net/socket/cunit-net-tcpinfo.c      | 14 +++++++-------
+ 1 file changed, 7 insertions(+), 7 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-tcpinfo.c b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+index 38ac1b4b49500104c7c120b862511e293ee9e0ab..5c99e8c3fff2d50ae4ebcfcdab09a2eb3ec944ad 100644
+--- a/developer/debug/test/net/socket/cunit-net-tcpinfo.c
++++ b/developer/debug/test/net/socket/cunit-net-tcpinfo.c
+@@ -154,11 +154,12 @@ static long ss_growth(LONG abc, long *acked)
+  * loopback each ACK covers several segments, so the limit is what counts.
+  * How many of them find the window in use, and grow it, depends on when the
+  * receiver gets to run, so that one transfer may grow it by 1 segment and
+- * the next by 2: SS_ROUNDS of each are compared. */
+-#define SS_ROUNDS   8
++ * the next by 2: of SS_ROUNDS of each the least are compared, those with the
++ * fewest such ACKs. */
++#define SS_ROUNDS   16
+ void testTCPINFO_SLOW_START_BYTES(void)
+ {
+-    long a1, a2, g1, g2, sum1 = 0, sum2 = 0;
++    long a1, a2, g1, g2, least1 = 0, least2 = 0;
+     LONG v = -1;
+     int i;
+ 
+@@ -176,12 +177,11 @@ void testTCPINFO_SLOW_START_BYTES(void)
+         CU_ASSERT(a2 > 0 && a1 == a2);
+         CU_ASSERT(g1 > 0 && g1 <= a1);
+         CU_ASSERT(g2 > 0 && g2 <= a2);
+-        sum1 += g1;
+-        sum2 += g2;
++        if (i == 0 || g1 < least1) least1 = g1;
++        if (i == 0 || g2 < least2) least2 = g2;
+     }
+     printf(" of %ld acknowledged\n", a2);
+-    /* twice as much, give or take what the rounds differ by */
+-    CU_ASSERT(2 * sum2 > 3 * sum1 && 2 * sum2 < 5 * sum1);
++    CU_ASSERT_EQUAL(least2, 2 * least1);
+ }
+ 
+ /* HyStart++ ends slow start only when the RTT grows: over the loopback,

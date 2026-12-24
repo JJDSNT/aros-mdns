@@ -1,0 +1,290 @@
+From 1c19cbabc1215fc3c36469efb164b30d4ae7f938 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Mon, 16 Nov 2026 16:07:19 -0300
+Subject: mdnsd: probes and announcements wake mdnsd when they are due
+
+The probes of a name were to go 250 ms apart (RFC 6762 section 8.1), but
+while probing mdnsd only waited a fixed quarter of a second from its last
+turn: a probe due 13 ticks (260 ms) after the tick of the one before was
+half a tick short when it woke, and went a quarter of a second later; and
+a packet that woke mdnsd in between started the quarter again. In 416
+probe intervals in the captures of these tests, 38 % were about 500 ms and
+15 % 265-370 ms.
+
+The host's and the services' next probe or announcement are now among
+what the loop wakes for (mdnsHostTick(), mdnsRegTick()), as the cache's
+and the operations' times are, and the fixed quarter of a second goes: a
+probe goes when it is due, whatever woke mdnsd meanwhile. A time in ticks
+counts from the tick something went out in, somewhere in it: n ticks are
+n - 1 to n of them. So that no interval is shorter than RFC 6762 asks, a
+probe interval is 14 ticks (260-280 ms: 250 ms between probes and before
+announcing, section 8.1), and a second 51 (1000-1020 ms: between
+announcements, a MUST of section 8.3, and before probing again after a
+tie, section 8.2).
+
+Hosted, the captures of tests/mdns/timing.sh and hostname.sh (the host's
+and a service's probes at start, after renames, with traffic): all 40
+intervals 280-285 ms, the announcements 1005-1025 ms apart.
+---
+ workbench/network/mdns/mdns_host.c | 16 ++++++------
+ workbench/network/mdns/mdns_reg.c  | 40 ++++++++++++++++++------------
+ workbench/network/mdns/mdnsd.c     | 21 ++++++----------
+ workbench/network/mdns/mdnsd.h     | 12 ++++++---
+ 4 files changed, 49 insertions(+), 40 deletions(-)
+
+diff --git a/workbench/network/mdns/mdns_host.c b/workbench/network/mdns/mdns_host.c
+index 56a5ddcd7e18f963fb333410ca55d777a979b76e..7dd16daf8a48d4241b721e97e7415eb45267726b 100644
+--- a/workbench/network/mdns/mdns_host.c
++++ b/workbench/network/mdns/mdns_host.c
+@@ -305,17 +305,17 @@ mdnsHostGoodbye(struct MDNSDaemon *md)
+ }
+ 
+ /*
+- * Moves the name along: three probes, then two announcements. Returns TRUE
+- * while it is being probed, so that the caller comes back in a quarter of
+- * a second.
++ * Moves the name along: three probes, then two announcements. Returns when
++ * the next of them is due (mdnsTicks(), 0 for none), for the main loop to
++ * wake then.
+  */
+-BOOL
++ULONG
+ mdnsHostTick(struct MDNSDaemon *md)
+ {
+     ULONG now = mdnsTicks();
+ 
+     if (md->md_IfCount == 0) {
+-        return FALSE;
++        return 0;
+     }
+     if (md->md_HostState == MDNS_NAME_PROBING) {
+         if ((LONG)(now - md->md_HostNextTick) >= 0) {
+@@ -330,19 +330,19 @@ mdnsHostTick(struct MDNSDaemon *md)
+                 md->md_HostState = MDNS_NAME_ANNOUNCED;
+                 md->md_HostAnnounced = TRUE;
+                 md->md_HostStep = 1;
+-                md->md_HostNextTick = now + 50;
++                md->md_HostNextTick = now + MDNS_SECOND_TICKS;
+                 host_send_addr(md, FALSE, DNS_TYPE_ANY);
+                 mdnsRegAnnounceAll(md);
+             }
+         }
+-        return md->md_HostState == MDNS_NAME_PROBING;
++        return md->md_HostNextTick;
+     }
+     if (md->md_HostStep < MDNS_ANNOUNCE_COUNT &&
+         (LONG)(now - md->md_HostNextTick) >= 0) {
+         md->md_HostStep++;
+         host_send_addr(md, FALSE, DNS_TYPE_ANY);
+     }
+-    return FALSE;
++    return md->md_HostStep < MDNS_ANNOUNCE_COUNT ? md->md_HostNextTick : 0;
+ }
+ 
+ /*
+diff --git a/workbench/network/mdns/mdns_reg.c b/workbench/network/mdns/mdns_reg.c
+index f2da5aee5a1e884b2764101d8faa90a1f270538d..9b65abed2a0ffd1cb4da899260d61f1088c041f3 100644
+--- a/workbench/network/mdns/mdns_reg.c
++++ b/workbench/network/mdns/mdns_reg.c
+@@ -1134,7 +1134,7 @@ mdnsRegHandleProbe(const struct MDNSDaemon *md,
+         mine[1].pr_Data = srv;
+         if (probe_tiebreak(mine, 2, rs->rs_Name, theirs, count, pkt, pktlen) < 0) {
+             rs->rs_Step = 0;
+-            rs->rs_NextTick = mdnsTicks() + 50;
++            rs->rs_NextTick = mdnsTicks() + MDNS_SECOND_TICKS;
+             continue;
+         }
+         /* the host it stands in for: its addresses */
+@@ -1149,28 +1149,28 @@ mdnsRegHandleProbe(const struct MDNSDaemon *md,
+         }
+         if (probe_tiebreak(mine, k, rs->rs_HostName, theirs, count, pkt, pktlen) < 0) {
+             rs->rs_Step = 0;
+-            rs->rs_NextTick = mdnsTicks() + 50;
++            rs->rs_NextTick = mdnsTicks() + MDNS_SECOND_TICKS;
+         }
+     }
+ }
+ 
+ /*
+  * Moves each service along: three probes, then two announcements. Returns
+- * TRUE while a service is being probed, so that the caller comes back in a
+- * quarter of a second.
++ * when the next of them is due (mdnsTicks(), 0 for none) - for a service
++ * that can go on: one waits for the host's name, which the host's own time
++ * covers (mdnsHostTick()).
+  */
+-BOOL
++ULONG
+ mdnsRegTick(struct MDNSDaemon *md)
+ {
+     struct Node *n, *next;
+-    ULONG now = mdnsTicks();
+-    BOOL probing = FALSE;
++    ULONG now = mdnsTicks(), soonest = 0;
+     /* A service's records point at the host's name and carry its address,
+      * so none is announced before the name is this host's. */
+     BOOL hostReady = md->md_HostState == MDNS_NAME_ANNOUNCED;
+ 
+     if (md->md_IfCount == 0 || md->md_Socket < 0) {
+-        return FALSE;
++        return 0;
+     }
+     if (md->md_AnswerPending) {
+         answers_flush(md, now);
+@@ -1191,33 +1191,41 @@ mdnsRegTick(struct MDNSDaemon *md)
+             continue;
+         }
+         if (rs->rs_State == MDNS_NAME_PROBING) {
+-            probing = TRUE;
+-            if (!hostReady || (LONG)(now - rs->rs_NextTick) < 0) {
++            if (!hostReady) {
++                continue;
++            }
++            if ((LONG)(now - rs->rs_NextTick) < 0) {
++                soonest = mdnsSooner(soonest, rs->rs_NextTick);
+                 continue;
+             }
+             if (rs->rs_Step < MDNS_PROBE_COUNT) {
+                 service_probe(md, rs);
+                 rs->rs_Step++;
+                 rs->rs_NextTick = now + MDNS_PROBE_TICKS;
++                soonest = mdnsSooner(soonest, rs->rs_NextTick);
+                 continue;
+             }
+             /* Nobody objected: the name is this host's. */
+             rs->rs_State = MDNS_NAME_ANNOUNCED;
+             rs->rs_Reg.state = DNSSD_REG_ESTABLISHED;
+             rs->rs_Step = 1;
+-            rs->rs_NextTick = now + 50;
++            rs->rs_NextTick = now + MDNS_SECOND_TICKS;
++            soonest = mdnsSooner(soonest, rs->rs_NextTick);
+             service_send(md, rs, FALSE, all_subtypes(rs));
+             if (rs->rs_Notify != NULL) {
+                 rs->rs_Notify(rs->rs_NotifyData, rs, MDNSD_OK);
+             }
+         } else if (rs->rs_Step < MDNS_ANNOUNCE_COUNT &&
+-                   (LONG)(now - rs->rs_NextTick) >= 0 &&
+                    (hostReady || PROXY(rs))) {
+-            rs->rs_Step++;
+-            service_send(md, rs, FALSE, all_subtypes(rs));
++            if ((LONG)(now - rs->rs_NextTick) >= 0) {
++                rs->rs_Step++;
++                service_send(md, rs, FALSE, all_subtypes(rs));
++            } else {
++                soonest = mdnsSooner(soonest, rs->rs_NextTick);
++            }
+         }
+     }
+-    return probing;
++    return soonest;
+ }
+ 
+ /* Marks every registration of one type. If its first registration goes away,
+@@ -1648,7 +1656,7 @@ mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
+     if (changed && rs->rs_State == MDNS_NAME_ANNOUNCED) {
+         service_send(md, rs, FALSE, all_subtypes(rs));
+         rs->rs_Step = 1;
+-        rs->rs_NextTick = mdnsTicks() + 50;
++        rs->rs_NextTick = mdnsTicks() + MDNS_SECOND_TICKS;
+     }
+     return MDNSD_OK;
+ }
+diff --git a/workbench/network/mdns/mdnsd.c b/workbench/network/mdns/mdnsd.c
+index 60074240894fecfe143ba5baff59905e9fa9a7a3..4191b2a556df2f10d689b833ac9f185e0ba16602 100644
+--- a/workbench/network/mdns/mdnsd.c
++++ b/workbench/network/mdns/mdnsd.c
+@@ -185,18 +185,17 @@ receive4(struct MDNSDaemon *md, struct Library *SocketBase)
+ }
+ 
+ /* Waits for a signal, a datagram on any interface, or a second to pass: a
+- * quarter of one while a name is being probed, a fiftieth while an answer
+- * is waiting to be sent, and no longer than until the next thing due
++ * fiftieth of one while an answer is waiting to be sent, and no longer than
++ * until the next thing due - a probe, an announcement, a query, a deadline
+  * (soonest, mdnsTicks(); 0 for nothing) - none if it is due already. */
+ static ULONG
+-wait_and_receive(struct MDNSDaemon *md, ULONG sigmask, BOOL probing,
+-    ULONG soonest)
++wait_and_receive(struct MDNSDaemon *md, ULONG sigmask, ULONG soonest)
+ {
+     struct Library *SocketBase = md->md_SocketBase;
+     struct timeval tv;
+     fd_set readfds;
+     LONG top = -1;
+-    ULONG micros = md->md_AnswerPending ? 20000 : probing ? 250000 : 1000000;
++    ULONG micros = md->md_AnswerPending ? 20000 : 1000000;
+ 
+     if (SocketBase == NULL) {
+         /* Between "reconfigure begin" and "end" there is no stack to ask. */
+@@ -305,7 +304,7 @@ main(void)
+     ULONG lastScan = 0, lastReap = 0;
+     ULONG addressMask = 0, hostMask = 0, goneMask = 0;
+     BYTE addressSignal = -1, hostSignal = -1, goneSignal = -1;
+-    BOOL running = TRUE, probing = FALSE;
++    BOOL running = TRUE;
+     ULONG soonest = 0;
+ 
+     /* One responder owns the host's names. */
+@@ -377,8 +376,7 @@ main(void)
+     while (running) {
+         ULONG got = wait_and_receive(md,
+             dportmask | sig.ms_Stop | sig.ms_Begin | sig.ms_End |
+-            addressMask | hostMask | goneMask | SIGBREAKF_CTRL_C, probing,
+-            soonest);
++            addressMask | hostMask | goneMask | SIGBREAKF_CTRL_C, soonest);
+ 
+         if (got & (sig.ms_Stop | SIGBREAKF_CTRL_C)) {
+             running = FALSE;
+@@ -426,13 +424,10 @@ main(void)
+         soonest = mdnsCacheTick(md);
+         /* what is due next, as this turn left it */
+         soonest = mdnsSooner(soonest, dnssdServerTick(md));
+-        probing = FALSE;
+         if (running && md->md_Socket >= 0) {
+             /* the host's name first: no service is announced before it */
+-            probing = mdnsHostTick(md);
+-            if (mdnsRegTick(md)) {
+-                probing = TRUE;
+-            }
++            soonest = mdnsSooner(soonest, mdnsHostTick(md));
++            soonest = mdnsSooner(soonest, mdnsRegTick(md));
+         }
+     }
+ 
+diff --git a/workbench/network/mdns/mdnsd.h b/workbench/network/mdns/mdnsd.h
+index 19dc4d2e3ab4349442ef1b7bb8a935b7e9aa4f10..d61f7d209ad58917ca5bb1f04a1a93776f92472e 100644
+--- a/workbench/network/mdns/mdnsd.h
++++ b/workbench/network/mdns/mdnsd.h
+@@ -53,7 +53,13 @@ struct MDNSInterface
+ #define MDNS_NAME_PROBING       0
+ #define MDNS_NAME_ANNOUNCED     1
+ #define MDNS_PROBE_COUNT        3
+-#define MDNS_PROBE_TICKS        13      /* 250 ms in 1/50 s */
++/* Times in mdnsTicks(), fiftieths of a second, from the tick something
++ * went out in: a span of n ticks is (n - 1) to n of them. So that it is
++ * never shorter than RFC 6762 asks: 250 ms between probes and after the
++ * last one before announcing (section 8.1), a second between announcements
++ * (section 8.3) and before probing again after a tie (section 8.2). */
++#define MDNS_PROBE_TICKS        14      /* 260-280 ms */
++#define MDNS_SECOND_TICKS       51      /* 1000-1020 ms */
+ #define MDNS_ANNOUNCE_COUNT     2
+ #define MDNS_PROPOSED_MAX       8
+ 
+@@ -345,7 +351,7 @@ void mdnsNetSendAll(struct MDNSDaemon *md, const UBYTE *pkt, LONG pktlen);
+ 
+ /* mdns_host.c */
+ void mdnsHostRestart(struct MDNSDaemon *md);
+-BOOL mdnsHostTick(struct MDNSDaemon *md);
++ULONG mdnsHostTick(struct MDNSDaemon *md);
+ void mdnsHostGoodbye(struct MDNSDaemon *md);
+ void mdnsHostRename(struct MDNSDaemon *md, const char *base);
+ void mdnsHostSetName(struct MDNSDaemon *md, const char *base, ULONG suffix);
+@@ -368,7 +374,7 @@ LONG mdnsRegUpdateRef(struct MDNSDaemon *md, APTR ref, const UBYTE *txt,
+     LONG addrCount, ULONG ttl);
+ void mdnsRegRemoveRef(struct MDNSDaemon *md, APTR ref);
+ void mdnsRegFree(struct MDNSDaemon *md);
+-BOOL mdnsRegTick(struct MDNSDaemon *md);
++ULONG mdnsRegTick(struct MDNSDaemon *md);
+ void mdnsRegAnnounceAll(struct MDNSDaemon *md);
+ void mdnsRegRestartAll(struct MDNSDaemon *md);
+ void mdnsRegGoodbyeAll(struct MDNSDaemon *md);

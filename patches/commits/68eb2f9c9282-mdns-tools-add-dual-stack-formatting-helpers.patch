@@ -1,0 +1,352 @@
+From 68eb2f9c92821f89ca90627aa34ca1bbeaa49885 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Fri, 6 Nov 2026 00:11:04 -0300
+Subject: mdns tools: add dual-stack formatting helpers
+
+---
+ workbench/network/mdns/tools/ba_common.c   |  55 +++++++
+ workbench/network/mdns/tools/ba_common.h   |   8 +-
+ workbench/network/mdns/tools/ba_format.c   | 169 +++++++++++++++++++++
+ workbench/network/mdns/tools/ba_format.h   |  16 ++
+ workbench/network/mdns/tools/mmakefile.src |   8 +-
+ 5 files changed, 249 insertions(+), 7 deletions(-)
+ create mode 100644 workbench/network/mdns/tools/ba_format.c
+ create mode 100644 workbench/network/mdns/tools/ba_format.h
+
+diff --git a/workbench/network/mdns/tools/ba_common.c b/workbench/network/mdns/tools/ba_common.c
+index 2ccfba2bbbd9cfae54647eb0683bbf88824d9d8b..3185cbd7ec7e031d89569bb074180d8959779a83 100644
+--- a/workbench/network/mdns/tools/ba_common.c
++++ b/workbench/network/mdns/tools/ba_common.c
+@@ -21,6 +21,7 @@
+ #include <proto/bonami.h>
+ 
+ #include "ba_common.h"
++#include "ba_format.h"
+ 
+ struct Library *BonamiBase = NULL;
+ 
+@@ -54,6 +55,14 @@ BAAppOpenEngine(void)
+     return OpenMDNSEngine();
+ }
+ 
++BOOL
++BAAppHasDiscoveryV2(void)
++{
++    return BonamiBase != NULL &&
++        (BonamiBase->lib_Version > 41 ||
++         (BonamiBase->lib_Version == 41 && BonamiBase->lib_Revision >= 8));
++}
++
+ static CONST_STRPTR
+ BAErrorName(LONG code)
+ {
+@@ -171,6 +180,52 @@ BAPrintEvent(CONST_STRPTR action, const struct MDNSDiscoveryEvent *ev)
+     BAPrintf("\n");
+ }
+ 
++void
++BAPrintEvent2(CONST_STRPTR action, const struct MDNSDiscoveryEvent2 *ev)
++{
++    LONG count, i, length;
++    char address[64];
++
++    if (ev == NULL) {
++        return;
++    }
++    count = ev->de_AddressCount;
++    if (count > MDNS_DISCOVERY_ADDRESS_MAX) {
++        count = MDNS_DISCOVERY_ADDRESS_MAX;
++    }
++    if (count == 0) {
++        BAPrintf("%-8s %-28s %-22s %-39s %5ld  ", action, ev->de_Name,
++            ev->de_Type, "-", (LONG)ev->de_Port);
++    }
++    for (i = 0; i < count; i++) {
++        if (!BAFormatAddress(&ev->de_Addresses[i], ev->de_InterfaceIndex,
++                address, (LONG)sizeof(address))) {
++            BAStrCopy(address, "<invalid>", (LONG)sizeof(address));
++        }
++        if (i == 0) {
++            BAPrintf("%-8s %-28s %-22s %-39s %5ld  ", action,
++                ev->de_Name, ev->de_Type, address, (LONG)ev->de_Port);
++        } else {
++            BAPrintf("%-8s %-28s %-22s %-39s %5s  ", "", "", "",
++                address, "");
++        }
++        if (i == 0) {
++            length = ev->de_TXTLength;
++            if (length > MDNS_DISCOVERY_TXT_MAX) {
++                length = MDNS_DISCOVERY_TXT_MAX;
++            }
++            BAPrintTXT(ev->de_TXT, length);
++        }
++        BAPrintf("\n");
++    }
++    if (count == 0) {
++        BAPrintf("\n");
++    }
++    if (ev->de_Flags & MDNS_DISCOVERY_ADDRESSES_TRUNCATED) {
++        BAPrintf("         (additional addresses not shown)\n");
++    }
++}
++
+ /*------------------------------------------------------------------------*/
+ /* Native string helpers (no string.h) */
+ 
+diff --git a/workbench/network/mdns/tools/ba_common.h b/workbench/network/mdns/tools/ba_common.h
+index 4e3480a351304fca453f4f019e1a589f1b6e6bbe..2087c37c1a288c040e79fbb04e2d0bdc921cb1bc 100644
+--- a/workbench/network/mdns/tools/ba_common.h
++++ b/workbench/network/mdns/tools/ba_common.h
+@@ -7,9 +7,9 @@
+  * and string helpers without the C library, and waiting for the events of
+  * one discovery operation.
+  *
+- * Discovery is queued (DISCOVERY.md): an operation's events are read with
+- * ReadMDNSEvent() in the tool's own task, and a request lent to mdnsd with
+- * RequestMDNSEvent() comes back when there is something to read. A BAWatch
++ * Discovery is queued (DISCOVERY.md): an operation's V1 or V2 events are read
++ * in the tool's own task, and a request lent to mdnsd with RequestMDNSEvent()
++ * comes back when there is something to read. A BAWatch
+  * keeps that request, its port and an optional time limit, so that a tool
+  * sleeps until there are events, Ctrl-C or the time is up.
+  */
+@@ -33,6 +33,7 @@
+ int  BAAppOpen(void);
+ void BAAppClose(void);
+ LONG BAAppOpenEngine(void);
++BOOL BAAppHasDiscoveryV2(void);
+ void BAAppPrintMDNSError(CONST_STRPTR where, LONG code);
+ 
+ /*------------------------------------------------------------------------*/
+@@ -42,6 +43,7 @@ void BAPrintf(CONST_STRPTR fmt, ...);
+ /* One line for a discovery event: action, name, type, address, port and
+  * the text record's items. */
+ void BAPrintEvent(CONST_STRPTR action, const struct MDNSDiscoveryEvent *ev);
++void BAPrintEvent2(CONST_STRPTR action, const struct MDNSDiscoveryEvent2 *ev);
+ /* The text record, as it is on the wire, as its items with a space
+  * between; a byte that cannot be printed is shown as '.'. */
+ void BAPrintTXT(const UBYTE *txt, LONG length);
+diff --git a/workbench/network/mdns/tools/ba_format.c b/workbench/network/mdns/tools/ba_format.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4b7878693f9e8a0d43ebf400892c20194e4ce13
+--- /dev/null
++++ b/workbench/network/mdns/tools/ba_format.c
+@@ -0,0 +1,169 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ *
++ * Formatting shared by the Bonami tools. It deliberately needs neither
++ * bsdsocket.library nor a C library formatter.
++ */
++
++#include "ba_format.h"
++
++static BOOL
++BAAppendChar(char *out, LONG outmax, LONG *at, char c)
++{
++    if (*at >= outmax - 1) {
++        return FALSE;
++    }
++    out[(*at)++] = c;
++    out[*at] = '\0';
++    return TRUE;
++}
++
++static BOOL
++BAAppendUnsigned(char *out, LONG outmax, LONG *at, ULONG value, ULONG base)
++{
++    static const char digits[] = "0123456789abcdef";
++    char reverse[16];
++    LONG count = 0;
++
++    do {
++        reverse[count++] = digits[value % base];
++        value /= base;
++    } while (value != 0);
++    while (count-- > 0) {
++        if (!BAAppendChar(out, outmax, at, reverse[count])) {
++            return FALSE;
++        }
++    }
++    return TRUE;
++}
++
++static BOOL
++BAIPv6NeedsScope(const UBYTE *address)
++{
++    return (BOOL)((address[0] == 0xfe && (address[1] & 0xc0) == 0x80) ||
++        (address[0] == 0xff && (address[1] & 0x0f) <= 2));
++}
++
++BOOL
++BAFormatAddress(const struct MDNSDiscoveryAddress *address,
++    ULONG interfaceIndex, char *out, LONG outmax)
++{
++    LONG at = 0;
++
++    if (address == NULL || out == NULL || outmax <= 0) {
++        return FALSE;
++    }
++    out[0] = '\0';
++    if (address->da_Family == MDNS_DISCOVERY_ADDR_IPV4) {
++        LONG i;
++
++        for (i = 0; i < 4; i++) {
++            if (i != 0 && !BAAppendChar(out, outmax, &at, '.')) {
++                return FALSE;
++            }
++            if (!BAAppendUnsigned(out, outmax, &at,
++                    address->da_Address[i], 10)) {
++                return FALSE;
++            }
++        }
++        return TRUE;
++    }
++    if (address->da_Family == MDNS_DISCOVERY_ADDR_IPV6) {
++        UWORD words[8];
++        LONG best = -1, bestLength = 0;
++        LONG i;
++
++        for (i = 0; i < 8; i++) {
++            LONG start;
++
++            words[i] = (UWORD)((address->da_Address[i * 2] << 8) |
++                address->da_Address[i * 2 + 1]);
++            if (words[i] != 0) {
++                continue;
++            }
++            start = i;
++            while (i + 1 < 8 && address->da_Address[(i + 1) * 2] == 0 &&
++                    address->da_Address[(i + 1) * 2 + 1] == 0) {
++                i++;
++            }
++            if (i - start + 1 > bestLength) {
++                best = start;
++                bestLength = i - start + 1;
++            }
++        }
++        if (bestLength < 2) {
++            best = -1;
++        }
++        for (i = 0; i < 8;) {
++            if (i == best) {
++                if (!BAAppendChar(out, outmax, &at, ':') ||
++                    !BAAppendChar(out, outmax, &at, ':')) {
++                    return FALSE;
++                }
++                i += bestLength;
++                continue;
++            }
++            if (at != 0 && out[at - 1] != ':' &&
++                    !BAAppendChar(out, outmax, &at, ':')) {
++                return FALSE;
++            }
++            if (!BAAppendUnsigned(out, outmax, &at, words[i], 16)) {
++                return FALSE;
++            }
++            i++;
++        }
++        if (interfaceIndex != 0 && BAIPv6NeedsScope(address->da_Address)) {
++            if (!BAAppendChar(out, outmax, &at, '%') ||
++                !BAAppendUnsigned(out, outmax, &at, interfaceIndex, 10)) {
++                return FALSE;
++            }
++        }
++        return TRUE;
++    }
++    return FALSE;
++}
++
++BOOL
++BAFormatWireName(const UBYTE *wire, LONG length, char *out, LONG outmax)
++{
++    LONG pos = 0, at = 0;
++
++    if (wire == NULL || out == NULL || outmax <= 0 || length <= 0) {
++        return FALSE;
++    }
++    out[0] = '\0';
++    while (pos < length) {
++        LONG labelLength = wire[pos++];
++        LONG i;
++
++        if (labelLength == 0) {
++            if (pos != length ||
++                !BAAppendChar(out, outmax, &at, '.')) {
++                return FALSE;
++            }
++            return TRUE;
++        }
++        if (labelLength > 63 || labelLength > length - pos) {
++            return FALSE;
++        }
++        if (at != 0 && !BAAppendChar(out, outmax, &at, '.')) {
++            return FALSE;
++        }
++        for (i = 0; i < labelLength; i++) {
++            UBYTE c = wire[pos++];
++
++            if ((c == '.' || c == '\\') &&
++                !BAAppendChar(out, outmax, &at, '\\')) {
++                return FALSE;
++            }
++            if (c < 0x20 || c >= 0x7f) {
++                c = '?';
++            }
++            if (!BAAppendChar(out, outmax, &at, (char)c)) {
++                return FALSE;
++            }
++        }
++    }
++    return FALSE;
++}
+diff --git a/workbench/network/mdns/tools/ba_format.h b/workbench/network/mdns/tools/ba_format.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..a500803205d5f6c2c773ca0854d3f1410b120dff
+--- /dev/null
++++ b/workbench/network/mdns/tools/ba_format.h
+@@ -0,0 +1,16 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * Copyright 2026 Jaime Dias
++ */
++
++#ifndef BONAMI_TOOLS_BA_FORMAT_H
++#define BONAMI_TOOLS_BA_FORMAT_H
++
++#include <exec/types.h>
++#include <bonami/mdns.h>
++
++BOOL BAFormatAddress(const struct MDNSDiscoveryAddress *address,
++    ULONG interfaceIndex, char *out, LONG outmax);
++BOOL BAFormatWireName(const UBYTE *wire, LONG length, char *out, LONG outmax);
++
++#endif /* BONAMI_TOOLS_BA_FORMAT_H */
+diff --git a/workbench/network/mdns/tools/mmakefile.src b/workbench/network/mdns/tools/mmakefile.src
+index 8341cd587d51908ae227ea0720b34b7c9f84589f..a4507f666d8fa6f2e5e28ced6b4caf206fb284c6 100644
+--- a/workbench/network/mdns/tools/mmakefile.src
++++ b/workbench/network/mdns/tools/mmakefile.src
+@@ -26,18 +26,18 @@ USER_CFLAGS := $(CFLAGS_GNU99)
+ 
+ %build_prog mmake=workbench-network-mdns-tools-dnssd \
+     progname=dnssd targetdir=$(AROS_C) \
+-    files="dnssd ba_common" objdir="$(GENDIR)/$(CURDIR)/dnssd"
++    files="dnssd ba_common ba_format" objdir="$(GENDIR)/$(CURDIR)/dnssd"
+ 
+ %build_prog mmake=workbench-network-mdns-tools-nearby \
+     progname=Nearby targetdir=$(AROS_C) \
+-    files="nearby ba_common ba_types" objdir="$(GENDIR)/$(CURDIR)/nearby"
++    files="nearby ba_common ba_format ba_types" objdir="$(GENDIR)/$(CURDIR)/nearby"
+ 
+ %build_prog mmake=workbench-network-mdns-tools-share \
+     progname=Share targetdir=$(AROS_C) \
+-    files="share ba_common ba_types" objdir="$(GENDIR)/$(CURDIR)/share"
++    files="share ba_common ba_format ba_types" objdir="$(GENDIR)/$(CURDIR)/share"
+ 
+ %build_prog mmake=workbench-network-mdns-tools-handshake \
+     progname=Handshake targetdir=$(AROS_C) \
+-    files="handshake ba_common ba_types" objdir="$(GENDIR)/$(CURDIR)/handshake"
++    files="handshake ba_common ba_format ba_types" objdir="$(GENDIR)/$(CURDIR)/handshake"
+ 
+ %common

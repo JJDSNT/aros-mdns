@@ -1,0 +1,96 @@
+From 0a4acbbf24d12666d2877a41685e94aded303f82 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 17:55:21 -0300
+Subject: AROSTCP: MiamiOnOffline() did the opposite
+
+With online TRUE it took the interface down, with FALSE it brought it up.
+ifupdown()'s second argument takes the interface down, as the panel uses
+it, though it was called "up"; it is called "down" now, and
+MiamiOnOffline() passes the opposite of online.
+---
+ .../debug/test/net/socket/cunit-net-ifgone.c    | 17 +++++++++++++++++
+ .../stacks/AROSTCP/bsdsocket/api/miami_api.c    |  2 +-
+ .../network/stacks/AROSTCP/bsdsocket/net/if.c   |  4 ++--
+ .../AROSTCP/bsdsocket/protos/net/if_protos.h    |  2 +-
+ 4 files changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ifgone.c b/developer/debug/test/net/socket/cunit-net-ifgone.c
+index baa5c978f8ab75f432f62e75cbfeec22b6c49e89..1d61dabaeeb7673dbd256bedc8a4eb9785580b3a 100644
+--- a/developer/debug/test/net/socket/cunit-net-ifgone.c
++++ b/developer/debug/test/net/socket/cunit-net-ifgone.c
+@@ -223,6 +223,22 @@ void testIFGONE_NAMES(void)
+     CU_ASSERT_EQUAL(if_nametoindex(""), 0);
+ }
+ 
++/* MiamiOnOffline(name, TRUE) is online, FALSE offline, also when it is so already. */
++void testIFGONE_ONOFF(void)
++{
++    static const int set[] = { 0, 0, 1, 1, 0, 1 };
++    int i;
++
++    NEED_CONFIG();
++    CU_ASSERT_EQUAL_FATAL(configure("sit8"), 0);
++    CU_ASSERT(MiamiIsOnline("sit8") != 0);
++    for (i = 0; i < 6; i++) {
++        MiamiOnOffline("sit8", set[i]);
++        CU_ASSERT_EQUAL(MiamiIsOnline("sit8") != 0, set[i]);
++    }
++    CU_ASSERT_EQUAL(configure(NULL), 0);
++}
++
+ /* Tasks that look names up until told to stop. */
+ static volatile char shared[IFNAMSIZ];
+ static volatile int stop, running, lookups, badindex;
+@@ -370,6 +386,7 @@ int main(int argc, char **argv)
+     if (p == NULL ||
+         !CU_add_test(p, "a removed interface's hook", testIFGONE_HOOK) ||
+         !CU_add_test(p, "a removed interface's name and index", testIFGONE_NAMES) ||
++        !CU_add_test(p, "online and offline", testIFGONE_ONOFF) ||
+         !CU_add_test(p, "a name several tasks look up", testIFGONE_SHARED) ||
+         !CU_add_test(p, "lookups while interfaces come and go", testIFGONE_RELOADS) ||
+         !CU_add_test(p, "no name", testIFGONE_NONAME))
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+index 1fad16c3ffc07e899c650c60172033ce9fa83096..f74e3223260c1c06dbf24b7b8ea9d3cff823fc87 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/api/miami_api.c
+@@ -467,7 +467,7 @@ AROS_LH2(void, MiamiOnOffline,
+     api_lock();
+     ifp = ifunit(name);
+     if(ifp)
+-        ifupdown(ifp, online);
++        ifupdown(ifp, !online);
+     api_unlock();
+ 
+     AROS_LIBFUNC_EXIT
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+index 63e32050dcef11ff5b32175ae639119b66f73917..718fa50143cec7ad3c0d281d14774c7a9e29b600 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/if.c
+@@ -840,12 +840,12 @@ caddr_t data;
+  * Here we do the same as SIOCSIFFLAGS processing code from net/if.c
+  */
+ 
+-void ifupdown(struct ifnet *ifp, int up)
++void ifupdown(struct ifnet *ifp, int down)
+ {
+     struct ifreq ifr;
+     spl_t s = splimp();     /* as in SIOCSIFFLAGS */
+ 
+-    if(up) {
++    if(down) {
+         ifr.ifr_flags = ifp->if_flags & ~IFF_UP;
+         if(ifp->if_flags & IFF_UP)
+             if_down(ifp);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
+index 42c1f49bd5b84d59b303291f108211fe9f02bd21..37f3ba675d6a34b39e90a7bc1553e0b398e5f2bf 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/protos/net/if_protos.h
+@@ -36,7 +36,7 @@ int ifioctl(struct socket * so,
+             long cmd,
+             caddr_t data);
+ 
+-void ifupdown(struct ifnet *ifp, int up);
++void ifupdown(struct ifnet *ifp, int down);
+ 
+ int ifconf(int cmd,
+            caddr_t data);

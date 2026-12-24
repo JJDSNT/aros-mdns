@@ -1,0 +1,350 @@
+From 910134abb0e157c7016ad681213d94ab65afbb44 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Tue, 10 Nov 2026 15:57:34 -0300
+Subject: AROSTCP: IPv4 neighbour reachability, as IPv6's NUD
+
+An ARP entry, once complete, was believed for as long as it was used:
+arpresolve() restarted its aging timer at each use, and it was never
+checked. A neighbour that changed its hardware address without
+announcing it - a card replaced, a machine moved, an address taken over
+by another host - was sent to at the old address for as long as traffic
+went to it. RFC 1122 section 2.3.2.1 asks for a way to notice; IPv6
+does it with neighbour unreachability detection (RFC 4861 section 7.3).
+
+ARP entries now go the same way, with the same times: an entry confirmed
+- by an ARP reply to us, or by TCP seeing its data acknowledged through
+it, for the next hop (the gateway of a gateway route) - is reachable for
+30 s, then stale; used while stale it waits 5 s for a confirmation, then
+is asked with up to 3 ARP requests sent to its hardware address, a
+second apart (RFC 1122's unicast poll); unanswered, the entry goes and
+the next packet resolves the address again by broadcast. An entry from
+an unsolicited ARP packet, or whose address changed, is stale; an entry
+not used is never probed. The times run on ARP's monotonic clock, in
+fast ticks; the DELAY and PROBE entries move on once a second.
+
+Measured (aros-matter tests/ipv4):
+- arp_stale_probe.py, AROS sending a UDP datagram to the host every
+  200 ms, the host's tap changing its MAC without announcing it: master
+  never sent to the new address again (70 s, to the end of the run); now
+  the datagrams arrive again after 21.4 s (at most some 38 s);
+- arp_hint_probe.py, AROS sending 450 MB to the host over TCP for 57 s:
+  no ARP request at all, as TCP's acknowledged data keeps the entry
+  confirmed; without the TCP hint, one unicast probe.
+The 52 cunit-net suites pass.
+---
+ .../stacks/AROSTCP/bsdsocket/Readme.md        |   9 ++
+ .../stacks/AROSTCP/bsdsocket/net/sana2arp.c   | 133 ++++++++++++++++--
+ .../stacks/AROSTCP/bsdsocket/net/sana2arp.h   |   2 +
+ .../AROSTCP/bsdsocket/netinet/tcp_input.c     |  14 ++
+ 4 files changed, 150 insertions(+), 8 deletions(-)
+
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+index 94b942c9df9e4863a9df75a97ef29cec6bbcdcd9..41c1d6fd277ae5330fd0bde0e941d2bc1636c285 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/Readme.md
+@@ -1030,6 +1030,15 @@ locals before summing rather than reading them through a `u_int16_t *` taken fro
+   entry (`at_hold`, chained through `m_nextpkt`, oldest dropped first) and all are sent when the reply
+   comes, so the fragments of a datagram all leave; the request is sent again at most once a second
+   (RFC 1122 section 2.3.2.1), not for every packet queued.
++  An entry's reachability is checked as IPv6's neighbour unreachability detection does (RFC 4861
++  section 7.3; RFC 1122's unicast poll): confirmed - by an ARP reply to us, or by TCP seeing its data
++  acknowledged through it (`arp_nud_hint()`, for the next hop: the gateway of a gateway route) - it
++  is reachable for 30 s, then stale; used while stale it waits 5 s for a confirmation, then is asked
++  with up to 3 ARP requests sent to its hardware address, a second apart; unanswered, the entry goes
++  and the next packet resolves the address again by broadcast. An entry not used is never probed.
++  Before, a used entry never aged: a neighbour that changed its hardware address without
++  announcing it was sent to at the old one for as long as traffic went to it. The times run on ARP's
++  monotonic clock (`arp_ticks`, fast ticks), as conflict detection's.
+ - **IPv4 address conflict detection** (RFC 5227, as NetBSD; `sana2arp.c` `arp_dad_*`). An address
+   added to an ARP interface - by hand, from `db/interfaces`, by DHCP or by autoip - is tentative
+   (`IN_IFF_TENTATIVE` in `ia4_flags`) until `net.inet.ip.dad_count` (3) ARP probes from 0.0.0.0,
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
+index 58645ffa875d5db182423a8fdcd73821396958c7..dadfcd3e2622eb1e7015d1fdb54fff0aeebb9cb4 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.c
+@@ -76,8 +76,34 @@ struct	arptab {
+     u_char         at_holdlen;	/* packets in at_hold */
+     struct mbuf   *at_hold;	/* packets until resolved/timeout (m_nextpkt) */
+     ULONG          at_asked;	/* when the last request went out (seconds) */
++    u_char         at_nud;	/* reachability, ARP_NUD_* (complete entries) */
++    u_char         at_probes;	/* unicast probes sent (ARP_NUD_PROBE) */
++    ULONG          at_nudtime;	/* arp_ticks when the state's time is up */
+ };
+ 
++/*
++ * Neighbour reachability for ARP entries, as IPv6's neighbour
++ * unreachability detection (RFC 4861 section 7.3; RFC 1122 section
++ * 2.3.2.1's unicast poll): an entry confirmed - by an ARP reply, or by TCP
++ * seeing its data acknowledged through it (arp_nud_hint()) - is REACHABLE
++ * for 30 s, then STALE; used while STALE it waits 5 s (DELAY) for a
++ * confirmation, then is asked with up to 3 ARP requests sent to its
++ * hardware address, a second apart (PROBE); unanswered, the entry goes and
++ * the next packet resolves the address again. A neighbour that changed
++ * its hardware address without telling was otherwise sent to at the old
++ * one for as long as the entry was used: arpresolve() keeps a used entry.
++ * Times in fast ticks (ARP_HZ), a monotonic clock.
++ */
++#define ARP_NUD_NONE       0    /* incomplete, or permanent */
++#define ARP_NUD_REACHABLE  1
++#define ARP_NUD_STALE      2
++#define ARP_NUD_DELAY      3
++#define ARP_NUD_PROBE      4
++#define ARP_NUD_REACHABLE_TIME  (30 * ARP_HZ)
++#define ARP_NUD_DELAY_TIME      (5 * ARP_HZ)
++#define ARP_NUD_RETRANS_TIME    (1 * ARP_HZ)
++#define ARP_NUD_MAX_PROBES      3
++
+ 
+ /*
+  * Global constant for ARP entry allocation
+@@ -101,7 +127,11 @@ extern struct ifnet loif;
+ 
+ int	useloopback = 0;	/* use loopback interface for local traffic */
+ 
+-static void arpwhohas(register struct sana_softc *ssc, struct in_addr *addr);
++static void arpwhohas(register struct sana_softc *ssc, struct in_addr *addr, const u_char *to);
++static u_long arp_ticks;        /* ARP's monotonic clock: fast ticks (ARP_HZ)
++                                   since the stack started; conflict detection's
++                                   and reachability's times */
++static void arp_nud_timer(void);
+ 
+ /*
+  * While an address is resolved, up to ARP_MAXHOLD packets are kept for it,
+@@ -167,7 +197,7 @@ arp_ask(struct sana_softc *ssc, struct arptab *at, struct in_addr *destip)
+     if(at->at_asked != 0 && now - at->at_asked < 1)
+         return;
+     at->at_asked = now;
+-    arpwhohas(ssc, destip);
++    arpwhohas(ssc, destip, NULL);
+ }
+ static void in_arpinput(register struct sana_softc *ssc, struct mbuf *m);
+ static char *sana_sprintf(register u_char *ap, int len);
+@@ -239,6 +269,7 @@ arptfree(register struct arptable *atb, register struct arptab *at)
+     } else {
+         at->at_asked = 0;
+         at->at_timer = at->at_flags = 0;
++        at->at_nud = at->at_probes = 0;
+         at->at_iaddr.s_addr = 0;
+         at->at_succ = atb->atb_free;
+         atb->atb_free = at;
+@@ -592,8 +623,6 @@ autoip_timer(void)
+  * a conflict only logged.
+  */
+ int ip_dad_count = 3;           /* PROBE_NUM */
+-static u_long arp_ticks;        /* ARP's monotonic clock: fast ticks (ARP_HZ)
+-                                   since the stack started */
+ 
+ /* The SANA-II interface that resolves with ARP behind ifp, if any. */
+ static struct sana_softc *
+@@ -740,13 +769,16 @@ arp_dad_stop(struct in_ifaddr *ia)
+     ia->ia_dad_defended = 0;
+ }
+ 
+-/* Every fast tick (ip's pr_fasttimo): ARP's clock, conflict detection */
++/* Every fast tick (ip's pr_fasttimo): ARP's clock, conflict detection,
++ * and once a second reachability */
+ void
+ arp_fasttimo(void)
+ {
+     struct in_ifaddr *ia;
+ 
+     arp_ticks++;
++    if(arp_ticks % ARP_HZ == 0)
++        arp_nud_timer();
+     for(ia = in_ifaddr; ia; ia = ia->ia_next) {
+         struct sana_softc *ssc;
+ 
+@@ -791,6 +823,66 @@ arp_fasttimo(void)
+     }
+ }
+ 
++/* Once a second (from arp_fasttimo()): DELAY and PROBE entries move on */
++static void
++arp_nud_timer(void)
++{
++    struct sana_softc *ssc;
++
++    for(ssc = ssq; ssc; ssc = ssc->ss_next) {
++        struct arptable *atb = ssc->ss_arp.table;
++        struct arptab *at, *next;
++        int i;
++
++        if(atb == NULL)
++            continue;
++        ARPTAB_LOCK(atb);
++        for(i = 0; i < ARPTAB_HSIZE; i++)
++            for(at = (struct arptab *)atb->atb_entries[i].mlh_Head; (next = at->at_succ) != NULL; at = next) {
++                if((at->at_nud != ARP_NUD_DELAY && at->at_nud != ARP_NUD_PROBE) ||
++                        (long)(arp_ticks - at->at_nudtime) < 0)
++                    continue;
++                if(at->at_nud == ARP_NUD_DELAY) {
++                    at->at_nud = ARP_NUD_PROBE;
++                    at->at_probes = 0;
++                }
++                if(at->at_probes >= ARP_NUD_MAX_PROBES) {
++                    arptfree(atb, at);          /* unreachable: resolve anew */
++                    continue;
++                }
++                at->at_probes++;
++                at->at_nudtime = arp_ticks + ARP_NUD_RETRANS_TIME;
++                arpwhohas(ssc, &at->at_iaddr, at->at_hwaddr);
++            }
++        ARPTAB_UNLOCK(atb);
++    }
++}
++
++/*
++ * An upper layer saw the neighbour on the way to dst reachable through rt
++ * - TCP, new data acknowledged (RFC 4861 7.3.1) - so its entry need not be
++ * probed.
++ */
++void
++arp_nud_hint(struct rtentry *rt, struct in_addr dst)
++{
++    struct sana_softc *ssc;
++    struct arptab *at;
++    struct in_addr hop = dst;
++
++    if(rt == NULL || (ssc = arp_dad_ssc(rt->rt_ifp)) == NULL)
++        return;
++    if((rt->rt_flags & RTF_GATEWAY) && rt->rt_gateway && rt->rt_gateway->sa_family == AF_INET)
++        hop = ((struct sockaddr_in *)rt->rt_gateway)->sin_addr;
++    ARPTAB_LOCK(ssc->ss_arp.table);
++    at = arptab_look(ssc->ss_arp.table, hop.s_addr);
++    if(at && (at->at_flags & ATF_COM) && !(at->at_flags & ATF_PERM)) {
++        at->at_nud = ARP_NUD_REACHABLE;
++        at->at_nudtime = arp_ticks + ARP_NUD_REACHABLE_TIME;
++    }
++    ARPTAB_UNLOCK(ssc->ss_arp.table);
++}
++
+ /*
+  * Another host (sha) has ia's address: it answered or sent a probe for it,
+  * or uses it as its sender. 1 if the ARP packet is to be dropped.
+@@ -829,10 +921,12 @@ arp_dad_conflict(struct sana_softc *ssc, struct in_ifaddr *ia, caddr_t sha)
+ }
+ 
+ /*
+- * Broadcast an ARP packet, asking who has addr on interface ssc.
++ * Broadcast an ARP packet, asking who has addr on interface ssc; sent to
++ * the hardware address to instead if not NULL (a neighbour's reachability
++ * probe, RFC 1122 section 2.3.2.1).
+  */
+ static void
+-arpwhohas(register struct sana_softc *ssc, struct in_addr *addr)
++arpwhohas(register struct sana_softc *ssc, struct in_addr *addr, const u_char *to)
+ {
+     register struct mbuf *m;
+     register struct s2_arppkt *s2a;
+@@ -845,7 +939,8 @@ arpwhohas(register struct sana_softc *ssc, struct in_addr *addr)
+     MH_ALIGN(m, sizeof(*s2a));
+     s2a = mtod(m, struct s2_arppkt *);
+     aligned_bzero_const((caddr_t)s2a, sizeof(*s2a));
+-    m->m_flags |= M_BCAST;
++    if(to == NULL)
++        m->m_flags |= M_BCAST;
+ 
+     /* fill in header depending of the interface */
+     s2a->arp_hrd = htons(ssc->ss_arp.hrd);
+@@ -887,6 +982,8 @@ arpwhohas(register struct sana_softc *ssc, struct in_addr *addr)
+     ss2.ss2_len = sizeof(ss2);
+     ss2.ss2_family = AF_UNSPEC;
+     ss2.ss2_type = ssc->ss_arp.type;
++    if(to != NULL)
++        bcopy((caddr_t)to, ss2.ss2_host, ssc->ss_if.if_addrlen);
+     (*ssc->ss_if.if_output)(&ssc->ss_if, m, (struct sockaddr *)&ss2,
+                             (struct rtentry *)0);
+ }
+@@ -1007,6 +1104,14 @@ arpresolve(register struct sana_softc *ssc,
+ 
+     at->at_timer = 0;		/* restart the timer */
+     if(at->at_flags & ATF_COM) {	/* entry IS complete */
++        /* reachability (RFC 4861 7.3.3): used after it went stale, it
++         * waits DELAY for a confirmation before it is probed */
++        if(at->at_nud == ARP_NUD_REACHABLE && (long)(arp_ticks - at->at_nudtime) >= 0)
++            at->at_nud = ARP_NUD_STALE;
++        if(at->at_nud == ARP_NUD_STALE) {
++            at->at_nud = ARP_NUD_DELAY;
++            at->at_nudtime = arp_ticks + ARP_NUD_DELAY_TIME;
++        }
+         bcopy((caddr_t)at->at_hwaddr, (caddr_t)desten, ssc->ss_if.if_addrlen);
+         ARPTAB_UNLOCK(atb);
+         return 1;
+@@ -1163,6 +1268,17 @@ in_arpinput(register struct sana_softc *ssc,
+         at = arptab_look(atb, isaddr.s_addr);
+ 
+         if(at) {
++            /* a reply to us confirms the neighbour; anything else from it
++             * with another hardware address makes the entry stale, to be
++             * checked before long (RFC 4861 7.2.5, 7.3.3) */
++            if(!(at->at_flags & ATF_PERM)) {
++                if(op == ARPOP_REPLY && itaddr.s_addr == myaddr.s_addr) {
++                    at->at_nud = ARP_NUD_REACHABLE;
++                    at->at_nudtime = arp_ticks + ARP_NUD_REACHABLE_TIME;
++                } else if(!(at->at_flags & ATF_COM) ||
++                          bcmp(sha, (caddr_t)at->at_hwaddr, len) != 0)
++                    at->at_nud = ARP_NUD_STALE;
++            }
+             bcopy(sha, (caddr_t)at->at_hwaddr, len);
+ #if 0 /* unused */
+             if((at->at_flags & ATF_COM) == 0)
+@@ -1188,6 +1304,7 @@ in_arpinput(register struct sana_softc *ssc,
+         if(at == 0 && itaddr.s_addr == myaddr.s_addr) {
+             /* ensure we have a table entry */
+             if(at = arptnew(isaddr.s_addr, atb, FALSE)) {
++                at->at_nud = ARP_NUD_STALE;     /* unsolicited: not confirmed */
+                 bcopy(sha, (caddr_t)at->at_hwaddr, len);
+ #if 0 /* unused */
+                 completed = 1;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
+index 4cc9f5baf42eecd1a57418966b87790d5412fe8a..9113e812fe53354c0ba0bcf49c092f361d63dd47 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/net/sana2arp.h
+@@ -113,6 +113,8 @@ void arp_dad_stop(struct in_ifaddr *ia);
+ void arp_dad_forget(struct in_ifaddr *ia);
+ void arp_dad_reload(int begin);
+ void arp_fasttimo(void);
++struct rtentry;
++void arp_nud_hint(struct rtentry *rt, struct in_addr dst);
+ #endif
+ 
+ #endif /* !IF_ARPSANA_H */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+index 16a8f7e465746eeee62b361b5b8e015dbfcb294a..99b6b99f7bcedc92412177007c5874e350381e93 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet/tcp_input.c
+@@ -184,6 +184,17 @@ tcp_tlp_ack(struct tcpcb *tp, const struct tcpopt *to, tcp_seq ack, int dup)
+     }
+ }
+ 
++/*
++ * New data acknowledged: the neighbour on the way is reachable (RFC 4861
++ * 7.3.1), so an IPv4 connection's ARP entry need not be probed.
++ */
++void arp_nud_hint(struct rtentry *rt, struct in_addr dst);    /* net/sana2arp.c */
++#define TCP_NUD_HINT(tp) do { \
++        struct inpcb *nip = (tp)->t_inpcb; \
++        if(!in_pcbisipv6(nip) && nip->inp_route.ro_rt) \
++            arp_nud_hint(nip->inp_route.ro_rt, nip->inp_faddr); \
++    } while(0)
++
+ #define TCP_REASS(tp, ti, m, so, flags) { \
+     if ((ti)->ti_seq == (tp)->rcv_nxt && \
+         (tp)->t_segq == NULL && \
+@@ -1383,6 +1394,7 @@ findpcb:
+                 acked = ti->ti_ack - tp->snd_una;
+                 tcpstat.tcps_rcvackpack++;
+                 tcpstat.tcps_rcvackbyte += acked;
++                TCP_NUD_HINT(tp);
+                 sbdrop(&so->so_snd, acked);
+                 tp->snd_una = ti->ti_ack;
+                 TCP_UTO_PROGRESS(tp);
+@@ -2227,6 +2239,8 @@ process_ACK:
+         acked = ti->ti_ack - tp->snd_una;
+         tcpstat.tcps_rcvackpack++;
+         tcpstat.tcps_rcvackbyte += acked;
++        if(acked > 0)
++            TCP_NUD_HINT(tp);
+ 
+         /*
+          * If we have a timestamp reply, update smoothed

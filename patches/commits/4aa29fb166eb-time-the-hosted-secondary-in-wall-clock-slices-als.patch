@@ -1,0 +1,140 @@
+From 4aa29fb166eb60d81503751353d135d77279d61a Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Sun, 20 Dec 2026 23:44:50 -0300
+Subject: Time the hosted secondary in wall-clock slices, also while idle
+
+The hosted secondary had no periodic interrupt. Its slice was a one-shot
+timer on the thread's CPU clock, armed at dispatch, and nothing was armed
+while it was idle. Two consequences:
+
+- A task blocked in a host call (any driver or library waiting in the
+  host) used no CPU time, so its slice never ran out: every other task of
+  its priority on that CPU waited for the whole call. On the primary the
+  periodic SIGALRM preempts it after a slice. Measured with a one-second
+  host nanosleep: 1000 ms without a slice for a same-priority task on
+  CPU 1, 20 ms on CPU 0.
+- An idle secondary looked at the ready list only when an IPI came. A
+  task made ready for it whose wake-up went elsewhere, as one can while
+  its affinity mask is rewritten in place, waited for an unrelated IPI.
+
+Arm the slice on CLOCK_MONOTONIC, as the primary's SIGALRM and a native
+CPU's local timer measure time, and arm the same timer while the
+secondary is idle with a callback that only ends the idle sigsuspend(),
+so the idle loop looks at the ready list again at least once a slice.
+Task CPU accounting still uses the thread CPU clock.
+
+After the change a same-priority task on the blocked CPU 1 waits at most
+80 ms (one slice of four VBlanks). The uniprocessor kernel is unchanged
+(bit-identical).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_017akNWuDLMHkkmU2UbZQGWw
+---
+ arch/all-unix/bootstrap/h1_worker.c  | 13 +++++++++++--
+ arch/all-unix/kernel/kernel.c        | 28 ++++++++++++++++++++++++++++
+ arch/all-unix/kernel/kernel_cpu.c    |  6 ++++++
+ arch/all-unix/kernel/kernel_intern.h |  1 +
+ 4 files changed, 46 insertions(+), 2 deletions(-)
+
+diff --git a/arch/all-unix/bootstrap/h1_worker.c b/arch/all-unix/bootstrap/h1_worker.c
+index 4ec1a717250786f41e1f808aafa36f0a7cffcabe..919af7311353722d67918be5c39cac5d4df0b8c8 100644
+--- a/arch/all-unix/bootstrap/h1_worker.c
++++ b/arch/all-unix/bootstrap/h1_worker.c
+@@ -244,8 +244,17 @@ static int h2_arm_quantum(unsigned int ns, void (*expire)(void))
+         .it_value = { .tv_sec = ns / 1000000000U, .tv_nsec = ns % 1000000000U },
+     };
+ 
+-    /* Raw Linux timer IDs avoid a bootstrap dependency on librt. */
+-    if (syscall(SYS_timer_create, CLOCK_THREAD_CPUTIME_ID, &event, &cpu->quantum_timer) != 0)
++    /*
++     * The slice is wall-clock time, as the primary's periodic SIGALRM and a
++     * native CPU's local timer measure it. A thread CPU clock does not
++     * advance while the vCPU's thread sleeps in a blocking host call, so
++     * the task making the call kept the CPU from every other task of its
++     * priority for as long as the call lasted, and an idle vCPU could
++     * never time out at all.
++     *
++     * Raw Linux timer IDs avoid a bootstrap dependency on librt.
++     */
++    if (syscall(SYS_timer_create, CLOCK_MONOTONIC, &event, &cpu->quantum_timer) != 0)
+         return 0;
+     atomic_store_explicit(&cpu->quantum_expire, expire, memory_order_release);
+     if (syscall(SYS_timer_settime, cpu->quantum_timer, 0, &quantum, NULL) == 0)
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index 4e2c8776a3bc89387a6bb152cb49dadd04b8322b..a439d49dd23b22b35985051da8ef48261012d41c 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -852,6 +852,14 @@ static void hosted_quantum_expired(void)
+     FLAG_SCHEDSWITCH_SET;
+ }
+ 
++/*
++ * The idle tick only has to make the idle loop look at the ready list
++ * again: returning from the signal ends its sigsuspend().
++ */
++static void hosted_idle_tick(void)
++{
++}
++
+ static BOOL hosted_can_time_dispatch(void)
+ {
+     return core_HostedOnlineCPUNumber() != 0 &&
+@@ -885,6 +893,26 @@ void core_HostedArmDispatchQuantum(void)
+     }
+ }
+ 
++/*
++ * A secondary has no periodic interrupt of its own. While it is idle it
++ * wakes once a slice, as a native CPU's local timer would wake it, and
++ * looks for work: a task made ready for it whose wake-up went to another
++ * CPU, as one can while its affinity mask is being rewritten, is then
++ * picked up within a slice instead of when the next IPI happens to come.
++ */
++void core_HostedArmIdleTick(void)
++{
++    if (hosted_can_time_dispatch())
++    {
++        struct KernelBase *KernelBase = getKernelBase();
++        ULONG hz = SysBase->VBlankFrequency ? SysBase->VBlankFrequency : 50;
++        UQUAD slice = 1000000000ULL * SCHEDQUANTUM_GET / hz;
++
++        hosted_ipi->arm_quantum(slice > 0xffffffffU ? 0xffffffffU : (ULONG)slice, hosted_idle_tick);
++        AROS_HOST_BARRIER
++    }
++}
++
+ static BOOL hosted_check_quantum(void)
+ {
+     SCHEDELAPSED_SET(1);
+diff --git a/arch/all-unix/kernel/kernel_cpu.c b/arch/all-unix/kernel/kernel_cpu.c
+index 449fdcc34d3ee88ee7720258ef9ff5802525d0b0..19389101840b9d8009d35bdbbdb27bbcd2d9e900 100644
+--- a/arch/all-unix/kernel/kernel_cpu.c
++++ b/arch/all-unix/kernel/kernel_cpu.c
+@@ -189,9 +189,15 @@ void cpu_Dispatch(regs_t *regs)
+ 
+     while (!(task = core_Dispatch()))
+     {
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++        core_HostedArmIdleTick();
++#endif
+         /* Sleep almost forever ;) */
+         KernelBase->kb_PlatformData->iface->sigsuspend(&sigs);
+         AROS_HOST_BARRIER
++#if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
++        core_HostedCancelDispatchQuantum();
++#endif
+ 
+         if (
+ #if defined(AROS_LINUX_HOSTED_IPI) && defined(__AROSEXEC_SMP__)
+diff --git a/arch/all-unix/kernel/kernel_intern.h b/arch/all-unix/kernel/kernel_intern.h
+index 08cd6a59ea5d65c1be0dc20368cfe47e5447d2d1..c182d7d16c703e58a3b315c73ceba787ca955c63 100644
+--- a/arch/all-unix/kernel/kernel_intern.h
++++ b/arch/all-unix/kernel/kernel_intern.h
+@@ -101,6 +101,7 @@ struct PlatformData
+ ULONG core_HostedOnlineCPUNumber(void);
+ void core_HostedCancelDispatchQuantum(void);
+ void core_HostedArmDispatchQuantum(void);
++void core_HostedArmIdleTick(void);
+ void core_HostedDeviceSignals(struct PlatformData *pd, sigset_t *mask, BOOL block);
+ #endif
+ 

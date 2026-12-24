@@ -1,0 +1,627 @@
+From 7304c45eb9382cf2bc6bd2c37cf9f88f499a93e0 Mon Sep 17 00:00:00 2001
+From: Jaime Dias <jaimejosediasnt@gmail.com>
+Date: Wed, 23 Dec 2026 21:06:13 -0300
+Subject: AROSTCP: the hop limit a router announces is its own link's
+
+The hop limit of a Router Advertisement became everyone's: what was sent on
+another link, and to ourselves, had it too, and the value kept for the
+interface was not read. The transports now leave the hop limit open when the
+socket has none of its own, and ip6_output(), which knows the interface,
+fills it in.
+
+The reachable time announced was kept and not used either: a neighbour
+counted as reachable for 30 s whatever a router said. It is now used, up to
+the hour that may be announced (RFC 4861 section 6.2.1).
+
+cunit-net-ndparams6 tests both.
+---
+ .../test/net/socket/cunit-net-ndparams6.c     | 384 ++++++++++++++++++
+ developer/debug/test/net/socket/mmakefile.src |   1 +
+ .../stacks/AROSTCP/bsdsocket/netinet6/icmp6.c |   4 +-
+ .../AROSTCP/bsdsocket/netinet6/in6_family.c   |   2 +-
+ .../bsdsocket/netinet6/in6_family_raw.c       |   2 +-
+ .../bsdsocket/netinet6/in6_family_udp.c       |   2 +-
+ .../AROSTCP/bsdsocket/netinet6/ip6_output.c   |   4 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.c   |  25 +-
+ .../stacks/AROSTCP/bsdsocket/netinet6/nd6.h   |   3 +
+ .../AROSTCP/bsdsocket/netinet6/nd6_nbr.c      |   5 +-
+ .../AROSTCP/bsdsocket/netinet6/nd6_rtr.c      |  10 +-
+ 11 files changed, 424 insertions(+), 18 deletions(-)
+ create mode 100644 developer/debug/test/net/socket/cunit-net-ndparams6.c
+
+diff --git a/developer/debug/test/net/socket/cunit-net-ndparams6.c b/developer/debug/test/net/socket/cunit-net-ndparams6.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa8b3d24f73af62ade35f1a7a57d58ec5f44b91c
+--- /dev/null
++++ b/developer/debug/test/net/socket/cunit-net-ndparams6.c
+@@ -0,0 +1,384 @@
++/*
++    Copyright (C) 2026, The AROS Development Team. All rights reserved.
++
++    CUnit tests for the hop limit and the reachable time that a router
++    announces for a link (RFC 4861 section 6.3.4). What is sent on that
++    link has the hop limit, unless the socket has its own; what goes
++    elsewhere does not. And a neighbour that was heard is probed again
++    after the reachable time and 5 s (section 7.3.3), if it is in use.
++
++    The test sends the Router Advertisements itself, router lifetime 0, to
++    the interface's own link-local address, and at the end one with the
++    defaults, 64 and 30 s. It also answers for the neighbour, fe80::4d54:90,
++    and watches the link with the bsdsocket BPF calls.
++    Usage:  cunit-net-ndparams6 [IFNAME]  (default eth0). Without an
++    interface with a link-local address the tests are skipped.
++*/
++
++#define __CONFIG_ROADSHOW__     /* inet_pton() and the bpf_*() calls */
++#include "socktest.h"
++
++#include <proto/dos.h>
++#include <sys/time.h>
++#include <net/if.h>
++#include <net/bpf.h>
++#include <netinet/in_var.h>
++#include <netinet/icmp6.h>
++
++struct Library *SocketBase = NULL;
++
++static const char *ifname = "eth0";
++static unsigned ifindex;
++static struct in6_addr linklocal, peer;
++static int bpf = -1;
++static int ready;
++
++#define HOPS    33
++
++#define NEED_IF() do { if (!ready) { CU_PASS("no suitable interface - skipping"); return; } } while (0)
++
++static void sa6(struct sockaddr_in6 *a, const struct in6_addr *addr, unsigned short port, unsigned scope)
++{
++    bzero(a, sizeof(*a));
++    a->sin6_len = sizeof(*a);
++    a->sin6_family = AF_INET6;
++    a->sin6_addr = *addr;
++    a->sin6_port = port;
++    a->sin6_scope_id = scope;
++}
++
++static int bpf_start(void)
++{
++    u_int one = 1;
++
++    if ((bpf = bpf_open(0)) < 0)
++        return -1;
++    if (bpf_ioctl(bpf, BIOCSETIF, (char *)ifname) == 0 && bpf_ioctl(bpf, BIOCIMMEDIATE, (char *)&one) == 0)
++        return 0;
++    bpf_close(bpf);
++    bpf = -1;
++    return -1;
++}
++
++static void bpf_flush(void)
++{
++    char buf[BPF_DFLTBUFSIZE];
++
++    while (bpf_read(bpf, buf, sizeof(buf)) > 0)
++        ;
++}
++
++/* What has been seen since the last look: the hop limit of the last packet of
++ * this protocol to the neighbour, or -1; with ns, instead, whether there was
++ * a Neighbor Solicitation for it (1, else -1). */
++static int look(int proto, int ns)
++{
++    char buf[BPF_DFLTBUFSIZE];
++    long n;
++    int r = -1;
++
++    while ((n = bpf_read(bpf, buf, sizeof(buf))) > 0) {
++        char *p = buf;
++
++        while (p < buf + n) {
++            struct bpf_hdr *h = (struct bpf_hdr *)p;
++            const u_char *f = (u_char *)p + h->bh_hdrlen, *ip = f + 14;
++
++            if (h->bh_caplen >= 14 + 40 + 4 && f[12] == 0x86 && f[13] == 0xdd && ip[6] == proto) {
++                if (ns) {
++                    if (h->bh_caplen >= 14 + 40 + 24 && ip[40] == ND_NEIGHBOR_SOLICIT &&
++                            memcmp(ip + 48, &peer, 16) == 0)
++                        r = 1;
++                } else if (memcmp(ip + 24, &peer, 16) == 0 &&
++                           (proto != IPPROTO_ICMPV6 || ip[40] == ICMP6_ECHO_REQUEST))
++                    r = ip[7];
++            }
++            p += BPF_WORDALIGN(h->bh_hdrlen + h->bh_caplen);
++        }
++    }
++    return r;
++}
++
++/* An ICMPv6 message from and to our own address, hop limit 255. */
++static int nd_send(const void *data, int len)
++{
++    struct sockaddr_in6 a;
++    int s = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6), hops = 255, n = -1;
++
++    sa6(&a, &linklocal, 0, ifindex);
++    if (s >= 0 && bind(s, (struct sockaddr *)&a, sizeof(a)) == 0 &&
++            setsockopt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &hops, sizeof(hops)) == 0)
++        n = sendto(s, (char *)data, len, 0, (struct sockaddr *)&a, sizeof(a));
++    if (s >= 0)
++        CloseSocket(s);
++    Delay(10);
++    return n == len ? 0 : -1;
++}
++
++/* A Router Advertisement; 0 leaves a value open. */
++static int announce(int hops, u_int32_t reachable)
++{
++    struct nd_router_advert ra;
++
++    bzero(&ra, sizeof(ra));
++    ra.nd_ra_type = ND_ROUTER_ADVERT;
++    ra.nd_ra_curhoplimit = hops;
++    ra.nd_ra_reachable = htonl(reachable);
++    return nd_send(&ra, sizeof(ra));
++}
++
++/* The neighbour's answer to a solicitation. */
++static int answer(void)
++{
++    struct { struct nd_neighbor_advert na; struct nd_opt_hdr o; u_char mac[6]; } pkt;
++
++    bzero(&pkt, sizeof(pkt));
++    pkt.na.nd_na_type = ND_NEIGHBOR_ADVERT;
++    pkt.na.nd_na_flags_reserved = ND_NA_FLAG_SOLICITED | ND_NA_FLAG_OVERRIDE;
++    pkt.na.nd_na_target = peer;
++    pkt.o.nd_opt_type = ND_OPT_TARGET_LINKADDR;
++    pkt.o.nd_opt_len = 1;
++    pkt.mac[0] = 0x02, pkt.mac[2] = 0x4d, pkt.mac[3] = 0x54, pkt.mac[5] = 0x90;
++    return nd_send(&pkt, sizeof(pkt));
++}
++
++/* A datagram to the neighbour, from a socket with this hop limit (-1: none). */
++static int to_peer(int hops)
++{
++    struct sockaddr_in6 a;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), n = -1;
++
++    sa6(&a, &peer, htons(9), ifindex);
++    if (s >= 0 && (hops < 0 || setsockopt(s, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &hops, sizeof(hops)) == 0))
++        n = sendto(s, (char *)"x", 1, 0, (struct sockaddr *)&a, sizeof(a));
++    if (s >= 0)
++        CloseSocket(s);
++    return n == 1 ? 0 : -1;
++}
++
++/* The hop limits on the link of UDP, TCP (its SYN) and ICMPv6. */
++static void hop_limits(int hop[3])
++{
++    struct sockaddr_in6 a;
++    struct icmp6_hdr echo;
++    int s;
++    LONG on = 1;
++
++    bpf_flush();
++    sa6(&a, &peer, htons(9), ifindex);
++    s = socket(AF_INET6, SOCK_STREAM, 0);
++    IoctlSocket(s, FIONBIO, (char *)&on);
++    connect(s, (struct sockaddr *)&a, sizeof(a));
++    Delay(10);
++    hop[1] = look(IPPROTO_TCP, 0);
++    CloseSocket(s);
++    CU_ASSERT_EQUAL(to_peer(-1), 0);
++    Delay(10);
++    hop[0] = look(IPPROTO_UDP, 0);
++    a.sin6_port = 0;
++    bzero(&echo, sizeof(echo));
++    echo.icmp6_type = ICMP6_ECHO_REQUEST;
++    s = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
++    CU_ASSERT_EQUAL(sendto(s, (char *)&echo, sizeof(echo), 0, (struct sockaddr *)&a, sizeof(a)), (int)sizeof(echo));
++    Delay(10);
++    hop[2] = look(IPPROTO_ICMPV6, 0);
++    CloseSocket(s);
++}
++
++/* The hop limit a datagram to ::1 arrives with. */
++static int loop_hops(void)
++{
++    struct sockaddr_in6 a;
++    struct in6_addr one;
++    socklen_t l = sizeof(a);
++    struct msghdr m;
++    struct iovec iov;
++    struct cmsghdr *c;
++    char data[4], control[128];
++    int r = socket(AF_INET6, SOCK_DGRAM, 0), on = 1, hops = -1;
++
++    bzero(&one, sizeof(one));
++    one.s6_addr[15] = 1;
++    sa6(&a, &one, 0, 0);
++    if (r >= 0 && bind(r, (struct sockaddr *)&a, sizeof(a)) == 0 && getsockname(r, (struct sockaddr *)&a, &l) == 0 &&
++            setsockopt(r, IPPROTO_IPV6, IPV6_RECVHOPLIMIT, &on, sizeof(on)) == 0 &&
++            sendto(r, (char *)"x", 1, 0, (struct sockaddr *)&a, sizeof(a)) == 1 && sock_wait(r, 0, 2) > 0) {
++        bzero(&m, sizeof(m));
++        iov.iov_base = data;
++        iov.iov_len = sizeof(data);
++        m.msg_iov = &iov;
++        m.msg_iovlen = 1;
++        m.msg_control = control;
++        m.msg_controllen = sizeof(control);
++        if (recvmsg(r, &m, 0) == 1)
++            for (c = CMSG_FIRSTHDR(&m); c != NULL; c = CMSG_NXTHDR(&m, c))
++                if (c->cmsg_level == IPPROTO_IPV6 && c->cmsg_type == IPV6_HOPLIMIT)
++                    memcpy(&hops, CMSG_DATA(c), sizeof(hops));
++    }
++    if (r >= 0)
++        CloseSocket(r);
++    return hops;
++}
++
++int init_suite(void) { return SocketBase != NULL ? 0 : -1; }
++int clean_suite(void) { return 0; }
++
++/* The neighbour is there: its packets are seen on the link. */
++static int resolve(void)
++{
++    return to_peer(-1) == 0 && answer() == 0;
++}
++
++void testNDPARAMS6_HOPLIMIT(void)
++{
++    int hop[3];
++
++    NEED_IF();
++    CU_ASSERT_FATAL(resolve());
++    hop_limits(hop);
++    printf("\n    UDP, TCP, ICMPv6: %d %d %d", hop[0], hop[1], hop[2]);
++    CU_ASSERT(hop[0] == 64 && hop[1] == 64 && hop[2] == 64);
++    CU_ASSERT_EQUAL(announce(HOPS, 0), 0);
++    hop_limits(hop);
++    printf(", %d %d %d with %d announced", hop[0], hop[1], hop[2], HOPS);
++    CU_ASSERT(hop[0] == HOPS && hop[1] == HOPS && hop[2] == HOPS);
++    /* 0 says nothing about it */
++    CU_ASSERT_EQUAL(announce(0, 0), 0);
++    hop_limits(hop);
++    CU_ASSERT(hop[0] == HOPS && hop[1] == HOPS && hop[2] == HOPS);
++    /* the socket's own */
++    bpf_flush();
++    CU_ASSERT_EQUAL(to_peer(7), 0);
++    Delay(10);
++    CU_ASSERT_EQUAL(look(IPPROTO_UDP, 0), 7);
++    CU_ASSERT_EQUAL(announce(64, 0), 0);
++    hop_limits(hop);
++    printf(", then %d %d %d\n", hop[0], hop[1], hop[2]);
++    CU_ASSERT(hop[0] == 64 && hop[1] == 64 && hop[2] == 64);
++}
++
++void testNDPARAMS6_ELSEWHERE(void)
++{
++    int before, with;
++
++    NEED_IF();
++    before = loop_hops();
++    CU_ASSERT_EQUAL(announce(HOPS, 0), 0);
++    with = loop_hops();
++    CU_ASSERT_EQUAL(announce(64, 0), 0);
++    printf("\n    to ::1: %d, with %d announced on %s: %d\n", before, HOPS, ifname, with);
++    CU_ASSERT_EQUAL(before, 64);
++    CU_ASSERT_EQUAL(with, 64);
++}
++
++/* 3 s announced: probed 8 s after it was heard, not 35 s. */
++void testNDPARAMS6_REACHABLE(void)
++{
++    struct timeval t0, t;
++    int i, at = -1;
++
++    NEED_IF();
++    CU_ASSERT_EQUAL(announce(0, 3000), 0);
++    CU_ASSERT_FATAL(resolve());
++    bpf_flush();
++    gettimeofday(&t0, NULL);
++    for (i = 0; i < 65 && at < 0; i++) {
++        to_peer(-1);
++        Delay(10);
++        if (look(IPPROTO_ICMPV6, 1) == 1) {
++            gettimeofday(&t, NULL);
++            at = (t.tv_sec - t0.tv_sec) * 10 + (t.tv_usec - t0.tv_usec) / 100000;
++        }
++    }
++    CU_ASSERT_EQUAL(announce(0, 30000), 0);
++    if (at < 0)
++        printf("\n    not probed within 13 s\n");
++    else
++        printf("\n    probed after %d.%d s\n", at / 10, at % 10);
++    CU_ASSERT(at >= 50 && at <= 110);
++}
++
++static int setup(void)
++{
++    struct in6_ifreq req[16];
++    struct in6_ifconf ifc;
++    struct ifreq ifr;
++    int s = socket(AF_INET6, SOCK_DGRAM, 0), i, t, found = 0;
++
++    if (s < 0)
++        return 0;
++    inet_pton(AF_INET6, "fe80::4d54:90", &peer);
++    bzero(&ifr, sizeof(ifr));
++    snprintf(ifr.ifr_name, sizeof(ifr.ifr_name), "%s", ifname);
++    if (IoctlSocket(s, SIOCGIFINDEX, (char *)&ifr) == 0)
++        ifindex = (unsigned short)ifr.ifr_index;
++    /* its link-local address, once it has been tested */
++    for (t = 0; ifindex != 0 && t < 100 && !found; t++) {
++        bzero(req, sizeof(req));
++        bzero(&ifc, sizeof(ifc));
++        ifc.ifc6_len = sizeof(req);
++        ifc.ifc6_req = req;
++        if (IoctlSocket(s, SIOCGLIFADDR, (char *)&ifc) != 0)
++            break;
++        for (i = 0; i < (int)(ifc.ifc6_len / sizeof(req[0])); i++) {
++            struct in6_ifreq f = req[i];
++
++            if (strcmp(f.ifr_name, ifname) == 0 &&
++                    IN6_IS_ADDR_LINKLOCAL(&req[i].ifr_ifru.ifru_addr.sin6_addr) &&
++                    IoctlSocket(s, SIOCGIFAFLAG_IN6, (char *)&f) == 0 &&
++                    !(f.ifr_ifru.ifru_flags6 & IN6_IFF_TENTATIVE)) {
++                linklocal = req[i].ifr_ifru.ifru_addr.sin6_addr;
++                found = 1;
++            }
++        }
++        if (!found)
++            Delay(10);
++    }
++    CloseSocket(s);
++    return found && bpf_start() == 0;
++}
++
++int main(int argc, char **argv)
++{
++    CU_pSuite p;
++
++    if (argc > 1)
++        ifname = argv[1];
++    SocketBase = OpenLibrary("bsdsocket.library", 4);
++    if (SocketBase == NULL) {
++        printf("bsdsocket.library not available - skipping NDPARAMS6 tests\n");
++        return 0;
++    }
++    if (st_skip_program("cunit-net-ndparams6", ST_V6)) {
++        CloseLibrary(SocketBase);
++        return 0;
++    }
++    ready = setup();
++
++    if (CU_initialize_registry() != CUE_SUCCESS) {
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    p = CU_add_suite("NDPARAMS6_Suite", init_suite, clean_suite);
++    if (p == NULL ||
++        !CU_add_test(p, "the hop limit a router announces is used on its link", testNDPARAMS6_HOPLIMIT) ||
++        !CU_add_test(p, "and nowhere else", testNDPARAMS6_ELSEWHERE) ||
++        !CU_add_test(p, "a neighbour is probed after the reachable time announced", testNDPARAMS6_REACHABLE))
++    {
++        CU_cleanup_registry();
++        CloseLibrary(SocketBase);
++        return CU_get_error();
++    }
++    CU_basic_set_mode(CU_BRM_VERBOSE);
++    CU_basic_run_tests();
++    CU_basic_set_mode(CU_BRM_SILENT);
++    CU_automated_package_name_set("NetUnitTests");
++    CU_set_output_filename("Net-NDPARAMS6");
++    CU_automated_enable_junit_xml(CU_TRUE);
++    CU_automated_run_tests();
++    CU_cleanup_registry();
++    if (bpf >= 0)
++        bpf_close(bpf);
++    CloseLibrary(SocketBase);
++    return CU_get_error();
++}
+diff --git a/developer/debug/test/net/socket/mmakefile.src b/developer/debug/test/net/socket/mmakefile.src
+index 5fcef9e9ba12e94c66a3427cfc1c21e02e75182a..1183ca78a8972e30143a27d13a2fb195923fd5d0 100644
+--- a/developer/debug/test/net/socket/mmakefile.src
++++ b/developer/debug/test/net/socket/mmakefile.src
+@@ -55,6 +55,7 @@ CUNITSOCKETTESTFILES := \
+     cunit-net-nd6cache \
+     cunit-net-nd6limits \
+     cunit-net-ndqueue6 \
++    cunit-net-ndparams6 \
+     cunit-net-ndstate6 \
+     cunit-net-netconfig \
+     cunit-net-netdb \
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+index 337f4d486e9a8d5a654e28e3d9388a4c020bb428..16533c96c0c7211f9cfd08cb79d60febc9ed23f1 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/icmp6.c
+@@ -554,7 +554,7 @@ icmp6_error(struct mbuf *m, int type, int code, int param)
+     bzero(nip6, sizeof(*nip6));
+     nip6->ip6_vfc  = IPV6_VERSION;
+     nip6->ip6_nxt  = IPPROTO_ICMPV6;
+-    nip6->ip6_hlim = ip6_defhlim;
++    nip6->ip6_hlim = 0;             /* the link's: ip6_output() */
+     nip6->ip6_dst  = osrc;
+     /*
+      * source: the address the packet was sent to, if it is one of ours
+@@ -622,7 +622,7 @@ icmp6_reflect(struct mbuf *m, size_t off)
+     else
+         ip6->ip6_src = t;           /* fallback: our original dst address */
+ 
+-    ip6->ip6_hlim = ip6_defhlim;
++    ip6->ip6_hlim = 0;              /* the link's: ip6_output() */
+ 
+     /* compute ICMPv6 checksum with pseudo-header */
+     {
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
+index fda78dc5557b7ec26e07d4d42b4de84a0f0d5ed6..1e6383132f3c51f0c107d0bf398cd4b9d57a01f1 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family.c
+@@ -207,7 +207,7 @@ in6_tpoutput(struct mbuf *m, struct inpcb *inp, const void *laddr, const void *f
+     ip6->ip6_flow = htonl(0x60000000 | ((u_int32_t)(tclass & 0xff) << 20));
+     ip6->ip6_plen = htons((u_short)len);
+     ip6->ip6_nxt  = proto;
+-    ip6->ip6_hlim = (hlim > 0) ? (u_int8_t)hlim : (u_int8_t)ip6_defhlim;
++    ip6->ip6_hlim = (hlim > 0) ? (u_int8_t)hlim : 0;  /* the link's: ip6_output() */
+     /* (the transports' addresses are in PCBs or copies as even-aligned) */
+     inpcb_addrcopy(&ip6->ip6_src, laddr, sizeof(struct in6_addr));
+     inpcb_addrcopy(&ip6->ip6_dst, faddr, sizeof(struct in6_addr));
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_raw.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_raw.c
+index dc73a42ef8a35951e817dd62de0de49ec728c742..af421ebf4d7a8991da11121973c407b40b2d018a 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_raw.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_raw.c
+@@ -332,7 +332,7 @@ in6_rawoutput(struct mbuf *m, struct inpcb *inp, const void *laddr, const void *
+                         : IP6_DEFAULT_MULTICAST_HLIM;
+     else
+         ip6->ip6_hlim = (inp->in6p_hops >= 0) ? (u_int8_t)inp->in6p_hops
+-                        : (u_int8_t)ip6_defhlim;
++                        : 0;  /* the link's: ip6_output() */
+ 
+     if(cksumoff >= 0) {
+         u_int16_t sum = 0;
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_udp.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_udp.c
+index ca1ab514802e6b0e7b11c49b797f262b7284f10b..a3c833b641631d5fb91ea092b675c77e8e5ee2bc 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_udp.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/in6_family_udp.c
+@@ -326,7 +326,7 @@ in6_dgoutput(struct mbuf *m, struct inpcb *inp, const void *faddr,
+             : IP6_DEFAULT_MULTICAST_HLIM;
+     else
+         ip6->ip6_hlim = (inp->in6p_hops >= 0) ? (u_int8_t)inp->in6p_hops
+-                        : (u_int8_t)ip6_defhlim;
++                        : 0;  /* the link's: ip6_output() */
+     inpcb_addrcopy(&ip6->ip6_src, &laddr6, sizeof(struct in6_addr));
+     inpcb_addrcopy(&ip6->ip6_dst, &faddr6, sizeof(struct in6_addr));
+ 
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+index a94bc6768a06bdcebce78dbfec689eef9d6494d2..2257ed761528bde68f7dd575593ad7c0845b1abb 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/ip6_output.c
+@@ -394,9 +394,9 @@ multicast_output:
+     if(ifpp)
+         *ifpp = ifp;
+ 
+-    /* Set hop limit if not already set by transport layer */
++    /* The hop limit, if the sender left it open: the link's */
+     if(ip6->ip6_hlim == 0)
+-        ip6->ip6_hlim = ip6_defhlim;
++        ip6->ip6_hlim = nd6_hoplimit(ifp);
+ 
+     /*
+      * The packet hooks (the filter engine, Miami hooks that asked for
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+index 13af228aa41d15b16ae246027ec6b380010e42e7..20e24699090680a0dbaa3a53e3c5df2e9e6c5626 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.c
+@@ -307,7 +307,7 @@ nd6_ifattach(struct ifnet *ifp)
+     ndi->basereachable = ND6_REACHABLE_TIME;
+     ndi->reachable     = ND6_REACHABLE_TIME;
+     ndi->retrans       = ND6_RETRANS_TIMER;
+-    ndi->chlim         = 64;
++    ndi->chlim         = ip6_defhlim;
+     ndi->flags         = ND6_IFF_PERFORMNUD | ND6_IFF_ACCEPT_RTADV |
+                          ND6_IFF_AUTO_LINKLOCAL;
+     /* the neighbours it has already were counted with those of no state */
+@@ -948,7 +948,7 @@ nd6_nud_hint(struct ifnet *ifp, const struct in6_addr *addr)
+             ln->ln_state != ND6_LLINFO_INCOMPLETE &&
+             ln->ln_state != ND6_LLINFO_NOSTATE) {
+         ln->ln_state  = ND6_LLINFO_REACHABLE;
+-        ln->ln_expire = nd6_secs() + ND6_REACHABLE_TIME / 1000;
++        ln->ln_expire = nd6_secs() + nd6_reachable(ifp);
+     }
+ }
+ 
+@@ -1229,6 +1229,27 @@ nd6_linkmtu(const struct ifnet *ifp)
+            ndi->linkmtu : ifp->if_mtu;
+ }
+ 
++/* ------------------------------------------------------------------
++ * What routers announced for the link (RFC 4861 section 6.3.2), or the
++ * defaults: the hop limit of what is sent there, and for how many seconds a
++ * neighbour that was heard counts as reachable.
++ * ------------------------------------------------------------------ */
++u_int8_t
++nd6_hoplimit(const struct ifnet *ifp)
++{
++    const struct nd_ifinfo *ndi = nd6_ifinfo(ifp);
++
++    return ndi != NULL ? ndi->chlim : (u_int8_t)ip6_defhlim;
++}
++
++long
++nd6_reachable(const struct ifnet *ifp)
++{
++    const struct nd_ifinfo *ndi = nd6_ifinfo(ifp);
++
++    return ((ndi != NULL ? ndi->reachable : ND6_REACHABLE_TIME) + 999) / 1000;
++}
++
+ /* ------------------------------------------------------------------
+  * nd6_ioctl - handle ND6-related ioctls.
+  * ------------------------------------------------------------------ */
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+index 0a6c069b6cf6c8d9674b8563519ff9f57896da9d..84ebf87473e6821621fa936c3ba9e4bd0e9a835b 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6.h
+@@ -25,6 +25,7 @@
+ #define ND6_MAX_ANYCAST_DELAY_TIME	1
+ #define ND6_MAX_NEIGHBOR_ADVERTISEMENT	3
+ #define ND6_REACHABLE_TIME		30000	/* ms */
++#define ND6_MAX_REACHABLE_TIME		3600000	/* ms: more is not announced (RFC 4861 6.2.1) */
+ #define ND6_RETRANS_TIMER		1000	/* ms */
+ #define ND6_DELAY_FIRST_PROBE_TIME	5	/* seconds */
+ #define ND6_MIN_RANDOM_FACTOR		500	/* ms */
+@@ -263,6 +264,8 @@ void nd6_rtr_flush(void);		/* nd6_rtr.c: routers, their routes, prefixes */
+ void nd6_ifattach(struct ifnet *);
+ void nd6_ifdetach(struct ifnet *);
+ struct nd_ifinfo *nd6_ifinfo(const struct ifnet *);
++u_int8_t nd6_hoplimit(const struct ifnet *);
++long nd6_reachable(const struct ifnet *);
+ int  nd6_is_addr_neighbor(struct sockaddr_in6 *, struct ifnet *);
+ void nd6_option_init(void *, int, union nd_opts *);
+ int  nd6_options(union nd_opts *);
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
+index 6c393554a09ebf4d80505a9abfbef5fc278675e3..7c96fe8bc76e79a171c795f7c56bfcfa74fbd6eb 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_nbr.c
+@@ -519,7 +519,7 @@ nd6_na_input(struct mbuf *m, int off, int icmp6len)
+ 
+             GetUpTime(&_tv);
+             ln->ln_state  = ND6_LLINFO_REACHABLE;
+-            ln->ln_expire = _tv.tv_sec + ND6_REACHABLE_TIME / 1000;
++            ln->ln_expire = _tv.tv_sec + nd6_reachable(ifp);
+         } else
+             nd6_nbr_stale(ln);
+ 
+@@ -561,8 +561,7 @@ nd6_na_input(struct mbuf *m, int off, int icmp6len)
+ 
+                 GetUpTime(&_tv);
+                 ln->ln_state = ND6_LLINFO_REACHABLE;
+-                ln->ln_expire = _tv.tv_sec +
+-                                ND6_REACHABLE_TIME / 1000;
++                ln->ln_expire = _tv.tv_sec + nd6_reachable(ifp);
+             } else if(llchange) {
+                 nd6_nbr_stale(ln);
+             }
+diff --git a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
+index d0ec51e0d0f8a30e2f8cdf4e835a3f3e9f220eb3..4a996238387231c8857b6b7d0e49064d39d5a838 100644
+--- a/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
++++ b/workbench/network/stacks/AROSTCP/bsdsocket/netinet6/nd6_rtr.c
+@@ -1359,14 +1359,12 @@ nd6_ra_input(struct mbuf *m, int off, int icmp6len)
+     ndi = nd6_ifinfo(ifp);
+ 
+     /* update hop limit (RFC 4861 §6.3.4 step 1) */
+-    if(nd_ra->nd_ra_curhoplimit) {
+-        if(ndi)
+-            ndi->chlim = nd_ra->nd_ra_curhoplimit;
+-        ip6_defhlim = nd_ra->nd_ra_curhoplimit;
+-    }
++    if(nd_ra->nd_ra_curhoplimit && ndi)
++        ndi->chlim = nd_ra->nd_ra_curhoplimit;
+ 
+     /* update reachable time (RFC 4861 §6.3.4 step 2) */
+-    if(ntohl(nd_ra->nd_ra_reachable) != 0 && ndi) {
++    if(ntohl(nd_ra->nd_ra_reachable) != 0 && ndi &&
++            ntohl(nd_ra->nd_ra_reachable) <= ND6_MAX_REACHABLE_TIME) {
+         ndi->basereachable = ntohl(nd_ra->nd_ra_reachable);
+         ndi->reachable = ndi->basereachable;
+     }

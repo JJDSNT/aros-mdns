@@ -1,0 +1,7 @@
+# backup/b79-pre-rebase, on upstream a1fd1ccc3892ef0f04cc64a3812d658b52023068
+6120fdfe7ee8-dnssd-link-what-a-reconcile-changed-per-link-and-f.patch
+ff8d3cf3fb39-mdnsd-the-host-s-name-published-per-link-and-addre.patch
+03a634bb205a-mdnsd-the-host-name-s-claim-on-a-link-is-shared-by.patch
+e3670dbb1389-mdnsd-services-published-per-link-and-address-fami.patch
+fcccdbef9fff-mdnsd-its-own-packets-heard-by-another-of-its-inte.patch
+9879b9ae88f8-mdnsd-no-registration-copied-onto-the-stack.patch
