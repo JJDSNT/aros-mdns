@@ -19,7 +19,7 @@ Earlier steps: [log](log-2026-12.md).
 ## The repository
 
 - Reorganized on 2026-12-24; [patches](../patches/README.md) rebuilt with the same IDs from a clone of the upstream alone. The work done in aros-matter and aros-midihub is in [recovered](../recovered/README.md).
-- **Waiting for the owner:** the [audit of the roadmaps](../docs/proposals/roadmap-audit-2026-12-24.md). The roadmaps were not changed for it.
+- **For reference, not a queue** (owner, 2026-12-24): the [audit of the roadmaps](../docs/proposals/roadmap-audit-2026-12-24.md) and the [legacy roadmap](../docs/arostcp/legacy-roadmap.md). The current roadmap directs the work. The roadmaps were not changed for it.
 - **For other repositories:** what is in [custody](../patches/custody/README.md).
 - No binary release of the SDK pairs exists; without `~/aros-sdk` they have to be built from their upstream commits.
 

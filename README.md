@@ -23,6 +23,7 @@ The product is the upstream's: what is accepted lives there. Here is **what is n
 |---|---|
 | pick up the work | [current state](AI_context/current_state.md), then the roadmap; [agents' rules](AGENTS.md) |
 | know what happened to a contribution | contributions: [AROSTCP](docs/arostcp/contributions.md), [mDNS](docs/mdns/contributions.md) |
+| see how AROSTCP got here, before starting something new | [the legacy roadmap and what became of it](docs/arostcp/legacy-roadmap.md): a reference, not a queue |
 | get the code back, without any fork | [patches](patches/README.md) |
 | run the tests | [tests/arostcp](tests/arostcp/README.md); mDNS's are in [recovered](recovered/README.md) |
 | see what a claim rests on | [evidence](docs/arostcp/evidence/) |
