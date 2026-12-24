@@ -1,7 +1,7 @@
 # AT-M06: ioctl() on a socket. Design
 
 Done on the fork 2026-12-23, `claude/at-m06-ioctl`, `6ba58f9a97`, on upstream `aae1127b75`; needs no other
-item. [State](roadmap.md#at-m06-state-2026-12-23), [evidence](evidence/2026-12-23-at-m06/README.md).
+item. [State](at-m06-design.md#at-m06-state-2026-12-23), [evidence](evidence/2026-12-23-at-m06/README.md).
 
 ## What there was
 
@@ -64,3 +64,39 @@ aros-pestinha, aros-bluzing, files under version control. Third-party binaries c
 - `SIOCGIFCONF` still cannot say that the list was cut: that is the request's own contract. The usual
   loop, a larger buffer until there is room to spare, ends.
 - `ioctl()` is not a substitute for `getifaddrs()`: no netmask, and flags by a request of their own.
+
+# Results, and the finding it came from
+
+Moved here from the roadmap on 2026-12-24, as recorded then. What is open, and in what order, is in the [roadmap](roadmap.md).
+
+## AT-M06: state, 2026-12-23
+
+`claude/at-m06-ioctl`, `6ba58f9a97`, on upstream `aae1127b75`, alone. [Design](at-m06-design.md),
+[evidence](evidence/2026-12-23-at-m06/README.md). With the others: `claude/arostcp-m03-to-m20`, `04f3edfdc5`.
+
+- **`ioctl()` and `IoctlSocket()` are one body**, so results and errors are the same. `FIONBIO` with its NULL
+  query and `FIONREAD` as before.
+- **Accepted when** the two agree for every request about an interface, errors included; the usual loop for
+  `SIOCGIFCONF` ends; what is an `int` for programs writes an `int`; tasks without a base are served.
+  `cunit-net-ioctl` 5 of 5, 0 of 5 on the reference stack.
+- **libwebsockets' own `getifaddrs()`**, unchanged but for a limit on its allocator, lists the interfaces;
+  before, it asked for memory without end. The port's map of `ioctl` to `IoctlSocket` can go when the
+  stack it runs on has this; nothing was changed there.
+- **Suite**, whole, 2026-12-23. With AT-M06 (`04f3edfdc5`): one CPU 78 PASS, 3 PARTIAL, 4 FAIL of 85 programs, the four known;
+  SMP 79, 3, 3. Integrated with the send path (`claude/arostcp-integration`, `8e18e78978`): one CPU 86, 3, 1 of 90; SMP 85, 3, 2. The four known
+  failures are gone. What is left is `tcpinfo` and, on SMP, `timers`: the [pool](pool-study.md) and AT-T03, both on the reference
+  as well. **No regression found.**
+- **Functional acceptance given by the owner, 2026-12-23, for hosted x86_64, one CPU and SMP.** The other platforms stay to be qualified.
+
+## Findings from the WebSockets port (2026-12-23)
+
+Registered with the owner's authorization after W1 of [aros-websockets](https://github.com/JJDSNT/aros-websockets) was accepted ([evidence](https://github.com/JJDSNT/aros-websockets/blob/main/AI_context/research/W1-evidence.md)). Measured on hosted x86_64, AROS `d02e9b6ff6`; sources read at `5728b2fb7e`, where the file concerned is identical. Registration only: no priority change and no implementation authorized.
+
+| ID | Classification | Finding | Scope and acceptance |
+|---|---|---|---|
+| AT-M06 | Deficiency of the existing infrastructure, reproduced | Portable `ioctl()` on a socket cannot list interfaces. posixc dispatches the request to the stack's descriptor hook, and `fdh_sock_ioctl()` (`bsdsocket/api/amiga_fdhooks.c`) handles only `FIONBIO` and `FIONREAD`; every other request returns `EINVAL`. `IoctlSocket()` on the same socket answers `SIOCGIFCONF` correctly. Consumers that take `EINVAL` for "buffer too small", as libwebsockets does, grow the buffer until memory runs out | Interface requests give the same results through `ioctl()` and `IoctlSocket()`, including errors, or an explicit decision to support a subset and return an error that callers do not mistake for a short buffer. Existing `FIONBIO` and `FIONREAD` behavior, including the `NULL` query, unchanged |
+| AT-P01 | Investigation and optimization opportunity. **Not a leak, and not a demonstrated defect**. [Diagnosed 2026-12-23](pool-study.md): one mbuf for each PCB in TIME_WAIT, unneeded as information; two alternatives, open | A closed loopback connection keeps about 5 KB of system memory, counting both ends, while in TIME_WAIT (2 × MSL, 60 s). Eight cycles of 50 connections held about 2.1 MB; nearly all of it returned after 60 s. A program using only bsdsocket calls shows the same. 184 to 250 KB remained afterwards, not explained yet | Find what is held (protocol control blocks, socket buffers, mbufs) and whether buffers can be released on entering TIME_WAIT, as BSD descendants do. TIME_WAIT itself and its duration are correct protocol behavior and stay. Measure on m68k, where it weighs most. Repeat the bursts to see whether the remainder is a fixed pool |
+
+**AT-M06 and AT-M02.** They are related but neither replaces the other. AT-M02 adds the public `getifaddrs()`, which can read the inventory inside the stack and does not need `ioctl()`. AT-M06 concerns existing portable code that calls `ioctl(SIOCGIFCONF)` directly, which AT-M02 would not fix. A portable `getifaddrs()` built over `ioctl()`, as the one in libwebsockets, works only with AT-M06. Both should answer from the canonical inventory of AT-M01, so design them together. The current workaround maps `ioctl` to `IoctlSocket` in the port.
+
+Probes: [`mem-probe.c` and `tcp-mem.c`](https://github.com/JJDSNT/aros-websockets/tree/main/port/tests), [memory results](https://github.com/JJDSNT/aros-websockets/blob/main/AI_context/research/w1-evidence/memory-x86_64.txt).

@@ -1,7 +1,7 @@
 # AT-M02: a public getifaddrs(). Design
 
 2026-12-23, sources read at upstream `aae1127b75` with the AT-M01 commits. **Approved by the
-owner 2026-12-23: option A, AT-M05 first, two separate items.** Implemented on the fork, [state](roadmap.md#at-m05-and-at-m02-state-2026-12-23);
+owner 2026-12-23: option A, AT-M05 first, two separate items.** Implemented on the fork, [state](at-m02-design.md#at-m05-and-at-m02-state-2026-12-23);
 what the implementation settled is at the end. Based on the [inventory's contracts](address-inventory.md).
 
 ## What there is
@@ -195,3 +195,23 @@ If accepted, F is a change to one file of `libnet.a`, before AT-M02 (PR E) is su
 
 `if_nameindex()` and `if_nametoindex()` work in all of them: they use the private function and `free()`. The guard brings no new owner and
 no new way to free. **Approved by the owner, 2026-12-23**, and on the fork, `claude/at-m25-getifaddrs-guard`; `cunit-net-ifaddrspair` is a program with a mixed pair. Fully qualified only with real Rust; LTO of `libnet.a` is open too.
+
+# Results
+
+Moved here from the roadmap on 2026-12-24, as recorded then. What is open, and in what order, is in the [roadmap](roadmap.md).
+
+## AT-M05 and AT-M02: state, 2026-12-23
+
+**Accepted by the owner as working in the environment tested, 2026-12-23** (hosted x86_64).
+Qualification still owed: m68k, big-endian, a real Rust program, the whole suite on SMP.
+
+Two items, two commits, each with its own test and acceptance. [Design, approved](at-m02-design.md),
+[contracts](address-inventory.md), [evidence](evidence/2026-12-23-at-m05-m02/README.md).
+
+| Item | Branch, commit | Accepted when | Result, hosted x86_64 |
+|---|---|---|---|
+| AT-M05 | `claude/at-m05-iflist`, `e08509ea48`, on AT-M01's `46c3d1e536` | the sysctl has what `SIOCGIFCONF` has, in its order, with flags, netmask, other end and zone; family and index filters; whole messages or `ENOMEM` for a buffer of any size; malformed names refused; FreeBSD's own reader understands it | `cunit-net-rtiflist` 5 of 5, 0 of 5 without the commit; FreeBSD stable/8's `getifaddrs()` gives the list ours gives |
+| AT-M02 | `claude/at-m02-getifaddrs`, `132ca22a64`, on the above | the list agrees with every request; no base needed, any task; memory is the program's; whole or an error; old and absent stacks answered; lives with a program's own pair | `cunit-net-getifaddrs` 2 of 2, 0 of 2 on the older stack; `getifa`, `getifa-fault`, link tests |
+
+Not done: run on m68k or any big-endian target (compiled for m68k only); the whole suite on SMP; a
+real Rust program (no toolchain here, the link was simulated in C); libwebsockets or Matter on it.

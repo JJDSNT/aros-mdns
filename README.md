@@ -15,7 +15,7 @@ The product is the upstream's: what is accepted lives there. Here is **what is n
 | **Ready, not submitted** | [the corrections of 2026-12-23](docs/arostcp/contributions.md#ready-not-submitted), waiting for the owner's word | nothing |
 | **Integrated and qualified** | `claude/arostcp-integration-5`: hosted x86_64, one CPU 569 of 569 tests, SMP 568; m68k, emulated, 519 of 519 | hosted x86_64, for the open PR |
 | **Known, open** | [defects](docs/arostcp/defects.md); the memory pool's architecture | an audit against the RFCs, not started |
-| **What comes next** | [roadmap](docs/arostcp/roadmap.md#status-and-order-2026-12-23) | [roadmap](docs/mdns/roadmap.md) |
+| **What comes next** | [roadmap](docs/arostcp/roadmap.md#the-sequence) | [roadmap](docs/mdns/roadmap.md) |
 
 ## Where to find what
 

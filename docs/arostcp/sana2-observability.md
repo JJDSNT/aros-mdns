@@ -179,3 +179,28 @@ Each accepted stage must record pinned baseline, exact test recipe, expected
 results and negative control, actual logs, resource overhead, residual
 limitations, upstream PR scope and current merge state. The canonical
 integrated implementation remains AROS upstream.
+
+# Priority
+
+Moved here from the roadmap on 2026-12-24, as recorded then. What is open, and in what order, is in the [roadmap](roadmap.md).
+
+## SANA-II interface observability (2026-12-17)
+
+Owner requested a dedicated roadmap for AROSTCP's use of existing SANA-II
+statistics and diagnostics. See [AT-S00–AT-S06](sana2-observability.md):
+stack-owned counters, per-type and global driver statistics, optional error
+events, coherent presentation and qualification. The primary gap is in the
+stack, not the SANA-II specification. Driver-specific limitations remain
+separate evidence/follow-ups. No B3 or AT-M dependency is assumed. Retain this roadmap as an independent
+follow-up; the owner has prioritized AT-M above discretionary observability
+work within AROSTCP. Do not defer an independently demonstrated critical
+stability/security fix merely because of this ordering. No SANA-II
+implementation or upstream PRs are authorized by this planning entry.
+
+Existing diagnostic infrastructure is an architectural reference: see
+[netdiag / AROSTCP.diag and observation contracts](sana2-observability.md#existing-arostcp-diagnostics-netdiag--arostcpdiag).
+Preserve its direct-read stall diagnosis, reuse existing counters for internal
+regressions, and distinguish it from the AT-M05 structured BSD interface dump
+and driver-owned SANA-II statistics. No dependency between these mechanisms,
+no mandatory netdiag expansion or duplicate counter database. AT-M remains
+prioritized over discretionary AT-S work.

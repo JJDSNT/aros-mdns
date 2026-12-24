@@ -1,6 +1,6 @@
 # Auditoria dos roadmaps, 2026-12-24
 
-**Referência para decisões futuras, não uma fila de implementação. Nada aqui está em vigor**: os roadmaps, o inventário de defeitos e o plano de PRs não foram alterados.
+**Referência para decisões futuras, não uma fila de implementação. Nada aqui está em vigor**: os roadmaps, o inventário de defeitos e o plano de PRs não foram alterados por ela. A versão auditada do roadmap AROSTCP é a do commit `2222252`; a apresentação mudou depois, sem mudar o conteúdo.
 Objeto: [roadmap AROSTCP](../arostcp/roadmap.md), [roadmap mDNS](../mdns/roadmap.md), [defeitos](../arostcp/defects.md), [plano de PRs](../arostcp/pr-plan.md), [evidências](../arostcp/evidence/),
 contra os patches, o upstream `8ccf1f6826` e o [material recuperado](../../recovered/README.md).
 **[F]** é fato, verificado hoje no código, no git, no GitHub ou nos registros. **[R]** é recomendação minha.

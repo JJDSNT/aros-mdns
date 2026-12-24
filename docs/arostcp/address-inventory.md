@@ -230,3 +230,105 @@ what lost addresses in the old private `getifaddrs()`.
 - **AT-M05:** the routing sysctl's messages, made from the same list, in the core (`sysctl_iflist()`,
   `api/getifaddrs.c`): listing addresses does not load the admin module.
 - **AT-M03:** `SIOCGIFNAME`, from `ifnet`; RFC 3493's calls in `libnet.a`, from the public list. **AT-M06:** the same requests through `ioctl()`.
+
+# Scope, contracts and results by item
+
+Moved here from the roadmap on 2026-12-24, as recorded then. What is open, and in what order, is in the [roadmap](roadmap.md).
+
+## Matter-derived socket and interface compatibility gaps (2026-12-17)
+
+**Owner decision (2026-12-17): prioritize this roadmap within the AROSTCP workstream**, ahead of discretionary SANA-II observability work, using the native AROS architecture and the stack's BSD lineage as the design baseline. This supersedes the earlier planning-only priority statement. Keep the Matter Express and mDNS workstreams independent; do not interrupt active deliveries, reopen accepted milestones, or make Matter Express conditional on completing this roadmap. Reconcile historical work and current upstream before implementation. This priority decision is not authorization to submit upstream PRs or introduce an incompatible ABI.
+
+Provenance: aros-matter branch `matter-express`, commit `30995bee9366188aaf1924b823e45f4f89904bc8`; [bring-up notes](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/docs/express-bringup.md), [ME1 socket probes and IPv6 interface enumeration](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/docs/express-me1.md). The port's task-owned socket context and native ioctl snapshot are already exercised on hosted AROS; these are consumer adaptations, not qualification of the proposed generic API. Pin and inspect current upstream AROSTCP and SDK before changes, and reproduce each deficiency independently.
+
+| ID | Recovered gap and proposed scope | Acceptance / dependency |
+|---|---|---|
+| AT-M01 | Accurate per-address interface inventory: IPv6 mask ioctl reported to select the first address rather than the requested alias; private enumeration omits IPv6 masks. Audit existing IPv4/IPv6 ioctl contracts, flags, scopes, prefix lengths and variable-length addresses. | Distinct aliases on one interface with different prefix lengths return the correct mask; preserve link-local zones, flags and interface identity; test additions/removals, empty results and large alias sets. |
+| AT-M02 | Public BSD-compatible `getifaddrs()` / `freeifaddrs()` API with an agreed SDK header, ABI and allocator ownership. Existing private `getifaddrs(struct ifaddrs **, struct SocketBase *)` is not the public API and cannot simply be exported unchanged. | Complete IPv4/IPv6 snapshots, accurate masks for aliases, interface flags, names and applicable address fields; correct allocation/free and partial-failure cleanup; task-local socket-base semantics and compatibility with existing consumers. Depends on AT-M01 or equivalent canonical inventory. |
+| AT-M03 | Interface index-to-name lookup: `SIOCGIFNAME` reportedly unavailable in the hosted stack; the Matter port uses its snapshot. Audit existing native and public equivalents, then supply the missing contract if confirmed. | Correct round trip between index and name, including invalid and removed indices, bounded output and existing name-to-index behavior; no redundant inventory implementation. Coordinate with AT-M01/M02. |
+| AT-M04 | Scatter/gather caller-vector preservation: the Matter wrapper copies `iovec` arrays because `sendmsg()` / `recvmsg()` advance them in-place; static comparison confirms this divergence is present in the 2009 AROSTCP import and absent at the public API boundary in Net/2. See [AT-M04 historical diagnosis](defects.md#at-m04-historical-diagnosis-and-design). Verify advertised native/POSIX compatibility contracts and reproduce before selecting a fix; audit adjacent vectored APIs without expanding scope automatically. | Caller vector bases/lengths preserved where required, correct byte counts and receive metadata, multiple/zero-length vectors, partial transfers, nonblocking errors, IPv4/IPv6 and existing regressions. |
+| AT-M05 | BSD routing sysctl interface dump (`NET_RT_IFLIST` or the documented compatible AROS contract): recorded as absent; implement as a planned compatibility feature, independently of the public getifaddrs API's choice of backend. Preserve native ioctl access. | Reconcile existing upstream functionality and define the BSD-compatible public MIB/message layout; test size negotiation, variable-length routing records, interface identity, aliases, address flags/scopes, snapshot changes, malformed requests and memory/error handling. Coordinate with AT-M01/M02; do not duplicate enumeration. |
+
+## Architecture and reference hierarchy
+
+Use [the verified AROSTCP genealogy](https://github.com/JJDSNT/aros-matter/blob/30995bee9366188aaf1924b823e45f4f89904bc8/AI_context/research/2026-12-12-arostcp-genealogy.md): 4.3BSD Net/2 → AmiTCP/IP → AROSTCP (2009 import `25a943599a`), with KAME-derived IPv6 and subsequent FreeBSD-inspired mechanisms. Net/2 is the historical IPv4/socket baseline, not 4.4BSD-Lite2; KAME is the IPv6 baseline. Compare the ancestor, AmiTCP/2009 import and current AROSTCP to locate inherited and later divergences. Inspect FreeBSD first for modern BSD socket/management contracts, NetBSD/OpenBSD where useful, and existing AROS/AmiTCP/Roadshow-compatible SDK and ABI contracts before selecting a design. Linux is an interoperability reference, not the implementation template. Record source revisions, rationale, licensing/provenance of any reused code.
+
+| ID | Contract classification | Reference / interpretation |
+|---|---|---|
+| AT-M01 | BSD/native inventory correctness | KAME/BSD IPv6 interface address and ioctl semantics; accurate metadata for each address, not a demonstrated violation of an IPv6 wire-protocol RFC. |
+| AT-M02 | BSD-origin public API extension (not a POSIX requirement) | BSD `getifaddrs/freeifaddrs` contract, e.g. [OpenBSD getifaddrs(3)](https://man.openbsd.org/getifaddrs.3); establish the target BSD semantics and AROS-compatible header, vectors/wrappers and allocation ownership explicitly. |
+| AT-M03 | RFC/POSIX public interface-name/index contract; BSD-specific implementation mechanism | [RFC 3493 §4](https://www.rfc-editor.org/rfc/rfc3493.html#section-4) specifies public mappings, not `SIOCGIFNAME` or `NET_RT_IFLIST` as required mechanisms. Audit existing public `if_indextoname/if_nametoindex` and native equivalents first; add an ioctl only if justified by actual compatibility needs. RFC 3493 is informational; do not claim wire-protocol nonconformance. |
+| AT-M04 | BSD/POSIX API behavior | Compare `sendmsg/recvmsg` with the advertised AROS ABI, BSD implementations and POSIX function contracts; verify vector mutation and caller expectations before classifying the exact defect. Preserve receive-side metadata updates, byte counts, error and partial-I/O semantics. Do not silently break callers relying on an existing native contract. |
+| AT-M05 | BSD-specific management API extension | `sysctl` routing MIB/interface dump is a BSD management API, not a POSIX or mandatory RFC mechanism. Owner decision: support it alongside native ioctl because both fit AROSTCP's BSD lineage; new consumer demand is not a precondition. Audit existing AROS APIs, BSD reference ABI and cost; scope is the interface dump, not automatic implementation of every routing MIB. |
+
+Preserve the AROS-specific design: task-owned `bsdsocket.library` bases and errno, Exec signals and `WaitSelect`, native resource lifetime and descriptor semantics, SANA-II driver abstraction. Provide additive BSD/POSIX-compatible surfaces where useful, not a Unix emulation layer or rewrite. Where compatibility conflicts with a documented native contract, record alternatives and seek design approval. Separate RFC protocol obligations, public API semantics, optional management features and intentional architectural differences.
+
+**Architectural direction:** establish one canonical interface/address inventory in AROSTCP, with correct per-address masks, flags, scope and identity. Implement public getifaddrs/freeifaddrs, index/name lookup and the planned routing sysctl view as consumers/adapters of that shared inventory, not as independent enumeration engines. Keep the native stack's ownership and lifetime contracts; audit existing infrastructure first and reuse it rather than introducing an unnecessary replacement. Confirm the design before implementation.
+
+## Execution priority and gates
+
+1. **Audit and reproduce (first checkpoint):** pin upstream and SDK/image pair, recover existing PRs and compatibility work, and independently reproduce AT-M01–AT-M05 against the current contracts. Record reference BSD/KAME paths, exact revisions, expected/observed behavior, classification and proposed scope. Do not redo merged work.
+2. **High priority — interface inventory:** AT-M01 first, then AT-M02 and AT-M03 in a coordinated sequence. Reuse the canonical inventory and existing public/native helpers. Design review before freezing new header, vector, ABI or allocator conventions.
+3. **High priority, independent — AT-M04:** may proceed in parallel or before the interface sequence once reproduced. Prefer the existing native ABI plus a minimal compatible correction; avoid unbounded stack use, unnecessary copying or allocation in data paths, and measure any overhead rather than assume it is zero.
+4. **Planned follow-up — AT-M05:** owner confirmed the BSD-compatible routing sysctl interface dump as a non-conditional objective, alongside the existing ioctl mechanism. Implement any confirmed missing functionality after the canonical inventory is established; reuse the inventory rather than duplicate it. AT-M02 need not wait for this work; choose its backend during design review. Do not require proof of a new consumer to retain AT-M05. Audit and reconcile an already implemented compatible interface rather than reimplement it. Broader routing MIB operations are outside this item's scope unless separately approved.
+5. **Qualification and handoff:** use current qualified SDK pairs, CUnit and independent BSD-compatible consumer tests; cover IPv4/IPv6, aliases, link-local zones, flags, dynamic removal, partial I/O, errors, allocation failure, old consumers and ABI/word-size/alignment/endianness. Initially hosted x86_64 (little-endian), then m68k (big-endian) where a qualified target exists. Keep wire byte order distinct from native ABI order, follow the shared endianness policy, and never infer runtime qualification from cross-compilation. Measure throughput/CPU/memory and hot-path overhead against pinned baseline, especially for m68k. Inventory queries should be on demand rather than per packet; do not add permanent polling. Validate Matter's adapter tests against the resulting API before deciding whether to remove local workarounds; do not change the consumer automatically. Record qualification blockers explicitly.
+
+The above is the priority order for this roadmap, not a claim that all five deficiencies remain present upstream or a commitment to implementing a particular ABI. Report status, design, evidence and coherent upstream PR boundaries to the owner; upstream publication requires separate authorization.
+
+Not a stack defect by itself: Matter's select/pipe wakeup and POSIX descriptor assumptions are handled by task-owned bsdsocket contexts and Exec signals through WaitSelect; preserve that architecture. WSL/LAN multicast delivery workaround is a bench issue, not evidence of a missing AROSTCP capability.
+
+## AT-M01: state, 2026-12-23
+
+Three commits, each on a branch of its own from upstream `aae1127b75`, none needing another nor PRs 1
+to 5; together on the fork's `claude/arostcp-at-m01`. [Evidence](evidence/2026-12-23-at-m01/README.md),
+[the inventory's contracts](address-inventory.md), [submission plan](pr-plan.md#at-m01-three-prs-proposed).
+
+| Branch, commit | What was wrong | Now |
+|---|---|---|
+| `claude/at-m01-2-ifconf`, `b090a1e7db` | `SIOCGIFCONF` wrote past the caller's buffer (AT-M13) and read the lists while the stack could free an address (AT-M16) | whole entries only, and `spl` |
+| `claude/at-m01-1-prefix6`, `df4c2bd350` | `SIOCGIFNETMASK_IN6` and `SIOCGIFDSTADDR_IN6` answered for the first address, whichever was named; the second also on interfaces that are not point-to-point | the address named; `EINVAL` where there is no other end |
+| `claude/at-m01-3-inventory`, `46c3d1e536` | the stack's own list lost addresses and interfaces in silence, had IPv6 twice, no flags, no netmask; `SIOCGLIFADDR` in another order and without `spl` (AT-M16) | one complete list from `if_addrlist`, the same for all |
+
+- **The silent loss.** The private `getifaddrs()` asked `SIOCGIFCONF` with 1024 bytes and
+  `SIOCGLIFADDR` with 32 entries. Neither request says that something did not fit, and it did not ask
+  again. Visible outside: with 40 aliases on lo0, `eth0`, `eth1` and `sit0` had no index and no name.
+  That was AT-M01's to correct, as it is the inventory. AT-M02's part is what a program sees: the
+  header, who frees the memory, the zone of link-local addresses.
+- **Point-to-point, qualified** with a 6in4 tunnel: two addresses, each with its own other end and
+  prefix; the internal list and the ioctls say the same for IPv4 and IPv6
+  ([dump](evidence/2026-12-23-at-m01/inventory.txt)).
+- **For AT-M02 and AT-M05** the source is the internal `getifaddrs()`; neither adds another walk.
+- **Audit of the other readers of `if_addrlist`:** AT-M14 and AT-M15 registered, by static analysis, not corrected here.
+- **Shared lines only:** `mmakefile.src` (neighbouring test names) and, on submission, `version.h`.
+- **Qualified** on hosted x86_64: each commit alone and the sum, whole suite on one CPU, no failure that
+  upstream does not have; the new tests and the race test also on SMP.
+- **Not run:** the whole suite on SMP; m68k (compiled); any big-endian or 32-bit target.
+
+## Two questions of design, 2026-12-23
+
+Asked by the owner before AT-M06. Evaluated by experiment, registered, **not implemented**.
+
+| Question | Conclusion | To correct | Accepted limitation |
+|---|---|---|---|
+| AT-M14: does a 16-bit index identify an interface? | [Yes until it wraps](address-inventory.md#the-index-as-an-identity-what-16-bits-guarantee), then not even live ones differ | AT-M21: next free index, never 0 nor in use, **and** a private generation for the filter hooks, the one holder that outlives its interface; both tried as prototypes | a number kept by a program has no generation, here as in the BSDs |
+| AT-M02: do `getifaddrs()` and `freeifaddrs()` always match? | [Not always](at-m02-design.md#one-provider-for-the-pair): the order of the link can mix two providers | AT-M25: a guard inside our `getifaddrs()`, which refuses when the program's `freeifaddrs()` is not ours. The header stays as it is | it refuses, it does not repair: the program has to be linked right |
+
+## AT-M14, AT-M03, AT-M18 and AT-M20: state, 2026-12-23
+
+Four items, each with its own branch, test and acceptance. [Evidence](evidence/2026-12-23-at-m14-m03-m18-m20/README.md).
+
+| Item | Branch, commit | Contract | Accepted when | Result, hosted x86_64 |
+|---|---|---|---|---|
+| AT-M18 | `claude/at-m18-sysctl-length`, `b18c14b389`, on upstream | what serves a name always has a length, 0 if the caller gave none | set without a length works; a buffer without one is `ENOMEM` and untouched, as FreeBSD | yes; the control stops the stack |
+| AT-M14 | `claude/at-m14-iflookup`, `27e354fd3b`, on AT-M01's `46c3d1e536` | [who may use an interface found by name](address-inventory.md#an-interface-found-by-name) | a reload cannot free an interface in use; nothing kept names another interface; the caller's name is only read | yes, with a control for each; one CPU and SMP |
+| AT-M03 | `claude/at-m03-ifname`, `b744af5b25`, `34aab8346a` and one for net.lib, on AT-M02 | RFC 3493's four calls in `libnet.a`; `SIOCGIFNAME` | every way agrees; `ENXIO` for invalid and removed; at most `IFNAMSIZ` written; errno kept on success | yes; one CPU and SMP |
+| AT-M20 | `claude/at-m20-onoffline`, `46d7c5a131`, on AT-M14 | TRUE is online | as named, repeated calls too | yes |
+
+- **Why AT-M18 came forward.** It was thought medium; reproduced, one correct BSD call stops the
+  network of the whole machine. One line, needs nothing, beside AT-M05's work.
+- **AT-M03 adds no enumeration and no vector.** The four calls format `getifaddrs()`'s list, as the BSDs'
+  do. `SIOCGIFNAME` was in `<sys/ioctl.h>` already. `<clib/miami_protos.h>` got RFC 3493's types, the
+  same registers. `if_index` of `struct if_nameindex` stays `unsigned long`, not RFC 3493's
+  `unsigned int`: `miami.library` gives that structure to programs.
+- **Together:** `claude/arostcp-m03-m14-m18-m20`, `9af93c8ae8`, with [one commit more](evidence/2026-12-23-at-m14-m03-m18-m20/README.md) for AT-M05 and AT-M18.
+- **Not done:** m68k and big-endian runs, the whole suite on SMP, a real Rust program.
