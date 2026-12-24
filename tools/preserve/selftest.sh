@@ -44,8 +44,12 @@ is 1 "a commit no branch has" "$T/leftovers.py" $P clone
 echo 'given to git, never committed: correction correction correction' > clone/lib/b.c; git -C clone add lib/b.c; git -C clone rm -qf --cached lib/b.c; rm clone/lib/b.c
 echo 'not committed at all' >> clone/lib/a.c; "$T/leftovers.py" $P clone > out; grep -q '1 ends, 1 files no commit has (1 of this project), changes in 1 places' out; is 0 "a commit, a file, a change" test $? = 0
 is 0 "put away" "$T/leftovers.py" $P clone --write; is 0 "then nothing is left" "$T/leftovers.py" $P clone
+printf 'given to git, never committed:  correction correction correction\n' > clone/lib/d.c; git -C clone hash-object -w lib/d.c > /dev/null; rm clone/lib/d.c
+is 0 "a file with the lines of one that is kept" "$T/leftovers.py" $P clone
 git -C clone checkout -q lib/a.c; git -C clone switch -q --detach main; echo 'first correction here' >> clone/lib/a.c; c 'same lines'; git -C clone switch -q main
 is 0 "a superseded commit does not count" "$T/leftovers.py" $P clone
+echo 'another correction correction correction, of no use' > clone/lib/c.c; b=$(git -C clone hash-object -w lib/c.c); rm clone/lib/c.c
+is 1 "a file no commit has" "$T/leftovers.py" $P clone; echo "$b (file) of no use" > proj/keep/superseded.txt; is 0 "the same, judged" "$T/leftovers.py" $P clone
 is 0 "leftovers come back" "$T/rebuild.py" $P clean --leftovers; git -C clean log --all --format=%H -- | while read h; do git -C clean show $h; done > all; is 0 "with what they had" sh -c "grep -q 'only the reflog' all && grep -q 'never committed' all && grep -q 'at all' all"
 pub; is 0 "may end" "$T/closing.py" $P clone --rebuild clean
 f=$(ls proj/keep/lib/commits/*one.patch); sed -i 's/first correction/First correction/' "$f"; is 1 "a patch with one byte changed" "$T/rebuild.py" $P clean --prefix again fix/one

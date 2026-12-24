@@ -1,4 +1,4 @@
-# Versions not kept, by judgement: COMMIT NAME WHY. leftovers.py takes these and what they stand on as answered for. The count of lines
+# Versions not kept, by judgement: COMMIT-OR-FILE NAME WHY. leftovers.py takes these and what they stand on as answered for. The count of lines
 # points to what has to be looked at; whether it is still of use is decided by reading.
 4c561cadb22204683273d8df672359e3260d58b8 backup/arostcp-recovery-preA accepted in its final form: #2208
 e91d5cd4cf11ba7790c02077e4263d462c4bf47b review/arostcp-dns-answer accepted in its final form: #2456
@@ -28,3 +28,16 @@ f19b85d5d48a3c99000227d211daf855cae384cc audit/2014 another author's pull reques
 86cb30694faaad1ca40a65f747ba1c0b616223e1 audit/2025 another author's pull request, read for review
 aa73d4f6520cdf2c5fb66a8d63079a75828d910d - draft of 45f9defe00, AT-M08 and AT-M10, in arostcp/current
 9f0738af10f76423382ff359dc765d0ba190d497 - draft of AT-M09, in arostcp/current
+3764f34a76d56b5f42fa0a5df7f1ae5d51498648 (file) made by git merge-tree for the audit of 2026-12-24
+5ad5ea5033e5b65c05626fcba06a5f68737f6bc7 (file) made by git merge-tree for the audit of 2026-12-24
+5d76164599940c8892855f64750a1072a69b4a15 (file) made by git merge-tree for the audit of 2026-12-24
+877885dda81fd1eb9fd4ab2505e85a0fe8f878fa (file) made by git merge-tree for the audit of 2026-12-24
+8f02117ab170c97daf9f6454fcd0f954f38eb7c7 (file) made by git merge-tree for the audit of 2026-12-24
+9a165f7fe61382ff4afc55a240936185484c2cc2 (file) made by git merge-tree for the audit of 2026-12-24
+b789a3bcae866406200e20a37acef21a495bc8fb (file) made by git merge-tree for the audit of 2026-12-24
+c4e3e05046f0a8f47e2c99df828b599df09061b6 (file) made by git merge-tree for the audit of 2026-12-24
+d6e7c4be1c7df24136b4e5f447bff5a15c27398c (file) made by git merge-tree for the audit of 2026-12-24
+e9b909403969daaa6d5aff091692ac51722b7b30 (file) made by git merge-tree for the audit of 2026-12-24
+eb161f22c50af7f4c8d1b76194234ae7f72117d7 (file) made by git merge-tree for the audit of 2026-12-24
+f2562c266dbcd0931dc35b3a2704614796867633 (file) made by git merge-tree for the audit of 2026-12-24
+1d2b1b112836bf2b7ebe3da0e8d4dce46e7ccc5a (file) a conflict of a cherry-pick, resolved in claude/arostcp-integration-5

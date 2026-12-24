@@ -85,9 +85,11 @@ try:
             few = [h for h in found[p] if own[h] < L.get('few', 1) or h in judged]; gone += len(few); found[p] = [h for h in found[p] if h not in few]
         found = collections.defaultdict(list, {p: h for p, h in found.items() if h})
     # files no commit has
+    if loose and os.path.exists(conf.dir + '/superseded.txt'): loose -= {l.split()[0] for l in open(conf.dir + '/superseded.txt') if l.strip()}
     if loose:
         cs = '\n'.join([*every, up]).encode()
         have = {l.split(' ')[0] for l in t('rev-list', '--objects', '--stdin', '--not', up, data=cs).split('\n')} if every else set()
+        for b in loose & old: seen |= {hash(re.sub(rb'\s+', b'', l)) for l in src.raw('cat-file', 'blob', b).split(b'\n') if len(re.findall(rb'\w', l)) > 2}
         loose = sorted(loose - have - old)
     by = collections.defaultdict(list); big = small = 0; mine = [p for p in conf.parts if conf.mine(p['dir']) and 'files' in p]
     for b in loose:
